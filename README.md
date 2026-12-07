@@ -165,10 +165,16 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 
 | 检查项 | 处理 |
 |---|---|
-| EvalScope 未找到 / 版本 < 1.15 | 安装或升级 `evalscope[perf]>=1.15`；旧版本可临时将 `sla.mode` 设为 `verify` |
+| EvalScope 未找到 / 版本 < 1.15 | 打包版内置钉版验证过的 EvalScope（1.15.0），不依赖现场环境，无需处理；源码运行需自备 `evalscope[perf]>=1.15,<2`（版本由使用者自管，工具只在日志中标注） |
 | Tokenizer 不存在 | 将离线资产包置于工具同级 `assets/` 目录，或通过 `UCM_ASSETS_DIR` 指定路径 |
 | 数据集缓存缺失 | 在联网环境预热（见第 6 节），或暂不执行精度项 |
 | 报告目录不可写 | 通过 `--outputs` 或配置 `app.report_dir` 更换目录，并确认属主权限 |
+
+> **EvalScope 版本来源透明化**：每次验收启动日志都会标注实际使用的版本与来源
+> （如 `evalscope 1.15.0（打包内置）`）。打包版只使用内置版本自举
+> （`ucm-accept.exe --run-evalscope-cli ...`）：`evalscope.executable` 在打包态被忽略、
+> PATH 不参与解析，现场即使装了同版本也不用——绝不串用环境；产物缺内置 EvalScope
+> 时直接报错而非回退。仅源码/开发模式才使用 `evalscope.executable` 指向的环境。
 
 ### 5.3 验收结论为不通过
 

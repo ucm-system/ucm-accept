@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.4.0 — 2026-12-07
+
+### Fixed
+
+- **打包版只使用内置 EvalScope，彻底不碰现场环境（issue #7）**：此前 Windows exe 版
+  打包了 evalscope 库但引擎仍从 PATH 解析 `evalscope` CLI——现场装了旧版（如 1.8.0）时
+  `perf --sla-auto-tune` 因不识别 `--prefix-count` 直接退出码 2。现在打包版一律走
+  内置自举：`ucm-accept.exe --run-evalscope-cli ...` 直接调用构建时钉版（1.15.0）
+  验证过的 EvalScope；`evalscope.executable` 在打包态被忽略，PATH 不参与解析，
+  现场即使装了同版本也不用；产物缺内置 EvalScope 时硬失败并明示不回退，
+  绝不串用现场环境。打包态下覆写命令若以裸 evalscope 开头，同样重路由到内置前缀。
+  仅源码/开发模式才使用 `evalscope.executable` 指定的环境
+
+### Changed
+
+- **资源包导入体验重做**：导入全程阶段化进度上报（合并 xx% / 解压 N 文件 / SHA256 校验），
+  CLI 实时打印，GUI 改为后台任务 + 轮询（`GET /api/assets/import/status`），导入大包
+  期间页面可关闭重开自动接上进度，完成后展示内容概览（tokenizer / 数据集缓存 / 多轮预设
+  数量、解压后大小、包生成时间）；重复导入同一 tar.gz 自动跳过解压秒级复用；
+  分卷合并前置连续性校验（缺卷直接点名 `part-XX`），同级存在 `.sha256` 时合并后即对拍，
+  不匹配清理半成品并提示重新下载
+- **资源包 Release 说明按真实清单生成**：`gen_release_notes.py` 新增
+  `--assets-manifest`（CI 随 asset-pack artifact 传出 `manifest.json`），内容速览表
+  （tokenizer 模型数与名称、数据集缓存、解压后大小、生成时间）由包内清单生成，不再硬编码
+  「16 个 tokenizer / 约 5GB」；PowerShell 合并命令改为按卷数自适应（`Sort-Object Name`
+  遍历，不再限定 part-00+part-01）；补充兼容性说明（ucm-accept ≥ 1.2，manifest schema 1）、
+  sha256 失败排查与常见问题
+- **修复 tar 解压路径越界检查的前缀绕过**：原 `startswith(dest)` 校验会被
+  `dest/out` 与压缩包内 `dest/outside.txt` 这类同前缀路径绕过，改用 `is_relative_to`
+- **EvalScope 版本与来源透明化（不做拦截）**：引擎启动探测 `--version` 仅用于日志
+  如实标注——每次验收启动打印实际版本与来源（如 `evalscope 1.15.0（打包内置）`）；
+  源码模式的外部环境版本由使用者自管，工具不比较不拒绝。
+  `unrecognized arguments` 类失败在报错中直接点名不被支持的 flag、当前版本与修复建议。
+  `--doctor` 打包态改报「EvalScope（打包内置）」，不再误报 PATH 上的版本
+
 ## 1.3.2 — 2026-11-27
 
 ### Fixed
