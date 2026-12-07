@@ -23,7 +23,7 @@ def test_state_and_index(tmp_path):
     assert r.status_code == 200
     data = r.json()
     assert data["mode"] == "mock"
-    assert len(data["multiturn"]["scenarios"]) >= 5
+    assert len(data["multiturn"]["scenarios"]) >= 4
     assert data["perf"]["groups"]
     assert {item["key"] for item in data["accuracy"]["datasets"]} >= {"gsm8k", "gpqa"}
 

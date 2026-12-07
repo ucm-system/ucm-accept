@@ -67,32 +67,29 @@ perf:
 
 multiturn:
   scenario: share_gpt_zh
-  # 数据集为 EvalScope 内置多轮场景，首次执行从 ModelScope 拉取并缓存（离线可预置）。
+  # 多轮场景收敛为 4 个：2 个 ShareGPT 内置场景（随包预热）+ 2 个预构建数据集（随资源包直读）。
+  # 预构建条目 dataset_path 指向包内文件（datasets/multiturn/），由构建机
+  # scripts/build_multiturn_assets.py 按 Pinned 口径生成，现场零构建零联网。
   scenarios:
     share_gpt_zh:
-      label: 真实对话数据集（中文）
+      label: 日常对话（中文）
       dataset: share_gpt_zh_multi_turn
-      description: ShareGPT 中文真实多轮对话，覆盖日常问答与任务型对话
+      description: ShareGPT 中文真实多轮对话；条数 12、轮次 2–5、平均输入约 1K tokens（以数据集实际为准）
     share_gpt_en:
-      label: 真实对话数据集（英文）
+      label: 日常对话（英文）
       dataset: share_gpt_en_multi_turn
-      description: ShareGPT 英文真实多轮对话，覆盖通用与代码类对话
+      description: ShareGPT 英文真实多轮对话；条数 12、轮次 2–5、平均输入约 1K tokens（以数据集实际为准）
     swe_smith:
-      label: 真实 Agent 代码修复
+      label: Agentic 代码修复（预构建）
       dataset: swe_smith
-      description: SWE-smith 轨迹现场构建的多轮代码修复任务（live 构建模式）
-    trie_agentic_coding:
-      label: IDE 代码补全类应用
+      dataset_path: datasets/multiturn/swe_smith_agentic.json
+      conversations: 256
+      description: 官方 build_swe_smith_dataset.py 预构建（DeepSeek-R1 tokenizer）：首轮 16K、后续 4K tokens、轮次 8–20、条数 256、seed 42
+    trie:
+      label: Agentic 轨迹回放（Trie 三合一）
       dataset: trie_agentic_coding
-      description: trie 采集的编码 Agent 真实轨迹回放（约 8K 上下文，ignore_eos 定长回放）
-    trie_code_qa:
-      label: 代码问答 agent
-      dataset: trie_code_qa
-      description: trie 采集的代码问答 Agent 真实轨迹回放（约 8K 上下文）
-    trie_office_work:
-      label: 办公自动化 agent
-      dataset: trie_office_work
-      description: trie 采集的办公自动化 Agent 真实轨迹回放（约 8K 上下文）
+      dataset_path: datasets/multiturn/trie_merged_8k.jsonl
+      description: coding / code_qa / office_work 三类 8K 轨迹等量交错合并（seed 42）；ignore_eos 定长回放，轮次与长度由轨迹记录决定
   parallel: 4
   # 会话组数：--number 语义为共发起多少条多轮会话（每条会话含多轮，轮数由数据集决定）。
   conversations: 12

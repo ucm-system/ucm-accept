@@ -72,6 +72,10 @@ jobs:
             --move-caches \
             ${{ inputs.include_agentx && '--include-agentx' || '' }}
           df -h /
+      - name: Build multiturn prebuilt datasets (swe_smith 预构建 + trie 三合一)
+        run: |
+          python scripts/build_multiturn_assets.py --assets-dir ucm-assets
+          ls -lh ucm-assets/datasets/multiturn/
       - name: Manifest + verify
         run: |
           rm -rf ucm-assets/.fetch-work

@@ -98,7 +98,7 @@ def test_multiturn_scenario_builtin(config: Config):
     item = orchestrator.run_item("multiturn", scenario="share_gpt_zh")
     assert item.status == Status.PASSED
     assert item.detail["scenario"] == "share_gpt_zh"
-    assert item.detail["label"] == "真实对话数据集（中文）"
+    assert item.detail["label"] == "日常对话（中文）"
 
 
 def test_accuracy_single_run_is_warning(config: Config):

@@ -18,7 +18,7 @@ from .engine.base import (
     PerfParams,
     SlaNativeParams,
 )
-from .errors import CancelledError, UCMAcceptError
+from .errors import AssetError, CancelledError, UCMAcceptError
 from .events import ProgressCallback, emit
 from .models import (
     ITEM_BY_KEY,
@@ -459,23 +459,14 @@ class Orchestrator:
 
     def _run_single_multiturn(self, item: ItemResult, key: str, preset: dict[str, Any], *, fraction: float | None = None) -> None:
         dataset_path = self.config.resolve_asset(preset.get("dataset_path", "")) if preset.get("dataset_path") else None
-        # swe_smith live 构建默认首轮 65K tokens：按被测模型可用上下文自适应缩放，
-        # 避免请求超出模型上限被 400 拒绝
+        if preset.get("dataset_path") and not dataset_path.exists():
+            raise AssetError(
+                f"场景 {key} 的预构建数据缺失：{dataset_path}。请使用包含 "
+                "datasets/multiturn/ 预构建产物的新资产包（构建机执行 "
+                "scripts/build_multiturn_assets.py 生成）。"
+            )
         extra_args = [str(arg) for arg in (self.config.get("multiturn.extra_args", []) or [])]
-        if str(preset.get("dataset", "")) == "swe_smith":
-            try:
-                detected = self.engine.detect_context(self._endpoint())
-            except Exception:  # noqa: BLE001 - 探测失败时保守取值
-                detected = None
-            usable = min(detected or 32768, 65000)
-            first_turn = max(512, int(usable * 0.75))
-            extra_args += [
-                "--multi-turn-args",
-                json.dumps({"first_turn_length": first_turn,
-                            "subsequent_turn_length": 500,
-                            "chars_per_token": 3.0}),
-            ]
-            self._emit(f"swe_smith live 构建：按可用上下文 {detected} 自适应首轮 {first_turn} tokens", level="info")
+        conversations = int(preset.get("conversations") or self.config.get("multiturn.conversations", 12))
         params = MultiturnParams(
             scenario_key=key,
             scenario_label=str(preset.get("label", key)),
@@ -483,7 +474,7 @@ class Orchestrator:
             dataset_path=dataset_path,
             tokenizer_path=str(self.config.get("perf.tokenizer_path", "") or ""),
             parallel=int(self.config.get("multiturn.parallel", 4)),
-            conversations=int(self.config.get("multiturn.conversations", 12)),
+            conversations=conversations,
             min_turns=int(self.config.get("multiturn.min_turns", 2)),
             max_turns=int(self.config.get("multiturn.max_turns", 5)),
             min_tokens=int(self.config.get("multiturn.min_tokens", 128)),

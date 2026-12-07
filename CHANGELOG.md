@@ -12,6 +12,18 @@
   随之：bfcl-eval 从构建/离线包全链路移除（products.yml / wheelhouse / bfcl-eval-deps.txt），
   「离线工具链」的 BFCL 补装场景消失，wheelhouse 仅剩 venv 手工部署用途
 
+### Changed（多轮场景收敛：6 → 4）
+
+- **多轮场景收敛为 4 个**（`multiturn.scenarios`）：`share_gpt_zh` / `share_gpt_en`
+  （内置场景，随包预热，口径：条数 12、轮次 2–5）+ `swe_smith`（改**预构建模式**：
+  构建机运行 EvalScope 官方 `build_swe_smith_dataset.py`，DeepSeek-R1 tokenizer、首轮 16K /
+  后续 4K tokens、轮次 8–20、条数 256、seed 42，产物随资源包直读 `--dataset-path`，
+  现场零构建零联网，并移除 live 模式的上下文自适应首轮逻辑）+ `trie`（三个 trie 场景
+  agentic_coding / code_qa / office_work **合并为一个**：三类 8K 轨迹等量交错合并、seed 42，
+  经 `--dataset-path` 直读）。新增 `scripts/build_multiturn_assets.py`（构建机生成预构建
+  资产，CI 资源包 job 已接线）；预构建文件缺失时报错并提示重新构建资产包；
+  场景支持 `conversations` 级别覆盖（swe_smith 固定 256 条）
+
 ## 1.4.0 — 2026-12-07
 
 ### Fixed

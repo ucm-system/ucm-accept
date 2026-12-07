@@ -344,6 +344,28 @@ def test_unrecognized_arguments_hint_in_error(
     assert "evalscope[perf]>=1.15" in message
 
 
+def test_multiturn_prebuilt_passes_dataset_path(tmp_path: Path, engine: EvalScopeEngine):
+    """预构建场景：dataset_name 选中插件 + --dataset-path 直读包内产物（swe_smith 预构建 / trie 合并）。"""
+    prebuilt = tmp_path / "swe_smith_agentic.json"
+    prebuilt.write_text("[]", encoding="utf-8")
+    params = MultiturnParams(
+        scenario_key="swe_smith",
+        scenario_label="Agentic 代码修复（预构建）",
+        dataset_name="swe_smith",
+        dataset_path=prebuilt,
+        parallel=4,
+        conversations=256,
+        min_turns=8,
+        max_turns=20,
+        min_tokens=128,
+        max_tokens=512,
+    )
+    argv = engine._multiturn_argv(endpoint(), params, tmp_path / "mt")
+    command = " ".join(argv)
+    assert "--dataset swe_smith" in command
+    assert f"--dataset-path {prebuilt}" in command
+
+
 def test_banner_reports_external_version(
     config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
