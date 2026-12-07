@@ -167,6 +167,8 @@ def build_notes(
     add("")
     add("| 平台 | 架构 | 下载 |")
     add("|---|---|---|")
+    add(f"| 离线资源包 | 全平台通用 | {badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')} "
+        f"{badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')} |")
     add(f"| Windows | x64 | {badge('Windows x64', 'zip', 'windows', f'{base}/ucm-accept-windows-x64.zip')} |")
     add(f"| Windows | ARM64 | {badge('Windows ARM64', 'zip mock', 'windows', f'{base}/ucm-accept-windows-arm64.zip')} |")
     add(f"| Linux | amd64 | {badge('Linux amd64', 'tar.gz', 'linux', f'{base}/ucm-accept-linux-amd64.tar.gz')} "

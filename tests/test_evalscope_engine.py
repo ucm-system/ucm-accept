@@ -185,20 +185,31 @@ SLA_FAILURE_OUTPUT = (
 )
 
 
-def test_external_version_not_policed(config: Config, monkeypatch: pytest.MonkeyPatch):
+def _dummy_executable(tmp_path: Path) -> str:
+    """构造一个存在的可执行文件路径，让外部模式通过存在性校验（CI 上 PATH 无 evalscope）。"""
+    path = tmp_path / "dummy-evalscope"
+    path.write_text("", encoding="utf-8")
+    return str(path)
+
+
+def test_external_version_not_policed(config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """源码/开发模式：外部环境版本由使用者自管，工具不拦截，只在日志中如实标注。"""
     from ucm_accept.engine import evalscope_engine as mod
 
+    config.set("evalscope.executable", _dummy_executable(tmp_path))
     monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.8.0")
     eng = EvalScopeEngine(config)
     assert eng.version == "1.8.0"
     assert "evalscope 1.8.0（外部环境" in eng.banner
 
 
-def test_version_unknown_does_not_block(config: Config, monkeypatch: pytest.MonkeyPatch):
+def test_version_unknown_does_not_block(
+    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """外部环境读不到版本号（自定义脚本等）：不阻断，横幅如实标注版本未知。"""
     from ucm_accept.engine import evalscope_engine as mod
 
+    config.set("evalscope.executable", _dummy_executable(tmp_path))
     monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "")
     eng = EvalScopeEngine(config)
     assert eng.version == ""
@@ -311,6 +322,7 @@ def test_unrecognized_arguments_hint_in_error(
         def kill(self) -> None:
             return None
 
+    config.set("evalscope.executable", _dummy_executable(tmp_path))
     monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
     monkeypatch.setattr(mod.subprocess, "Popen", lambda argv, **kwargs: FakeProcess())
     eng = EvalScopeEngine(config)
@@ -332,9 +344,12 @@ def test_unrecognized_arguments_hint_in_error(
     assert "evalscope[perf]>=1.15" in message
 
 
-def test_banner_reports_external_version(config: Config, monkeypatch: pytest.MonkeyPatch):
+def test_banner_reports_external_version(
+    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     from ucm_accept.engine import evalscope_engine as mod
 
+    config.set("evalscope.executable", _dummy_executable(tmp_path))
     monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
     eng = EvalScopeEngine(config)
     assert "evalscope 1.15.0" in eng.banner

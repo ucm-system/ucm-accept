@@ -45,6 +45,10 @@ def test_load_assets_manifest_summarizes(tmp_path: Path):
 def test_notes_asset_section_uses_real_manifest(tmp_path: Path):
     info = load_assets_manifest(str(_write_manifest(tmp_path)))
     notes = build_notes("v1.2.0", "ucm-system/ucm-accept", "ghcr.io/x/ucm-accept", info)
+    # OS 下载表第一行即资源包（全平台通用）
+    table = notes.split("### 按 OS 下载")[1].split("###")[0]
+    rows = [line for line in table.splitlines() if line.startswith("|")]
+    assert rows[2].startswith("| 离线资源包 | 全平台通用 |")  # rows[0] 表头、rows[1] 分隔线
     # 内容速览来自真实清单：tokenizer 数量与名称、解压后大小、生成时间
     assert "| Tokenizer | 2 个模型 |" in notes
     assert "DeepSeek-V3.1-Terminus" in notes
@@ -61,6 +65,7 @@ def test_notes_asset_section_uses_real_manifest(tmp_path: Path):
 
 def test_notes_asset_section_without_manifest_is_generic():
     notes = build_notes("v1.2.0", "ucm-system/ucm-accept", "ghcr.io/x/ucm-accept", {})
+    assert "| 离线资源包 | 全平台通用 |" in notes
     assert "以包内 `manifest.json` 为准" in notes
     assert "16 个 tokenizer" not in notes  # 不再硬编码数字
     assert "Sort-Object Name" in notes
