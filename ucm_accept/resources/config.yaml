@@ -26,7 +26,8 @@ app:
 # 可选值：perf / multiturn / sla / accuracy / agent
 # =============================================================================
 run:
-  items: [perf, multiturn, sla, accuracy, agent]
+  # 默认执行范围：SLA 与 AgentX 默认不选（现场按需在 GUI/CLI 勾选启用）
+  items: [perf, multiturn, accuracy]
 
 endpoint:
   base_url: http://127.0.0.1:8801/v1
@@ -46,17 +47,30 @@ defaults:
   hit_rate: 0.9
 
 perf:
-  # 并发梯度；默认单点 8 并发，可改为 [4, 8, 16] 等梯度。
+  # 多组压测口径（每组独立执行 EvalScope perf，逐组聚合为一张性能曲线）：
+  #   parallel 并发梯度 / number 每并发点请求数 / input 输入长度 / output 输出 tokens /
+  #   prefix_ratio 前缀命中率 / prefix_count 前缀种数
+  groups:
+    - parallel: [8, 16, 32]
+      number: 256
+      input: 32768
+      output: 512
+      prefix_ratio: 0.9
+      prefix_count: 128
+    - parallel: [8, 16, 32]
+      number: 128
+      input: 65536
+      output: 512
+      prefix_ratio: 0.9
+      prefix_count: 64
+  # 未配置 groups 时回退使用以下全局单组字段：
   parallel: [8]
   number: 64
   warmup_num: 0
-  # 输入长度（min = max，同一值）。
   min_prompt_length: 65536
   max_prompt_length: 65536
-  # 输出 tokens（min = max，同一值）。
   min_tokens: 512
   max_tokens: 512
-  # 前缀命中：prefix-length = 输入长度 × 命中率（取整）；prefix-count 为前缀种数。
   prefix_count: 32
   tokenizer_path: Qwen/Qwen2.5-0.5B-Instruct
   dataset: random
@@ -74,11 +88,11 @@ multiturn:
     share_gpt_zh:
       label: 日常对话（中文）
       dataset: share_gpt_zh_multi_turn
-      description: ShareGPT 中文真实多轮对话；条数 12、轮次 2–5、平均输入约 1K tokens（以数据集实际为准）
+      description: ShareGPT 中文真实多轮对话；条数 12、轮次不限（随数据集实际轮次）、平均输入约 1K tokens
     share_gpt_en:
       label: 日常对话（英文）
       dataset: share_gpt_en_multi_turn
-      description: ShareGPT 英文真实多轮对话；条数 12、轮次 2–5、平均输入约 1K tokens（以数据集实际为准）
+      description: ShareGPT 英文真实多轮对话；条数 12、轮次不限（随数据集实际轮次）、平均输入约 1K tokens
     swe_smith:
       label: Agentic 代码修复（预构建）
       dataset: swe_smith
@@ -93,8 +107,9 @@ multiturn:
   parallel: 4
   # 会话组数：--number 语义为共发起多少条多轮会话（每条会话含多轮，轮数由数据集决定）。
   conversations: 12
-  min_turns: 2
-  max_turns: 5
+  # 轮数不限制：null = 不向 evalscope 传 --min-turns/--max-turns，随数据集实际轮次回放。
+  min_turns: null
+  max_turns: null
   min_tokens: 128
   max_tokens: 512
   request_timeout_s: 180

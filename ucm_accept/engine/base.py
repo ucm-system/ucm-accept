@@ -99,8 +99,8 @@ class MultiturnParams:
     dataset_path: Path | None
     parallel: int
     conversations: int
-    min_turns: int
-    max_turns: int
+    min_turns: int | None
+    max_turns: int | None
     min_tokens: int
     max_tokens: int
     tokenizer_path: str = ""

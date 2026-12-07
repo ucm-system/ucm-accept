@@ -580,12 +580,12 @@ class EvalScopeEngine(Engine):
             argv.extend(["--dataset-path", str(params.dataset_path)])
         if params.tokenizer_path:
             argv.extend(["--tokenizer-path", params.tokenizer_path])
+        argv.extend(["--multi-turn"])
+        if params.min_turns is not None:
+            argv.extend(["--min-turns", str(params.min_turns)])
+        if params.max_turns is not None:
+            argv.extend(["--max-turns", str(params.max_turns)])
         argv.extend([
-            "--multi-turn",
-            "--min-turns",
-            str(params.min_turns),
-            "--max-turns",
-            str(params.max_turns),
             "--parallel",
             str(params.parallel),
             "--number",
@@ -622,7 +622,7 @@ class EvalScopeEngine(Engine):
             output_dir,
             log,
             cancel,
-            timeout_s=max(900, int(params.request_timeout_s) * max(1, params.max_turns) + 300),
+            timeout_s=max(900, int(params.request_timeout_s) * max(1, params.max_turns or 1) + 300),
             secret=endpoint.api_key,
         )
         metrics = parse_multiturn_metrics(result.text)

@@ -124,8 +124,8 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
     config.set("multiturn.scenarios_selected", selected)
     config.set("multiturn.conversations", max(1, int(mt.get("conversations", 12))))
     config.set("multiturn.parallel", max(1, int(mt.get("parallel", 4))))
-    config.set("multiturn.min_turns", max(1, int(mt.get("min_turns") or 2)))
-    config.set("multiturn.max_turns", max(1, int(mt.get("max_turns") or 5)))
+    config.set("multiturn.min_turns", max(1, int(mt["min_turns"])) if mt.get("min_turns") else None)
+    config.set("multiturn.max_turns", max(1, int(mt["max_turns"])) if mt.get("max_turns") else None)
 
     sla = payload.get("sla") or {}
     config.set("sla.input_length", int(sla.get("input", 65536)))
@@ -287,8 +287,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 or [str(config.get("multiturn.scenario", ""))],
                 "conversations": int(config.get("multiturn.conversations", 12)),
                 "parallel": int(config.get("multiturn.parallel", 4)),
-                "min_turns": int(config.get("multiturn.min_turns", 2)),
-                "max_turns": int(config.get("multiturn.max_turns", 5)),
+                "min_turns": config.get("multiturn.min_turns") or None,
+                "max_turns": config.get("multiturn.max_turns") or None,
             },
             "sla": {
                 "input": int(config.get("sla.input_length", 65536)),

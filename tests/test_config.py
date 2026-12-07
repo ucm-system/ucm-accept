@@ -73,7 +73,7 @@ def test_masked_api_key():
 
 
 def test_run_items_defaults_to_all(config: Config):
-    assert config.run_items() == ["perf", "multiturn", "sla", "accuracy", "agent"]
+    assert config.run_items() == ["perf", "multiturn", "accuracy"]
 
 
 def test_run_items_subset_is_ordered():

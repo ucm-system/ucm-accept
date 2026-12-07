@@ -411,7 +411,7 @@ def _config_menu(service: AcceptanceService) -> None:
         ) or "未选择"
         print(f" [2] 多轮对话   {sel_label} · 会话 {cfg.get('multiturn.conversations')}"
               f" · 并行 {cfg.get('multiturn.parallel')}"
-              f" · 轮次 {cfg.get('multiturn.min_turns')}-{cfg.get('multiturn.max_turns')}")
+              f" · 轮次 {cfg.get('multiturn.min_turns') or '不限'}-{cfg.get('multiturn.max_turns') or '不限'}")
         print(f" [3] SLA        {cfg.get('sla.mode')} · 输入 {cfg.get('sla.input_length')}"
               f" / 输出 {cfg.get('sla.output_tokens')}"
               f" · 并发 {cfg.get('sla.auto_tune.lower')}-{cfg.get('sla.auto_tune.upper')}")
@@ -490,7 +490,7 @@ def _config_multiturn(service: AcceptanceService) -> None:
         cfg.set("multiturn.scenarios_selected", [key for key in keys if key in chosen])
     conversations = _prompt_int("会话组数", int(cfg.get("multiturn.conversations", 12) or 12))
     parallel = _prompt_int("并发会话", int(cfg.get("multiturn.parallel", 4) or 4))
-    min_turns = _prompt_int("最少轮数", int(cfg.get("multiturn.min_turns", 2) or 2))
+    min_turns = _prompt_int("最少轮数（0 = 不限）", int(cfg.get("multiturn.min_turns") or 0))
     max_turns = _prompt_int("最多轮数", int(cfg.get("multiturn.max_turns", 5) or 5))
     cfg.set("multiturn.conversations", max(1, conversations))
     cfg.set("multiturn.parallel", max(1, parallel))

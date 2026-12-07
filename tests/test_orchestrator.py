@@ -15,13 +15,13 @@ def test_mock_full_acceptance(config: Config):
     orchestrator = Orchestrator(config, MockEngine(profile="nominal", delay_ms=0))
     report = orchestrator.run_all()
     assert report.conclusion == "通过"
-    assert set(report.items) == set(ITEM_KEYS)
+    assert set(report.items) == {"perf", "multiturn", "accuracy"}
     assert all(item.status == Status.PASSED for item in report.items.values())
     assert (orchestrator.run_dir / "report.html").exists()
     assert (orchestrator.run_dir / "report.json").exists()
     data = json.loads((orchestrator.run_dir / "report.json").read_text(encoding="utf-8"))
     assert data["conclusion"] == "通过"
-    assert len(data["items"]) == 5
+    assert len(data["items"]) == 3
     # 模拟模式也保留可追溯的执行命令
     assert data["items"]["perf"]["detail"]["command"]
     assert "模拟模式" in data["items"]["perf"]["detail"]["command"]
@@ -86,6 +86,7 @@ def test_accuracy_respects_dataset_enabled(config: Config):
 
 def test_mock_degraded_profile_fails_sla(config: Config):
     config.set("sla.mode", "auto_tune")
+    config.set("run.items", ["perf", "multiturn", "sla", "accuracy", "agent"])
     orchestrator = Orchestrator(config, MockEngine(profile="degraded", delay_ms=0))
     report = orchestrator.run_all()
     assert report.items["sla"].status == Status.FAILED

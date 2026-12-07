@@ -27,6 +27,17 @@
   资产，CI 资源包 job 已接线）；预构建文件缺失时报错并提示重新构建资产包；
   场景支持 `conversations` 级别覆盖（swe_smith 固定 256 条）
 
+### Changed（默认测试口径调整）
+
+- **perf 默认改两组压测口径**（`perf.groups`，每组独立执行逐组聚合）：
+  ① 并发 [8,16,32] × 256 请求 × 32K 输入 × 512 输出 × 前缀命中 90%（128 种前缀）；
+  ② 并发 [8,16,32] × 128 请求 × 64K 输入 × 512 输出 × 命中 90%（64 种前缀）；
+  未配置 groups 时仍回退全局单组字段
+- **默认执行范围收敛**：`run.items` 默认 `[perf, multiturn, accuracy]`——SLA 与 AgentX
+  默认不选（现场按需在 GUI/CLI 勾选）；精度项默认全选、跑 2 遍（维持原口径）
+- **多轮轮数不限制**：`multiturn.min_turns/max_turns` 默认 null——不再向 EvalScope 传
+  `--min-turns/--max-turns`，随数据集实际轮次回放；GUI/CLI 支持留空表示不限
+
 ## 1.4.0 — 2026-12-07
 
 ### Fixed

@@ -37,7 +37,7 @@ def test_cli_all_mock(tmp_path: Path, capsys):
     assert reports
     data = json.loads(reports[0].read_text(encoding="utf-8"))
     assert data["conclusion"] == "通过"
-    assert len(data["items"]) == 5
+    assert len(data["items"]) == 3
 
 
 def test_cli_items_subset(tmp_path: Path, capsys):
