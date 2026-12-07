@@ -77,7 +77,9 @@ def build_swe_smith(assets_dir: Path, evalscope_ref: str, num_workers: int, outp
         if not script.exists():
             raise SystemExit(f"官方构建脚本不存在：{script}（检查 evalscope_ref={evalscope_ref}）")
         print(f"[swe_smith] 下载 tokenizer：{tokenizer_id} …", flush=True)
-        tokenizer_dir = _snapshot(tokenizer_id, allow_patterns=["tokenizer*", "config.json"])
+        # 官方脚本经 transformers AutoConfig/AutoTokenizer 加载（trust_remote_code），
+        # 需要配置与远代码文件；仅排除 safetensors 权重本体
+        tokenizer_dir = _snapshot(tokenizer_id, allow_patterns=["*.json", "*.py", "tokenizer*"])
         cmd = [
             sys.executable, str(script),
             "--model-path", str(tokenizer_dir),
