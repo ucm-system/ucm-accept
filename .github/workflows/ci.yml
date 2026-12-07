@@ -54,7 +54,8 @@ jobs:
         run: ucm-accept --doctor --mock
       - name: Full mock acceptance
         run: |
-          ucm-accept --mock --fast --all --outputs /tmp/ucm-smoke
+          # 全覆盖虚跑：显式勾选 5 项（默认 run.items 已收敛为 3 项，verify_report 仍要求 5 项）
+          ucm-accept --mock --fast --items perf,multiturn,sla,accuracy,agent --outputs /tmp/ucm-smoke
           REPORT="$(find /tmp/ucm-smoke/runs -name report.json -print -quit)"
           python scripts/verify_report.py "$REPORT"
       - name: Export check
