@@ -6,7 +6,7 @@ import pytest
 
 from ucm_accept.config import Config
 from ucm_accept.engine.mock import MockEngine
-from ucm_accept.models import ITEM_KEYS, Status
+from ucm_accept.models import Status
 from ucm_accept.orchestrator import Orchestrator
 
 
