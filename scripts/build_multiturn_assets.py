@@ -94,15 +94,17 @@ def build_swe_smith(assets_dir: Path, evalscope_ref: str, num_workers: int, outp
         for flag, value in SWE_BUILD_ARGS.items():
             cmd += [f"--{flag}", str(value)]
         print("[swe_smith] 预构建（下载 SWE-smith 轨迹 + 分词裁剪，可能需要较长时间）…", flush=True)
-        try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
-        except subprocess.CalledProcessError as exc:
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if proc.returncode != 0:
+            # 回显失败输出（合并 stdout/stderr——官方脚本错误可能打到任一通道）
+            combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            tail = combined.strip().splitlines()[-25:]
+            print("\n".join(tail), file=sys.stderr, flush=True)
             # 唯一候选数不足 --number 时（如 16K 首轮过滤下仅 156 个候选），
             # 按官方 --replicas 机制放大：number 个唯一会话 × replicas 次重复 = 目标条数
-            stderr = exc.stderr or ""
-            match = _RE_CANDIDATES.search(stderr)
+            match = _RE_CANDIDATES.search(combined)
             if not match:
-                raise
+                raise SystemExit(f"官方预构建脚本失败（退出码 {proc.returncode}），详见上方输出")
             candidates, requested = int(match.group(1)), int(match.group(2))
             replicas = math.ceil(requested / candidates)
             new_number = max(1, requested // replicas)
