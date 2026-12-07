@@ -20,8 +20,8 @@ from __future__ import annotations
 import io
 import json
 import queue
-import tarfile
 import threading
+import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -179,6 +179,16 @@ def create_app(service: AcceptanceService) -> FastAPI:
         "events": None,  # 当前运行的 SSE 队列
         "log_lines": [],  # 当前执行的日志（轮询通道用）
         "error": None,
+        "import_job": {  # 资源包导入后台任务（轮询 /api/assets/import/status）
+            "running": False,
+            "stage": "",
+            "message": "",
+            "started_at": None,
+            "result": None,
+            "error": None,
+        },
+        "import_lock": threading.Lock(),
+        "import_thread": None,
     }
     # 页面重开 / 进程重启后恢复最近一次执行的日志现场
     _last_log = find_latest_report(service.outputs_root)
@@ -349,22 +359,65 @@ def create_app(service: AcceptanceService) -> FastAPI:
 
     @app.post("/api/assets/import")
     def assets_import(body: AssetImportBody) -> dict[str, Any]:
+        """后台启动资源包导入（合并分卷 → 解压 → SHA256 校验），前端轮询 status。
+
+        大包解压动辄数分钟，同步请求易被浏览器/代理掐断；改为后台任务 +
+        轮询后导入过程可感知、页面可关闭重开再查。
+        """
+        raw = str(body.path or "").strip()
+        if not raw:
+            raise HTTPException(status_code=400, detail="资源包路径为空")
+        job = state["import_job"]
+        with state["import_lock"]:
+            if job["running"]:
+                raise HTTPException(status_code=409, detail="已有资源包导入任务正在进行，请等待完成")
+            job.update(
+                running=True, stage="prepare", message="准备导入…",
+                started_at=time.time(), result=None, error=None,
+            )
+
         from .assetpack import import_asset_pack
 
-        try:
-            result = import_asset_pack(service.config, body.path)
-        except (FileNotFoundError, ValueError, tarfile.TarError, OSError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        hub = Path(result["hub"])
-        total, problems = assets_hub.verify_manifest(hub)
-        return {
-            "configured": not problems,
-            "path": str(hub),
-            "description": assets_hub.describe(hub),
-            "manifest_total": total,
-            "problems": problems,
-            "tokenizers": assets_hub.builtin_tokenizers(hub),
-        }
+        def progress(stage: str, message: str) -> None:
+            job["stage"] = stage
+            job["message"] = message
+
+        def runner() -> None:
+            try:
+                result = import_asset_pack(service.config, raw, progress=progress)
+                hub = Path(result["hub"])
+                total, problems = assets_hub.verify_manifest(hub)
+                job["result"] = {
+                    "configured": not problems,
+                    "path": str(hub),
+                    "description": assets_hub.describe(hub),
+                    "manifest_total": total,
+                    "problems": problems,
+                    "tokenizers": assets_hub.builtin_tokenizers(hub),
+                    "summary": result.get("summary") or {},
+                    "reused": bool(result.get("reused")),
+                }
+                job["stage"] = "done"
+            except Exception as exc:  # noqa: BLE001 - 导入异常进入轮询结果
+                job["error"] = str(exc)
+                job["stage"] = "error"
+            finally:
+                job["running"] = False
+
+        thread = threading.Thread(target=runner, name="ucm-assets-import", daemon=True)
+        state["import_thread"] = thread
+        thread.start()
+        return {"started": True}
+
+    @app.get("/api/assets/import/status")
+    def assets_import_status() -> dict[str, Any]:
+        job = dict(state["import_job"])
+        started_at = job.get("started_at")
+        job["elapsed_s"] = (
+            round(time.time() - float(started_at), 1)
+            if job.get("running") and started_at else None
+        )
+        return job
 
     @app.post("/api/run")
     def run(body: RunBody) -> JSONResponse:

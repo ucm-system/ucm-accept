@@ -621,23 +621,59 @@ def _tokenizer_menu(service: AcceptanceService) -> None:
 # ---------------------------------------------------------------- 资产包
 
 
+STAGE_LABELS = {"merge": "合并", "extract": "解压", "verify": "校验"}
+
+
+def _print_pack_summary(summary: dict) -> None:
+    if not summary:
+        return
+    from .assetpack import human_size
+
+    print(f"  包生成时间：{summary.get('generated_at') or '未知'}")
+    categories = summary.get("categories") or {}
+    parts = []
+    if categories.get("tokenizer"):
+        parts.append(f"tokenizer {categories['tokenizer']} 个文件")
+    if categories.get("dataset-cache"):
+        parts.append(f"数据集缓存 {categories['dataset-cache']} 个文件")
+    if categories.get("dataset"):
+        parts.append(f"多轮预设 {categories['dataset']} 个文件")
+    if categories.get("other"):
+        parts.append(f"其他 {categories['other']} 个")
+    parts.append(f"合计 {_human_size(float(summary.get('total_size') or 0))}")
+    print("  内容：" + "；".join(parts))
+    tokenizers = summary.get("tokenizers") or []
+    if tokenizers:
+        head = "、".join(tokenizers[:5]) + ("…" if len(tokenizers) > 5 else "")
+        print(f"  内置 tokenizer（{len(tokenizers)} 个）：{head}")
+
+
 def _import_asset_pack(service: AcceptanceService) -> None:
     raw = _prompt("资源包路径（tar.gz / part-00 分卷 / 已解压目录）", "")
     if not raw:
         return
-    print(DIM("导入中：合并分卷 → 解压 → SHA256 校验…（大包需要几分钟）"))
+
+    def progress(stage: str, message: str) -> None:
+        print(f"  [{STAGE_LABELS.get(stage, stage)}] {message}", flush=True)
+
+    print(DIM("导入流程：合并分卷 → 解压 → SHA256 校验；大包约需几分钟，进度见下。"))
     try:
-        result = import_asset_pack(service.config, raw)
+        result = import_asset_pack(service.config, raw, progress=progress)
     except (FileNotFoundError, ValueError, tarfile.TarError, OSError) as exc:
         print(RED(f"导入失败：{exc}"))
         return
     total, problems = result["total"], result["problems"]
     if problems:
         print(RED(f"校验失败：manifest {total} 项中 {len(problems)} 个问题："))
-        for problem in problems:
+        for problem in problems[:10]:
             print(f"  · {problem}")
+        if len(problems) > 10:
+            print(f"  · … 其余 {len(problems) - 10} 个问题见完整输出")
+        print(DIM("排查：分卷缺失或下载损坏时请重新下载后重导；目录被改动过时请恢复原始内容。"))
         return
-    print(GREEN(f"资产包已导入并校验通过（manifest {total} 项）：{result['hub']}"))
+    reused = "（检测到已导入过，秒级复用）" if result.get("reused") else ""
+    print(GREEN(f"资产包已导入并校验通过（manifest {total} 项）：{result['hub']}{reused}"))
+    _print_pack_summary(result.get("summary") or {})
     print(DIM(f"持久化方式：export UCM_ASSETS_DIR={result['hub']}"))
 
 

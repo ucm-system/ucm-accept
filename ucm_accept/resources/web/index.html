@@ -166,9 +166,10 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
           <div style="flex:2"><label class="field">资源包路径（tar.gz / part-00 分卷 / 已解压目录）</label>
             <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.2.0.tar.gz.part-00"></div>
           <div style="flex:0;display:flex;align-items:flex-end;padding-bottom:6px">
-            <button class="ghost" onclick="importAssets()">导入并校验</button></div>
+            <button class="ghost" id="assets-import-btn" onclick="importAssets()">导入并校验</button></div>
         </div>
-        <div id="assets-result" style="font-size:12.5px;margin-top:6px"></div>
+        <div id="assets-result" style="font-size:12.5px;margin-top:6px;white-space:pre-wrap"></div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">提示：填 part-00 分卷路径即可，合并 / 解压 / SHA256 校验自动完成；重复导入同一包会跳过解压秒级复用。release 页的离线资源包章节有各平台命令行导入方式。</div>
       </div>
     </div>
     <div class="row" style="margin-top:14px">
@@ -547,27 +548,95 @@ async function refreshAssets() {
   }
 }
 
+let importTimer = null;
+const STAGE_CN = {prepare: '准备', merge: '合并分卷', extract: '解压', verify: 'SHA256 校验', done: '完成', error: '失败'};
+
+function humanSize(bytes) {
+  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(1) + ' GiB';
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MiB';
+  return Math.round(bytes / 1024) + ' KiB';
+}
+
+function fmtElapsed(sec) {
+  const s = Math.floor(sec);
+  if (s < 60) return s + ' 秒';
+  return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒';
+}
+
+function setImportBusy(busy) {
+  const btn = document.getElementById('assets-import-btn');
+  if (btn) btn.disabled = busy;
+}
+
 async function importAssets() {
   const errEl = document.getElementById('assets-result');
-  errEl.style.color = 'var(--muted)';
-  errEl.textContent = '导入中：合并分卷 → 解压 → SHA256 校验…（大包需要几分钟）';
+  const path = document.getElementById('assets-path').value.trim();
+  if (!path) { errEl.style.color = '#c21b17'; errEl.textContent = '请先填写资源包路径'; return; }
   try {
     const r = await fetch('/api/assets/import', {method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({path: document.getElementById('assets-path').value})});
+      body: JSON.stringify({path: path})});
     const d = await r.json();
     if (!r.ok) {
       errEl.style.color = '#c21b17';
       errEl.textContent = '导入失败：' + (d.detail || r.statusText);
       return;
     }
-    if ((d.problems || []).length) {
-      errEl.style.color = '#c21b17';
-      errEl.textContent = '校验未通过：' + escapeHtml((d.problems || []).join('；'));
+    setImportBusy(true);
+    errEl.style.color = 'var(--muted)';
+    errEl.textContent = '导入已开始，正在合并 / 解压 / 校验…';
+    if (importTimer) clearInterval(importTimer);
+    importTimer = setInterval(pollImportStatus, 1000);
+    pollImportStatus();
+  } catch (e) {
+    errEl.style.color = '#c21b17';
+    errEl.textContent = '导入失败：' + e;
+  }
+}
+
+function renderPackSummary(el, summary, reused, manifestTotal, path) {
+  let lines = ['✓ 导入成功' + (reused ? '（此前已导入，秒级复用）' : '') + '：manifest ' + manifestTotal + ' 项全部完整'];
+  lines.push('位置：' + path);
+  if (summary && summary.files) {
+    const c = summary.categories || {};
+    const parts = [];
+    if (c.tokenizer) parts.push('tokenizer ' + c.tokenizer + ' 个文件');
+    if (c['dataset-cache']) parts.push('数据集缓存 ' + c['dataset-cache'] + ' 个文件');
+    if (c.dataset) parts.push('多轮预设 ' + c.dataset + ' 个文件');
+    parts.push('合计 ' + humanSize(summary.total_size || 0));
+    lines.push('内容：' + parts.join('；'));
+    lines.push('包生成时间：' + (summary.generated_at || '未知'));
+  }
+  el.style.color = '#1d7a3d';
+  el.textContent = lines.join('\n');
+}
+
+async function pollImportStatus() {
+  const errEl = document.getElementById('assets-result');
+  try {
+    const d = await (await fetch('/api/assets/import/status')).json();
+    if (d.running) {
+      const stage = STAGE_CN[d.stage] || d.stage || '';
+      const elapsed = d.elapsed_s != null ? '，已用时 ' + fmtElapsed(d.elapsed_s) : '';
+      errEl.style.color = 'var(--muted)';
+      errEl.textContent = '[' + stage + '] ' + (d.message || '') + elapsed + '（可离开此页，导入在后台继续）';
       return;
     }
-    errEl.style.color = '#1d7a3d';
-    errEl.textContent = '✓ 导入成功：manifest ' + d.manifest_total + ' 项全部完整，已生效（' + d.path + '）';
+    if (importTimer) { clearInterval(importTimer); importTimer = null; }
+    setImportBusy(false);
+    if (d.error) {
+      errEl.style.color = '#c21b17';
+      errEl.textContent = '导入失败：' + d.error + '\n排查：分卷请放同一目录且编号连续（part-00、01…）；下载损坏请重新下载对应分卷。';
+      return;
+    }
+    const r = d.result || {};
+    if ((r.problems || []).length) {
+      errEl.style.color = '#c21b17';
+      errEl.textContent = '校验未通过（' + (r.problems || []).length + ' 个问题）：\n· ' + (r.problems || []).slice(0, 8).join('\n· ') +
+        '\n排查：目录内容可能被改动或下载不完整，请重新下载资源包后重导。';
+      return;
+    }
+    renderPackSummary(errEl, r.summary, r.reused, r.manifest_total, r.path);
     await refreshAssets();
     const s = await (await fetch('/api/state')).json();  // 刷新内置 tokenizer 下拉
     STATE.tokenizer = s.tokenizer;
@@ -576,7 +645,9 @@ async function importAssets() {
     toast('资产包已导入并生效');
   } catch (e) {
     errEl.style.color = '#c21b17';
-    errEl.textContent = '导入失败：' + e;
+    errEl.textContent = '导入状态读取失败：' + e;
+    if (importTimer) { clearInterval(importTimer); importTimer = null; }
+    setImportBusy(false);
   }
 }
 
@@ -588,7 +659,17 @@ function escapeHtml(text) {
 function toggleGear() {
   const p = document.getElementById('gear-panel');
   p.style.display = p.style.display === 'none' ? '' : 'none';
-  if (p.style.display === '') refreshAssets();
+  if (p.style.display === '') {
+    refreshAssets();
+    // 页面重开时若导入任务仍在后台执行，自动接上进度轮询
+    fetch('/api/assets/import/status').then(r => r.json()).then(d => {
+      if (d.running && !importTimer) {
+        setImportBusy(true);
+        importTimer = setInterval(pollImportStatus, 1000);
+        pollImportStatus();
+      }
+    }).catch(() => {});
+  }
 }
 function toggleLog() {
   const el = document.getElementById('log');

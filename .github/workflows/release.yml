@@ -299,11 +299,15 @@ jobs:
           VERSION="${{ needs.prepare.outputs.version }}"
           tar -czf "ucm-assets-${VERSION}.tar.gz" -C ucm-assets .
           sha256sum "ucm-assets-${VERSION}.tar.gz" > "ucm-assets-${VERSION}.tar.gz.sha256"
-          ls -lh ucm-assets-*.tar.gz*
+          # manifest 单独随 artifact 传出，供 release notes 生成真实内容速览
+          cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
+          ls -lh ucm-assets-*.tar.gz* ucm-assets-manifest-*.json
       - uses: actions/upload-artifact@v4
         with:
           name: asset-pack
-          path: ucm-assets-*.tar.gz*
+          path: |
+            ucm-assets-*.tar.gz*
+            ucm-assets-manifest-*.json
           if-no-files-found: error
 
   docker-images:
@@ -476,10 +480,14 @@ jobs:
       - name: Generate release notes (按 OS 徽标下载表)
         run: |
           IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/ucm-accept"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          MANIFEST="release-assets/asset-pack/ucm-assets-manifest-${VERSION}.json"
+          [ -f "$MANIFEST" ] || MANIFEST=""
           python scripts/gen_release_notes.py \
-            --tag "v${{ needs.prepare.outputs.version }}" \
+            --tag "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
             --image "$IMAGE" \
+            --assets-manifest "$MANIFEST" \
             --output notes.md
           cat notes.md
       - name: Publish GitHub Release

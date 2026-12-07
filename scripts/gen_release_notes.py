@@ -2,12 +2,20 @@
 """生成 Release 说明：按 OS 下载的徽标表格 + Docker 拉取 + 离线资源包。
 
 用法：python scripts/gen_release_notes.py --tag v1.2.0 --repo Potterluo/ucm-accept \
-        --image ghcr.io/potterluo/ucm-accept --output notes.md
+        --image ghcr.io/potterluo/ucm-accept --output notes.md \
+        [--assets-manifest ucm-assets-manifest-1.2.0.json]
+
+--assets-manifest 指向资产包内的 manifest.json（CI 随 asset-pack artifact 传出）；
+提供时资源包章节按真实清单生成内容速览（tokenizer / 数据集 / 解压后大小 / 生成时间），
+缺失时退化为不带数字的通用说明。
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
+from typing import Any
 
 COLORS = {
     "windows": "0078D4",
@@ -36,7 +44,120 @@ def badge(label: str, message: str, kind: str, target: str) -> str:
     return f"[![{label} {message}]({url})]({target})"
 
 
-def build_notes(tag: str, repo: str, image: str) -> str:
+def _human_gib(size: float) -> str:
+    if size >= 1024**3:
+        return f"{size / 1024**3:.1f} GiB"
+    return f"{size / 1024**2:.0f} MiB"
+
+
+def load_assets_manifest(path: str | None) -> dict[str, Any]:
+    """读取资产包 manifest.json，提取 release notes 需要的内容速览字段。"""
+    if not path:
+        return {}
+    try:
+        manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    assets = manifest.get("assets", []) or []
+    categories: dict[str, int] = {}
+    total = 0
+    tokenizers: list[str] = []
+    for item in assets:
+        category = str(item.get("category", "other"))
+        categories[category] = categories.get(category, 0) + 1
+        total += int(item.get("size", 0) or 0)
+        rel = str(item.get("path", ""))
+        if rel.startswith("tokenizers/") and rel.count("/") >= 2:
+            name = rel.split("/")[1]
+            if name not in tokenizers:
+                tokenizers.append(name)
+    return {
+        "generated_at": str(manifest.get("generated_at", "")),
+        "schema_version": manifest.get("schema_version"),
+        "files": len(assets),
+        "total_size": total,
+        "categories": categories,
+        "tokenizers": sorted(tokenizers),
+    }
+
+
+def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    add = lines.append
+    add("### 离线资源包（Offline Asset Pack）")
+    add("")
+    add(f"{badge('Offline Asset Pack', f'{version} part-00+ 合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')} "
+        f"{badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')}")
+    add("")
+    add("**这是什么**：一份离线物料包，为 ucm-accept 提供 tokenizer、精度数据集缓存、多轮对话"
+        "预设与 AgentX traces，全部交付形态（Docker / deb / rpm / exe / wheel）通用，"
+        "导入一次即可；所有文件带 SHA256 清单，导入时逐文件校验。")
+    add("")
+    # 内容速览：CI 提供 manifest 时按真实数字生成，避免文档与包内容漂移
+    if info:
+        cats = info["categories"]
+        tok = info["tokenizers"]
+        tok_head = "、".join(tok[:4]) + ("…" if len(tok) > 4 else "")
+        add("**内容速览**（来自包内 manifest.json，现场可用 `ucm-accept --doctor` 复核）：")
+        add("")
+        add("| 内容 | 数量 | 说明 |")
+        add("|---|---|---|")
+        tok_desc = tok_head if tok else "见包内 tokenizers/ 目录"
+        add(f"| Tokenizer | {len(tok)} 个模型 | {tok_desc} |")
+        add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / BFCL-v3 等预热缓存 |")
+        add(f"| 多轮场景预设 | {cats.get('dataset', 0)} 个文件 | 多轮对话与 Agent 轨迹数据 |")
+        add(f"| 合计 | {info['files']} 个文件 | 解压后约 {_human_gib(info['total_size'])}（下载约 5 GiB，分卷下载） |")
+        add("")
+        add(f"包生成时间：{info['generated_at'] or '未知'}；manifest schema v{info.get('schema_version', 1)}。")
+    else:
+        add("**内容速览**：以包内 `manifest.json` 为准（tokenizer / 精度数据集缓存 / 多轮预设 /"
+            " AgentX traces；现场可用 `ucm-accept --doctor` 复核文件数与 SHA256）。")
+        add("")
+    add("**兼容性**：适用于 ucm-accept ≥ 1.2（manifest schema 1）；工具更新不要求重导资源包，"
+        "新数据集版本会随 Release 一并发布。")
+    add("")
+    add("**导入（任选其一，首次约 5–15 分钟，视磁盘而定）**：")
+    add("")
+    add("- **GUI（全平台，推荐）**：启动工具（Windows 双击 `ucm-accept.exe`；Linux / macOS 运行"
+        " `ucm-accept` 后按 `G` 打开浏览器界面）→ 右上 ⚙ 齿轮 → 「离线资产包」→ 填入 `part-00` 文件"
+        "路径 → 「导入并校验」。自动完成合并、解压、SHA256 校验，界面实时显示进度；"
+        "重复导入同一包会跳过解压秒级复用。")
+    add("- **Linux / macOS 命令行**：")
+    add("")
+    add("```bash")
+    add(f"cat ucm-assets-{version}.tar.gz.part-* > ucm-assets-{version}.tar.gz")
+    add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256   # 校验失败 = 分卷缺失或下载损坏")
+    add(f"mkdir -p ~/ucm-assets && tar -xzf ucm-assets-{version}.tar.gz -C ~/ucm-assets")
+    add("UCM_ASSETS_DIR=~/ucm-assets ucm-accept --doctor   # 校验资产包与就绪状态")
+    add("```")
+    add("- **Windows PowerShell**（Windows 10+ 自带 tar；命令按卷数自动适配）：")
+    add("")
+    add("```powershell")
+    add("$out = [IO.File]::Create(\"ucm-assets-" + version + ".tar.gz\")")
+    add("Get-ChildItem \"ucm-assets-" + version + ".tar.gz.part-*\" | Sort-Object Name | ForEach-Object {")
+    add("  $s = [IO.File]::OpenRead($_.FullName); $s.CopyTo($out); $s.Dispose()")
+    add("}")
+    add("$out.Dispose()")
+    add(f"Get-FileHash ucm-assets-{version}.tar.gz -Algorithm SHA256   # 与 .sha256 文件对照")
+    add("tar -xzf ucm-assets-" + version + ".tar.gz -C C:\\ucm-assets")
+    add('$env:UCM_ASSETS_DIR = "C:\\ucm-assets"')
+    add("ucm-accept --doctor")
+    add("```")
+    add("")
+    add("**常见问题**：")
+    add("")
+    add("- `sha256sum -c` / `Get-FileHash` 不一致：先 `ls ucm-assets-*.tar.gz.part-*` 核对分卷编号连续"
+        "（part-00、01、02…），补齐缺失分卷重新合并；单卷损坏请重新下载该卷。")
+    add("- GUI 导入报「分卷不完整」：缺少 part-XX，把全部分卷放同一目录后重导。")
+    add("- 导入后 `--doctor` 提示数据集缓存缺失：该版本包未包含该数据集，可只跳过对应精度项；"
+        "其余测试不受影响。")
+    add("")
+    return lines
+
+
+def build_notes(
+    tag: str, repo: str, image: str, assets_info: dict[str, Any] | None = None
+) -> str:
     version = tag.removeprefix("v")
     base = f"https://github.com/{repo}/releases/download/{tag}"
     lines: list[str] = []
@@ -73,28 +194,9 @@ def build_notes(tag: str, repo: str, image: str) -> str:
     add("```")
     add("")
 
-    add("### 离线资源包（UCM Accept 无感使用）")
-    add("")
-    add(f"{badge('Offline Asset Pack', f'{version} part-00+ 合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')} "
-        f"{badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')}")
-    add("")
-    add("包含 16 个 tokenizer、精度数据集、多轮场景与 AgentX traces（约 5GB）。"
-        "超 2GiB 由 CI 自动分卷（GitHub Release 单文件上限）。三种导入方式任选：")
-    add("")
-    add("**方式一（推荐，全平台零命令行）**：双击 `ucm-accept.exe` 打开验收菜单，输入 `G` 启动浏览器 GUI → 右上 ⚙ 齿轮 →"
-        "「离线资产包」→ 填入 `part-00` 文件路径 → 点「导入并校验」。"
-        "分卷合并、解压、SHA256 校验一步完成，当前会话即时生效。")
-    add("")
-    add("**方式二 Linux / macOS：**")
-    add("")
-    add("```bash")
-    add(f"cat ucm-assets-{version}.tar.gz.part-* > ucm-assets-{version}.tar.gz")
-    add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256")
-    add(f"tar -xzf ucm-assets-{version}.tar.gz -C ~/ucm-assets")
-    add("UCM_ASSETS_DIR=~/ucm-assets ucm-accept --doctor --mock   # 校验 SHA256 与就绪状态")
-    add("```")
-    add("")
-    add("**离线拉取（无法直连 ghcr 时）**：直接 curl Release 附件导入——")
+    lines.extend(_assets_section(base, version, assets_info or {}))
+
+    add("**离线拉取 Docker 镜像（无法直连 ghcr 时）**：直接 curl Release 附件导入——")
     add("")
     add(f"{badge('Docker Image', 'amd64 tar.gz', 'docker', f'{base}/ucm-accept-{version}-amd64.tar.gz')} "
         f"{badge('Docker Image', 'arm64 tar.gz', 'docker', f'{base}/ucm-accept-{version}-arm64.tar.gz')}")
@@ -103,16 +205,6 @@ def build_notes(tag: str, repo: str, image: str) -> str:
     add(f"curl -L -o ucm-accept-{version}-amd64.tar.gz \\")
     add(f"  {base}/ucm-accept-{version}-amd64.tar.gz")
     add(f"docker load -i ucm-accept-{version}-amd64.tar.gz")
-    add("```")
-    add("")
-    add("**方式三 Windows PowerShell**（Windows 10+ 自带 tar）：")
-    add("")
-    add("```powershell")
-    add(f"cmd /c copy /b ucm-assets-{version}.tar.gz.part-00+ucm-assets-{version}.tar.gz.part-01 ucm-assets-{version}.tar.gz")
-    add(f"Get-FileHash ucm-assets-{version}.tar.gz -Algorithm SHA256   # 与 .sha256 文件对照")
-    add(f"tar -xzf ucm-assets-{version}.tar.gz -C C:\\ucm-assets")
-    add('$env:UCM_ASSETS_DIR = "C:\\ucm-assets"')
-    add("ucm-accept --doctor --mock")
     add("```")
     add("")
 
@@ -132,8 +224,13 @@ def main() -> int:
     parser.add_argument("--repo", required=True, help="仓库全名，如 Potterluo/ucm-accept")
     parser.add_argument("--image", required=True, help="镜像名，如 ghcr.io/potterluo/ucm-accept")
     parser.add_argument("--output", required=True, help="输出 markdown 文件")
+    parser.add_argument(
+        "--assets-manifest", default="",
+        help="资产包 manifest.json 路径（CI 随 asset-pack artifact 传出）；"
+             "提供时资源包章节按真实清单生成内容速览",
+    )
     args = parser.parse_args()
-    notes = build_notes(args.tag, args.repo, args.image)
+    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest))
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write(notes)
     print(f"release notes → {args.output}（{len(notes)} 字符）")
