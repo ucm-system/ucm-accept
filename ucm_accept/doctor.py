@@ -4,7 +4,6 @@ import hashlib
 import importlib.util
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from . import assets as assets_hub
 from .config import Config
 from .engine.base import Endpoint
 from .engine.chat import ChatClient
+from .engine.evalscope_engine import probe_evalscope_version, resolve_evalscope_command
 from .utils import compare_versions
 
 
@@ -141,34 +141,29 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
     if mock:
         results.append(_skip("EvalScope", "模拟模式不需要 EvalScope"))
     else:
-        executable = str(config.get("evalscope.executable", "evalscope"))
-        first = executable.split()[0] if executable else "evalscope"
-        resolved = first if Path(first).exists() else shutil.which(first)
+        base_argv, source_label, bundled = resolve_evalscope_command(config)
+        first = base_argv[0]
+        resolved = "打包内置" if bundled else (first if Path(first).exists() else shutil.which(first))
         if resolved:
-            results.append(_ok("EvalScope", str(resolved)))
-            try:
-                proc = subprocess.run(
-                    [*executable.split(), "--version"],
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
+            results.append(_ok("EvalScope（打包内置）" if bundled else "EvalScope", f"{resolved}（{source_label}）"))
+            version = probe_evalscope_version(base_argv)
+            minimum = str(config.get("evalscope.min_version", "1.15.0"))
+            if version:
+                result = _ok("EvalScope 版本", f"{version}（{source_label}）")
+                if compare_versions(version, minimum) < 0:
+                    result = _warn(
+                        "EvalScope 版本",
+                        f"{version} 低于要求的 {minimum}",
+                        "p90_ttft/p90_tpot 原生 SLA 参数与 --prefix-count 需要 EvalScope >= 1.15；"
+                        "打包版已内置验证过的版本，源码运行请升级现场环境",
+                    )
+                results.append(result)
+            elif bundled:
+                results.append(
+                    _fail("EvalScope 版本", "内置 EvalScope 无法读取版本号，打包产物可能不完整，请重新构建离线包")
                 )
-                text = (proc.stdout or proc.stderr).strip().splitlines()
-                if proc.returncode == 0 and text:
-                    version_line = text[0][:160]
-                    result = _ok("EvalScope 版本", version_line)
-                    minimum = str(config.get("evalscope.min_version", "1.15.0"))
-                    if compare_versions(version_line, minimum) < 0:
-                        result = _warn(
-                            "EvalScope 版本",
-                            f"{version_line} 低于要求的 {minimum}",
-                            "p90_ttft/p90_tpot 原生 SLA 参数需要 EvalScope >= 1.15",
-                        )
-                    results.append(result)
-                else:
-                    results.append(_warn("EvalScope 版本", "无法读取版本号"))
-            except (OSError, subprocess.SubprocessError) as exc:
-                results.append(_warn("EvalScope 版本", f"检查失败：{exc}"))
+            else:
+                results.append(_warn("EvalScope 版本", "无法读取版本号"))
         else:
             results.append(
                 _fail(

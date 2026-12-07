@@ -39,6 +39,10 @@ if out is None:
     out = root / "outputs"
 out.mkdir(parents=True, exist_ok=True)
 
+if "--version" in args:
+    print("evalscope 1.15.0")
+    sys.exit(0)
+
 if args and args[0] == "perf":
     if "--sla-auto-tune" in args:
         (out / "sla_summary.json").write_text(json.dumps({

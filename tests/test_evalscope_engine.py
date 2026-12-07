@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,8 @@ def test_perf_uses_native_cli_and_parses_output(tmp_path: Path, engine: EvalScop
     assert "evalscope perf" in command or "fake_evalscope" in command
     assert "--tokenizer-path" in command
     assert "--outputs-dir" in command
+    # 启动日志横幅标注实际使用的版本与来源（fake 经 --version 探测为 1.15.0）
+    assert "evalscope 1.15.0" in engine.banner
 
 
 def test_accuracy_parses_native_report(tmp_path: Path, engine: EvalScopeEngine):
@@ -170,3 +173,169 @@ def test_env_injects_dataset_cache_from_asset_hub(
     monkeypatch.setenv("EVALSCOPE_CACHE", "/opt/ucm-accept/assets/evalscope-cache")
     env2 = engine._env()
     assert env2["EVALSCOPE_CACHE"] == str(cache.resolve())
+
+
+# --------------------------------------------------------------------------
+# EvalScope 版本门控与来源透明化（issue #7：PATH 旧版不识别 --prefix-count）
+# --------------------------------------------------------------------------
+
+SLA_FAILURE_OUTPUT = (
+    "usage: evalscope <command> [<args>]\n"
+    "EvalScope Command Line tool: error: unrecognized arguments: --prefix-count 8"
+)
+
+
+def test_external_version_not_policed(config: Config, monkeypatch: pytest.MonkeyPatch):
+    """源码/开发模式：外部环境版本由使用者自管，工具不拦截，只在日志中如实标注。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.8.0")
+    eng = EvalScopeEngine(config)
+    assert eng.version == "1.8.0"
+    assert "evalscope 1.8.0（外部环境" in eng.banner
+
+
+def test_version_unknown_does_not_block(config: Config, monkeypatch: pytest.MonkeyPatch):
+    """外部环境读不到版本号（自定义脚本等）：不阻断，横幅如实标注版本未知。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "")
+    eng = EvalScopeEngine(config)
+    assert eng.version == ""
+    assert "版本未知" in eng.banner
+
+
+def test_bundled_mode_resolves_to_self_bootstrap(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """打包态强制走 [自身 exe, --run-evalscope-cli] 自举：evalscope.executable 被忽略，
+    即使现场装了同版本也不用。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(mod, "bundled_evalscope_available", lambda: True)
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
+    config.set("evalscope.executable", "/opt/some-external-env/bin/evalscope")
+    eng = EvalScopeEngine(config)
+    assert eng.bundled is True
+    assert eng.base_argv == [sys.executable, mod.BUNDLED_CLI_FLAG]
+    assert eng.source_label == "打包内置"
+    assert eng.banner == "，evalscope 1.15.0（打包内置）"
+    assert mod.BUNDLED_CLI_FLAG in " ".join(eng.base_argv)
+    # PATH / config 上的可执行文件一律不使用
+    assert "evalscope" not in eng.base_argv[0]
+    assert "some-external-env" not in " ".join(eng.base_argv)
+
+
+def test_bundled_missing_hard_fails_no_path_fallback(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """打包产物缺内置 EvalScope：硬失败并明示不回退现场环境，绝不串用 PATH。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(mod, "bundled_evalscope_available", lambda: False)
+    with pytest.raises(Exception) as excinfo:
+        EvalScopeEngine(config)
+    assert "打包版未内置 EvalScope" in str(excinfo.value)
+    assert "不会回退" in str(excinfo.value)
+
+
+def test_bundled_incomplete_package_fails_loudly(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """内置自举连 --version 都读不出来：打包产物缺件，必须硬失败。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(mod, "bundled_evalscope_available", lambda: True)
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "")
+    with pytest.raises(Exception) as excinfo:
+        EvalScopeEngine(config)
+    assert "内置 EvalScope 自举失败" in str(excinfo.value)
+
+
+def test_bundled_override_reroutes_bare_evalscope(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """打包态下覆写命令以裸 evalscope 开头时，重路由到内置自举前缀，不落回 PATH。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(mod, "bundled_evalscope_available", lambda: True)
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
+    eng = EvalScopeEngine(config)
+    eng.command_overrides["perf"] = ["evalscope", "perf", "--model", "{model}"]
+    argv = eng._override_argv(
+        "perf", {"model": "test-model", "output_dir": "/tmp/x", "url": "http://x"}
+    )
+    assert argv[:2] == [sys.executable, mod.BUNDLED_CLI_FLAG]
+    assert "evalscope" not in argv[2]
+
+
+def test_unrecognized_arguments_hint_pure():
+    """退出码 2 + unrecognized arguments 的定向提示：点名 flag、当前版本与出路。"""
+    from ucm_accept.engine.evalscope_engine import unrecognized_arguments_hint
+
+    hint = unrecognized_arguments_hint(
+        SLA_FAILURE_OUTPUT, version="1.8.0", source_label="外部环境:C:\\x\\evalscope.exe"
+    )
+    assert "--prefix-count 8" in hint
+    assert "不被当前 EvalScope 支持" in hint
+    assert "evalscope 1.8.0" in hint
+    assert "evalscope[perf]>=1.15" in hint
+    # 正常失败输出不产生提示
+    assert unrecognized_arguments_hint("Benchmarking failed", "1.15.0", "打包内置") == ""
+
+
+def test_unrecognized_arguments_hint_in_error(
+    tmp_path: Path, config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """引擎真实失败路径上附带定向提示：模拟子进程退出码 2 + argparse 参数报错。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.stdout = iter([SLA_FAILURE_OUTPUT + "\n"])
+            self.pid = 0
+
+        def poll(self) -> int:
+            return 2
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 2
+
+        def terminate(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            return None
+
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda argv, **kwargs: FakeProcess())
+    eng = EvalScopeEngine(config)
+    params = PerfParams(
+        parallel=[2],
+        number=4,
+        min_prompt_length=65536,
+        max_prompt_length=65536,
+        min_tokens=512,
+        max_tokens=512,
+        tokenizer_path="/models/tokenizer",
+    )
+    with pytest.raises(mod.EvalScopeError) as excinfo:
+        eng.run_perf(endpoint(), params, tmp_path / "perf")
+    message = str(excinfo.value)
+    assert "unrecognized arguments: --prefix-count 8" in message
+    assert "不被当前 EvalScope 支持" in message
+    assert "evalscope 1.15.0" in message
+    assert "evalscope[perf]>=1.15" in message
+
+
+def test_banner_reports_external_version(config: Config, monkeypatch: pytest.MonkeyPatch):
+    from ucm_accept.engine import evalscope_engine as mod
+
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
+    eng = EvalScopeEngine(config)
+    assert "evalscope 1.15.0" in eng.banner
+    assert "外部环境" in eng.banner

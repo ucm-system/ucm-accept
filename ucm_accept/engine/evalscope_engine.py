@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import queue
@@ -8,6 +9,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterable
@@ -54,6 +56,21 @@ from .parser import (
 )
 
 
+def unrecognized_arguments_hint(
+    text: str, version: str = "", source_label: str = ""
+) -> str:
+    """从 EvalScope 失败输出中识别「参数不被支持」并给出定向修复建议；未命中返回空串。"""
+    unrecognized = _UNRECOGNIZED_RE.search(text)
+    if not unrecognized:
+        return ""
+    return (
+        f"参数不被当前 EvalScope 支持：{unrecognized.group(1).strip()}；"
+        f"当前使用 evalscope {version or '未知版本'}（{source_label or '来源未知'}）。"
+        "请升级现场 EvalScope 到打包验证基线（pip install 'evalscope[perf]>=1.15,<2'），"
+        "或用 config.yaml 中 evalscope.*_command 覆写适配旧版参数。"
+    )
+
+
 @dataclass
 class CommandResult:
     returncode: int
@@ -61,11 +78,79 @@ class CommandResult:
     log_path: Path
 
 
+# 打包版（PyInstaller）自举内置 EvalScope CLI 的隐藏开关：packaging/launcher.py 识别该
+# 参数后直接调用内置 evalscope.cli:run_cmd。引擎在冻结环境下统一走此前缀，保证打包版
+# 只使用构建时钉版验证过的 EvalScope，绝不回退到 PATH 上版本不受控的环境（issue #7：
+# 现场 PATH 上 1.8.0 旧版不识别 --prefix-count 导致退出码 2）。
+BUNDLED_CLI_FLAG = "--run-evalscope-cli"
+
+_VERSION_RE = re.compile(r"evalscope[^\d]*(\d+(?:\.\d+)+)", re.IGNORECASE)
+_BARE_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+_UNRECOGNIZED_RE = re.compile(r"unrecognized arguments:\s*(.+)", re.IGNORECASE)
+
+
+def bundled_evalscope_available() -> bool:
+    """冻结环境下是否内置了 evalscope 库（spec 中 collect_all 打包）。"""
+    return importlib.util.find_spec("evalscope") is not None
+
+
+def resolve_evalscope_command(config: Config) -> tuple[list[str], str, bool]:
+    """解析 EvalScope 调用前缀，返回 (base_argv, 来源描述, 是否打包内置)。
+
+    打包版只使用内置自举（[自身 exe, --run-evalscope-cli, ...]）：evalscope.executable
+    一律忽略、不探测 PATH、不回退现场环境——现场装了同版本也不用，避免任何「串环境」
+    （issue #7）。仅源码/开发模式才允许 evalscope.executable 指向外部环境（开发者自管，
+    工具不做版本拦截，只在日志中如实标注版本与来源）。
+    """
+    if getattr(sys, "frozen", False):
+        if not bundled_evalscope_available():
+            raise EvalScopeError(
+                "打包版未内置 EvalScope（打包产物缺件或为演示版产物），live 模式不可用；"
+                "请重新构建离线包。打包版不会回退使用现场环境的 evalscope。"
+            )
+        return [sys.executable, BUNDLED_CLI_FLAG], "打包内置", True
+    executable = str(config.get("evalscope.executable", "evalscope")).strip()
+    if executable.startswith('"') and executable.endswith('"'):
+        executable = executable[1:-1]
+    if executable and Path(executable).exists():
+        return [executable], f"外部环境:{executable}", False
+    base = shlex.split(executable, posix=os.name != "nt") if executable else ["evalscope"]
+    return base, f"外部环境:{base[0] if base else 'evalscope'}", False
+
+
+def parse_version_output(text: str) -> str:
+    """从 `evalscope --version` 输出解析版本号；解析失败返回空串。"""
+    match = _VERSION_RE.search(text)
+    if match:
+        return match.group(1)
+    bare = _BARE_VERSION_RE.search(text)
+    return bare.group(0) if bare else ""
+
+
+def probe_evalscope_version(base_argv: list[str]) -> str:
+    """运行 `<调用前缀> --version` 并解析版本号；探测失败返回空串。"""
+    try:
+        proc = subprocess.run(
+            [*base_argv, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return parse_version_output(f"{proc.stdout or ''}\n{proc.stderr or ''}")
+
+
 class EvalScopeEngine(Engine):
     """通过官方 CLI 调用 EvalScope，避免绑死其内部 Python API。
 
-    CLI 参数以当前稳定版本为准；每个测试项均支持在 config.yaml 中整体覆写 argv，
-    以适配客户现场不同版本的 EvalScope。
+    打包版只使用构建时钉版验证过的内置 EvalScope（--run-evalscope-cli 自举），
+    忽略 evalscope.executable、不回退 PATH/现场环境；源码/开发模式才使用
+    evalscope.executable 指定的环境（版本由使用者自管，日志如实标注来源与版本）。
+    每个测试项均支持在 config.yaml 中整体覆写 argv；打包态下覆写命令若以裸
+    evalscope 开头，会重路由到内置自举前缀。
     """
 
     mode = "live"
@@ -73,15 +158,7 @@ class EvalScopeEngine(Engine):
 
     def __init__(self, config: Config):
         self.config = config
-        executable = str(config.get("evalscope.executable", "evalscope")).strip()
-        if executable.startswith('"') and executable.endswith('"'):
-            executable = executable[1:-1]
-        if executable and Path(executable).exists():
-            self.base_argv = [executable]
-        else:
-            self.base_argv = (
-                shlex.split(executable, posix=os.name != "nt") if executable else ["evalscope"]
-            )
+        self.base_argv, self.source_label, self.bundled = resolve_evalscope_command(config)
         self._validate_executable()
         self.env_extra = {
             str(key): str(value)
@@ -93,8 +170,30 @@ class EvalScopeEngine(Engine):
             "multiturn": list(config.get("evalscope.multiturn_command", []) or []),
             "agent": list(config.get("evalscope.agent_command", []) or []),
         }
+        self.version = self._detect_version()
 
     # ------------------------------------------------------------------ setup
+    def _detect_version(self) -> str:
+        """探测版本号，仅用于日志透明化（标注实际使用的版本与来源），不做拦截。
+
+        打包版连 --version 都读不出来时说明产物缺件，必须硬失败；
+        外部环境读不到版本号（自定义脚本等）则如实标注「版本未知」。
+        """
+        version = probe_evalscope_version(self.base_argv)
+        if not version:
+            if self.bundled:
+                raise EvalScopeError(
+                    "内置 EvalScope 自举失败：无法读取版本号。打包产物可能不完整，请重新构建离线包。"
+                )
+            return ""
+        return version
+
+    @property
+    def banner(self) -> str:
+        """验收启动日志中标注实际使用的 EvalScope 版本与来源，现场一眼可查是否串了环境。"""
+        version = self.version or "版本未知"
+        return f"，evalscope {version}（{self.source_label}）"
+
     def _validate_executable(self) -> None:
         first = self.base_argv[0]
         if os.path.sep in first or (os.path.altsep and os.path.altsep in first):
@@ -169,6 +268,9 @@ class EvalScopeEngine(Engine):
         if not rendered:
             return None
         first = Path(rendered[0]).name
+        if self.bundled and first == "evalscope":
+            # 打包版覆写命令若以裸 evalscope 开头，重路由到内置自举前缀，不落回 PATH
+            return [*self.base_argv, *rendered[1:]]
         if first in {"evalscope", Path(self.base_argv[0]).name} or rendered[0].startswith("python"):
             return rendered
         if rendered[0] in {"perf", "eval"}:
@@ -296,8 +398,10 @@ class EvalScopeEngine(Engine):
                 raise CancelledError("用户已取消")
             if returncode != 0:
                 tail = "\n".join(text.strip().splitlines()[-30:])
+                hint = unrecognized_arguments_hint(text, self.version, self.source_label)
                 raise EvalScopeError(
                     f"EvalScope 执行失败（退出码 {returncode}）。日志：{log_path}\n{tail}"
+                    + (f"\n{hint}" if hint else "")
                 )
             return CommandResult(returncode=returncode, text=text, log_path=log_path)
 

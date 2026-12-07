@@ -81,7 +81,8 @@ class Orchestrator:
             output_dir=str(self.run_dir),
             title=str(config.get("report.title", "UCM 推理加速产品验收报告")),
         )
-        self._append_log(f"验收任务 {self.run_id} 启动（{engine.mode} 模式）")
+        banner = getattr(engine, "banner", "")
+        self._append_log(f"验收任务 {self.run_id} 启动（{engine.mode} 模式{banner}）")
         self.write_outputs()
 
     # ---------------------------------------------------------------- helpers
