@@ -640,7 +640,7 @@ def _print_pack_summary(summary: dict) -> None:
         parts.append(f"多轮预设 {categories['dataset']} 个文件")
     if categories.get("other"):
         parts.append(f"其他 {categories['other']} 个")
-    parts.append(f"合计 {_human_size(float(summary.get('total_size') or 0))}")
+    parts.append(f"合计 {human_size(float(summary.get('total_size') or 0))}")
     print("  内容：" + "；".join(parts))
     tokenizers = summary.get("tokenizers") or []
     if tokenizers:

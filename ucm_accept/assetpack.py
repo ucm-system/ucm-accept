@@ -10,10 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .assets import builtin_tokenizers, verify_manifest
 

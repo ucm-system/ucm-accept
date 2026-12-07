@@ -5,8 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 _spec = importlib.util.spec_from_file_location("gen_release_notes", _SCRIPTS / "gen_release_notes.py")
 gen_release_notes = importlib.util.module_from_spec(_spec)
