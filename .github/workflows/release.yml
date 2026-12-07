@@ -467,7 +467,11 @@ jobs:
             split -b 1900M -d "$f" "${f}.part-"
             rm -f "$f"
           done < <(find . -type f -size +2000M)
-          [ "$found" = 1 ] && find . -name "*.part-*" -exec ls -lh {} +
+          if [ "$found" = 1 ]; then
+            find . -name "*.part-*" -exec ls -lh {} +
+          else
+            echo "没有超过 2GiB 的文件，无需分卷"
+          fi
       - name: Checksums
         run: |
           cd release-assets
