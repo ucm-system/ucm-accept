@@ -208,15 +208,28 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
         else:
             results.append(_warn("Tokenizer", f"使用模型 ID：{tokenizer}", "离线环境需提前缓存或放入资产包 tokenizers/<模型名>/"))
 
-    missing_scenarios = []
-    for key, presets in (config.get("multiturn.scenarios", {}) or {}).items():
-        path = config.resolve_asset(presets.get("dataset_path", ""))
+    missing_prebuilt = []
+    builtin_count = 0
+    for key, preset in (config.get("multiturn.scenarios", {}) or {}).items():
+        raw = preset.get("dataset_path", "")
+        if not raw:
+            builtin_count += 1  # 内置场景（shareGPT 等），随包预热
+            continue
+        path = config.resolve_asset(raw)
         if not path.exists():
-            missing_scenarios.append(f"{key}:{path}")
-    if missing_scenarios:
-        results.append(_fail("多轮预设", "缺失：" + "；".join(missing_scenarios)))
+            # 预构建数据由资产包提供（scripts/build_multiturn_assets.py 产物），
+            # 纯源码/未导包环境缺失属预期，降级为提示而非失败
+            missing_prebuilt.append(f"{key}:{path}")
+    note = "；".join(missing_prebuilt) if missing_prebuilt else ""
+    total = len(config.get("multiturn.scenarios", {}) or {})
+    if missing_prebuilt:
+        results.append(_warn(
+            "多轮预设",
+            f"{total} 个场景，{len(missing_prebuilt)} 个预构建数据缺失（{note}）",
+            "预构建数据随资源包提供：导入资产包后可用；内置场景（shareGPT）不受影响",
+        ))
     else:
-        results.append(_ok("多轮预设", f"{len(config.get('multiturn.scenarios', {}) or {})} 个场景数据可用"))
+        results.append(_ok("多轮预设", f"{total} 个场景数据可用（含 {builtin_count} 个内置）"))
 
     if probe and mock:
         results.append(_skip("服务连通", "模拟模式不探测真实服务"))
