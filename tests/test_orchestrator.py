@@ -81,7 +81,7 @@ def test_accuracy_respects_dataset_enabled(config: Config):
     item = orchestrator.run_item("accuracy")
     assert item.status == Status.PASSED
     ran = {dataset["key"] for dataset in item.detail["datasets"]}
-    assert ran == {"gsm8k", "bfcl_v3"}
+    assert ran == {"gsm8k", "general_fc", "humaneval"}
 
 
 def test_mock_degraded_profile_fails_sla(config: Config):

@@ -8,7 +8,7 @@
     ├── datasets/
     │   ├── multiturn/*.jsonl         # 多轮预设（覆盖包内置同名文件）
     │   └── accuracy/…                # 可选：自定义精度数据集
-    ├── evalscope-cache/              # EvalScope 缓存（GPQA/GSM8K/LongBench/BFCL/AgentX）
+    ├── evalscope-cache/              # EvalScope 缓存（GPQA/GSM8K/LongBench/工具调用/代码/AgentX）
     └── modelscope-cache/             # ModelScope 缓存（与 EvalScope 配套）
 
 不同交付形态共用同一个包，接入方式见 docs/offline-build.md：

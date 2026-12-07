@@ -222,7 +222,7 @@ class EvalScopeEngine(Engine):
                 env[var] = value
         env.setdefault("PYTHONUNBUFFERED", "1")
         # 精度/压测均为 API 驱动，子进程不需要本机 GPU：禁用 CUDA 避免
-        # torch.cuda.is_available() 在部分 WSL/CUDA 组合下段错误（bfcl 依赖链带入 torch）
+        # torch.cuda.is_available() 在部分 WSL/CUDA 组合下段错误（精度评测依赖链带入 torch）
         env.setdefault("CUDA_VISIBLE_DEVICES", "")
         env.setdefault("EVALSCOPE_LANGUAGE", "zh")
         env.setdefault("TERM", "dumb")

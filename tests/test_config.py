@@ -95,14 +95,14 @@ def test_accuracy_datasets_enabled_filter(config: Config):
     config.set("accuracy.datasets.gpqa.enabled", False)
     enabled = config.enabled_accuracy_datasets()
     assert "gpqa" not in enabled
-    assert set(enabled) == {"gsm8k", "longbench_v2", "bfcl_v3"}
+    assert set(enabled) == {"gsm8k", "longbench_v2", "general_fc", "humaneval"}
 
 
 def test_all_datasets_disabled_rejected_when_accuracy_selected():
     overrides = {
         "accuracy": {
             "datasets": {
-                key: {"enabled": False} for key in ("gpqa", "gsm8k", "longbench_v2", "bfcl_v3")
+                key: {"enabled": False} for key in ("gpqa", "gsm8k", "longbench_v2", "general_fc", "humaneval")
             }
         }
     }
@@ -115,7 +115,7 @@ def test_all_datasets_disabled_ok_when_accuracy_not_selected():
         "run": {"items": ["perf", "sla"]},
         "accuracy": {
             "datasets": {
-                key: {"enabled": False} for key in ("gpqa", "gsm8k", "longbench_v2", "bfcl_v3")
+                key: {"enabled": False} for key in ("gpqa", "gsm8k", "longbench_v2", "general_fc", "humaneval")
             }
         },
     }

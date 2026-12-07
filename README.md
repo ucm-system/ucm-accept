@@ -202,7 +202,7 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 | 基础性能 | 多组口径下的吞吐、TTFT、TPOT、总延迟及并发趋势 | 默认 并发 8 / 请求 64 / 输入 65536 / 输出 512 / 命中率 90%（可配多组） | ~5 分钟 |
 | 多轮对话 | 多轮会话完成率、延迟、KV Cache 命中率 | 对话/代码/办公预设，12 组 × 2–5 轮 | ~10 分钟 |
 | SLA 自动调优 | avg / P99 时延是否满足阈值（EvalScope `--sla-auto-tune` 原生判定） | 上限 256 并发、avg_ttft≤30s、avg_tpot≤50ms | ~8 分钟 |
-| 精度测试 | 数学/问答/长文本/工具调用得分与两遍一致性 | GPQA、GSM8K、LongBench-v2、BFCL-v3 各 2 遍 | ~20 分钟 |
+| 精度测试 | 数学/问答/长文本/工具调用得分与两遍一致性 | GPQA、GSM8K、LongBench-v2、General-FC、HumanEval 各 2 遍 | ~20 分钟 |
 | Agent 场景 | 256K 长会话服务级压测（AgentX） | 持续 15 分钟负载 | ~15 分钟 |
 
 ---

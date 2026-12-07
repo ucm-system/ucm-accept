@@ -72,10 +72,10 @@ def test_notes_asset_section_without_manifest_is_generic():
 
 
 def test_notes_tooling_section_states_audience():
-    """工具链章节必须写明谁需要：exe/deb/rpm/Docker 用户不下载；venv 手工部署与 BFCL 补装才需要。"""
+    """工具链章节必须写明谁需要：exe/deb/rpm/Docker 用户不下载；仅 venv 手工部署需要。"""
     notes = build_notes("v1.2.0", "ucm-system/ucm-accept", "ghcr.io/x/ucm-accept", {})
     assert "多数用户不需要下载" in notes
     assert "已内置工具本体与 EvalScope" in notes
     assert "venv + pip 手工部署" in notes
-    assert "BFCL-v3" in notes
+    assert "BFCL" not in notes
     assert "--no-index --find-links wheelhouse" in notes

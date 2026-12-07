@@ -248,7 +248,8 @@ class MockEngine(Engine):
             "gpqa": 0.512,
             "gsm8k": 0.864,
             "longbench_v2": 0.481,
-            "bfcl_v3": 0.782,
+            "general_fc": 0.782,
+            "humaneval": 0.754,
         }
         base = base_scores.get(params.key, 0.65)
         delta = 0.0

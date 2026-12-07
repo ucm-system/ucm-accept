@@ -225,13 +225,11 @@ jobs:
           python -m pip install --upgrade pip wheel
           pip download --prefer-binary -d offline/wheelhouse \
             "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0" "PyYAML>=6" "wheel" "setuptools"
-          pip download --no-deps -d offline/wheelhouse "bfcl-eval==2025.10.27.1"
-          pip download -d offline/wheelhouse -r packaging/bfcl-eval-deps.txt
           # 少数包（如 jieba）只发源码包；在构建机先转成 wheel，保证客户现场不用编译器。
           find offline/wheelhouse -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' \) -print0 \
             | xargs -0 -r -n1 python -m pip wheel --no-deps --wheel-dir offline/wheelhouse
           find offline/wheelhouse -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' \) -delete
-          # bfcl-eval 依赖链的 pathlib 是过时 backport（py3.11 stdlib 冲突），不进离线包
+          # 个别历史 wheel 会带入过时的 pathlib backport（与 py3.11 stdlib 冲突），不进离线包
           find offline/wheelhouse -maxdepth 1 -type f -iname 'pathlib*' -delete
           pip wheel --no-deps -w offline/wheelhouse .
       - name: Validate offline install
@@ -239,8 +237,6 @@ jobs:
           python -m venv /tmp/offline-venv
           /tmp/offline-venv/bin/pip install --no-index --find-links offline/wheelhouse \
             "ucm-accept==${{ needs.prepare.outputs.version }}" "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0" "PyYAML>=6"
-          # BFCL 精度现场补装：本体 --no-deps（依赖 wheelhouse 内 31 项净化清单，见 bfcl-eval-deps.txt）
-          pip install --no-index --no-deps --find-links offline/wheelhouse "bfcl-eval==2025.10.27.1"
           /tmp/offline-venv/bin/ucm-accept --version
           /tmp/offline-venv/bin/ucm-accept --mock --fast --item perf --outputs /tmp/offline-smoke
       - name: Build tooling bundle

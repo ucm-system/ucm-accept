@@ -702,7 +702,7 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         ]
         body = f"""
         <div class="grid">
-          <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">GPQA / GSM8K / LongBench / BFCL</div></div>
+          <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">GPQA / GSM8K / LongBench / 工具调用 / 代码</div></div>
           <div class="metric"><div class="k">执行遍数</div><div class="v">{esc(item.detail.get('runs_per_dataset', 2))}</div><div class="s">每项独立执行</div></div>
           <div class="metric"><div class="k">一致性</div><div class="v" style="font-size:20px;color:{'#15803d' if item.detail.get('all_stable') else '#b45309'}">{'稳定' if item.detail.get('all_stable') else '需关注'}</div><div class="s">阈值 {_fmt((item.detail.get('stability_threshold') or 0)*100, 1)} pp</div></div>
           <div class="metric"><div class="k">最大偏差</div><div class="v">{_fmt(max(((d.get('delta') or 0) for d in datasets), default=0)*100, 2)}</div><div class="s">百分点</div></div>
@@ -717,7 +717,7 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
     return f"""
 <section class="section" id="accuracy">
   <h2><span class="num">05</span>精度测试 <span class="small muted" style="font-weight:400">每项两遍</span></h2>
-  <p class="lead">GPQA、GSM8K、LongBench-v2（short）、BFCL-v3 各执行两遍；两遍差异用于核验 KVCache 落盘一致性。</p>
+  <p class="lead">GPQA、GSM8K、LongBench-v2（short）、General-FC（工具调用）、HumanEval（代码）各执行两遍；两遍差异用于核验 KVCache 落盘一致性。</p>
   {body}
 </section>
 """

@@ -104,7 +104,7 @@ def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
         add("|---|---|---|")
         tok_desc = tok_head if tok else "见包内 tokenizers/ 目录"
         add(f"| Tokenizer | {len(tok)} 个模型 | {tok_desc} |")
-        add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / BFCL-v3 等预热缓存 |")
+        add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / General-FC / HumanEval 等预热缓存 |")
         add(f"| 多轮场景预设 | {cats.get('dataset', 0)} 个文件 | 多轮对话与 Agent 轨迹数据 |")
         add(f"| 合计 | {info['files']} 个文件 | 解压后约 {_human_gib(info['total_size'])}（下载约 5 GiB，分卷下载） |")
         add("")
@@ -226,8 +226,6 @@ def build_notes(
         '"evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0"')
     add("ucm-accept --doctor --mock")
     add("```")
-    add("- 需要「工具调用 BFCL-v3」精度项 → **必需**：bfcl-eval 因依赖交叉约束不在产物内预装，"
-        "用本包现场补装（命令见包内 `offline-build.md`）；不跑 BFCL 则不需要")
     add("")
     add("全部产物 SHA256 见 `SHA256SUMS`。所有测试均由 EvalScope 原生引擎执行，"
         "本工具不做任何自研判定口径。")

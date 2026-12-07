@@ -77,9 +77,9 @@ def test_accuracy_extract_percent(tmp_path: Path):
     work = tmp_path / "run"
     work.mkdir()
     (work / "report.json").write_text(
-        json.dumps({"datasets": {"bfcl_v3": {"score": 78.2}}}), encoding="utf-8"
+        json.dumps({"datasets": {"general_fc": {"score": 78.2}}}), encoding="utf-8"
     )
-    score, _ = parse_accuracy_output(work, "bfcl_v3")
+    score, _ = parse_accuracy_output(work, "general_fc")
     assert score == 0.782
 
 

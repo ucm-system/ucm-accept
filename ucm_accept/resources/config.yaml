@@ -158,12 +158,18 @@ accuracy:
       subset: short
       enabled: true
       description: LongBench-v2 short 子集，衡量长上下文理解
-    bfcl_v3:
+    general_fc:
       label: 工具调用
-      dataset: bfcl_v3
+      dataset: general_fc
       subset: ""
       enabled: true
-      description: BFCL-v3，函数调用与工具选择能力；需被测服务启用工具调用（vLLM 示例：--enable-auto-tool-choice --tool-call-parser hermes）
+      description: General-FunctionCalling 函数调用与参数 Schema 匹配（tool_call_f1，静态匹配不执行工具）；需被测服务启用工具调用（vLLM 示例：--enable-auto-tool-choice --tool-call-parser hermes）
+    humaneval:
+      label: 代码能力
+      dataset: humaneval
+      subset: ""
+      enabled: true
+      description: HumanEval 代码生成 Pass@1（EvalScope 默认在本机子进程执行生成代码，无需沙箱服务）
   extra_args: []
 
 agent:
