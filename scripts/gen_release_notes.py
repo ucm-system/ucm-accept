@@ -210,10 +210,24 @@ def build_notes(
     add("```")
     add("")
 
-    add("### 离线工具链（现场无外网安装用）")
+    add("### 离线工具链（wheelhouse——多数用户不需要下载）")
     add("")
     add(f"{badge('Wheelhouse', 'amd64', 'grey', f'{base}/ucm-accept-offline-tooling-{version}-amd64.tar.gz')} "
         f"{badge('Wheelhouse', 'arm64', 'grey', f'{base}/ucm-accept-offline-tooling-{version}-arm64.tar.gz')}")
+    add("")
+    add("**谁需要**（exe / deb / rpm / Docker 已内置工具本体与 EvalScope，装资源包即可用）：")
+    add("")
+    add("- Linux 服务器无法安装 deb/rpm、也无法使用 Docker，只能 venv + pip 手工部署 → **必需**：")
+    add("")
+    add("```bash")
+    add("tar -xzf ucm-accept-offline-tooling-" + version + "-<arch>.tar.gz* && cd offline")
+    add('python -m venv .venv && source .venv/bin/activate')
+    add(f'pip install --no-index --find-links wheelhouse "ucm-accept=={version}" '
+        '"evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0"')
+    add("ucm-accept --doctor --mock")
+    add("```")
+    add("- 需要「工具调用 BFCL-v3」精度项 → **必需**：bfcl-eval 因依赖交叉约束不在产物内预装，"
+        "用本包现场补装（命令见包内 `offline-build.md`）；不跑 BFCL 则不需要")
     add("")
     add("全部产物 SHA256 见 `SHA256SUMS`。所有测试均由 EvalScope 原生引擎执行，"
         "本工具不做任何自研判定口径。")
