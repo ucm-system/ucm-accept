@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,9 @@ SWE_TOKENIZER_ID = "deepseek-ai/DeepSeek-R1"
 TRIE_WORKLOADS_ID = "evalscope/trie-workloads"
 TRIE_SOURCES = ("agentic_coding_8k.jsonl", "code_qa_8k.jsonl", "office_work_8k.jsonl")
 MERGE_SEED = 42
+_RE_CANDIDATES = re.compile(
+    r"Only (\d+) candidates pass pre-filter, but (\d+) conversations requested"
+)
 
 SWE_BUILD_ARGS = {
     "first-turn-length": 16384,
@@ -89,7 +94,28 @@ def build_swe_smith(assets_dir: Path, evalscope_ref: str, num_workers: int, outp
         for flag, value in SWE_BUILD_ARGS.items():
             cmd += [f"--{flag}", str(value)]
         print("[swe_smith] 预构建（下载 SWE-smith 轨迹 + 分词裁剪，可能需要较长时间）…", flush=True)
-        subprocess.run(cmd, check=True)
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as exc:
+            # 唯一候选数不足 --number 时（如 16K 首轮过滤下仅 156 个候选），
+            # 按官方 --replicas 机制放大：number 个唯一会话 × replicas 次重复 = 目标条数
+            stderr = exc.stderr or ""
+            match = _RE_CANDIDATES.search(stderr)
+            if not match:
+                raise
+            candidates, requested = int(match.group(1)), int(match.group(2))
+            replicas = math.ceil(requested / candidates)
+            new_number = max(1, requested // replicas)
+            print(
+                f"[swe_smith] 唯一候选 {candidates} < 目标 {requested}；"
+                f"改用 --number {new_number} --replicas {replicas}（合计 {new_number * replicas} 条）",
+                flush=True,
+            )
+            retry = list(cmd)
+            idx = retry.index("--number")
+            retry[idx + 1] = str(new_number)
+            retry += ["--replicas", str(replicas)]
+            subprocess.run(retry, check=True)
     count = sum(1 for _ in json.loads(output.read_text(encoding="utf-8")))
     size_mb = output.stat().st_size / 1048576
     print(f"[swe_smith] 完成：{count} 条 → {output}（{size_mb:.1f} MB）", flush=True)
