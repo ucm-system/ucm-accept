@@ -33,7 +33,7 @@ ucm-assets/
 │   └── Qwen2.5-0.5B-Instruct/    # tokenizer 本体（目录名 = 模型名）
 ├── datasets/
 │   └── multiturn/*.jsonl         # 多轮预设（覆盖包内置同名文件）
-├── evalscope-cache/              # EvalScope 缓存（GPQA/GSM8K/LongBench-v2/General-FC/HumanEval/AgentX）
+├── evalscope-cache/              # EvalScope 缓存（GPQA/GSM8K/LongBench-v2/General-FC/AgentX）
 └── modelscope-cache/             # ModelScope 缓存
 ```
 
@@ -153,7 +153,6 @@ evalscope:
 | GSM8K | `gsm8k` | `AI-ModelScope/gsm8k` |
 | LongBench-v2 | `longbench_v2` | `ZhipuAI/LongBench-v2` |
 | General-FC（工具调用） | `general_fc` | `evalscope/GeneralFunctionCall-Test` |
-| HumanEval（代码能力） | `humaneval` | `opencompass/humaneval` |
 | AgentX 256K | `agentx` | `evalscope/cc-traces-weka-062126-256k` |
 
 > 数据集加载由 EvalScope 负责。不要在工具层复制/改写数据格式；离线构建只负责把 EvalScope 实际使用的缓存目录完整打包，并记录哈希。
@@ -194,7 +193,7 @@ export MODELSCOPE_CACHE=/opt/ucm-build/assets/modelscope-cache
 evalscope eval \
   --model Qwen2.5-0.5B-Instruct \
   --api-url http://127.0.0.1:8801/v1 \
-  --datasets gpqa_diamond gsm8k longbench_v2 general_fc humaneval \
+  --datasets gpqa_diamond gsm8k longbench_v2 general_fc \
   --limit 1 \
   --work-dir /tmp/warmup
 

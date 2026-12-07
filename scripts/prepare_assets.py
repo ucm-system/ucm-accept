@@ -136,7 +136,7 @@ UCM 统一离线资产包（一个包，所有交付形态共用）
 目录结构：
   tokenizers/<模型名>/      tokenizer 本体（目录名与 config 的 perf.tokenizer_path 对应）
   datasets/multiturn/       多轮对话预设（覆盖包内置同名文件）
-  evalscope-cache/          EvalScope 缓存（GPQA/GSM8K/LongBench-v2/General-FC/HumanEval/AgentX）
+  evalscope-cache/          EvalScope 缓存（GPQA/GSM8K/LongBench-v2/General-FC/AgentX）
   modelscope-cache/         ModelScope 缓存（与 EvalScope 缓存配套）
   manifest.json             SHA256 清单（--check 校验）
 

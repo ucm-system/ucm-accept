@@ -4,13 +4,16 @@
 
 ### Changed
 
-- **精度「工具调用」项换为 EvalScope 原生 General-FunctionCalling（`general_fc`），新增「代码能力」HumanEval（`humaneval`）**：
+- **精度「工具调用」项换为 EvalScope 原生 General-FunctionCalling（`general_fc`）**：
   BFCL-v3 依赖独立的 bfcl-eval 包（与 numpy/pyarrow 存在交叉版本约束，需 wheelhouse 现场补装），
-  不符合验收工具「交付形态开箱即用、测试口径标准化」的要求。替换后的两项均为 EvalScope 内置
-  适配器：零额外依赖、无需沙箱服务（HumanEval 由 EvalScope 默认在本机子进程执行生成代码），
-  数据集随资源包预热（`evalscope/GeneralFunctionCall-Test`、`opencompass/humaneval`）。
+  不符合验收工具「交付形态开箱即用、测试口径标准化」的要求。general_fc 为 EvalScope 内置
+  适配器：零额外依赖、静态匹配不执行工具、无沙箱需求，数据集随资源包预热
+  （`evalscope/GeneralFunctionCall-Test`）。
   随之：bfcl-eval 从构建/离线包全链路移除（products.yml / wheelhouse / bfcl-eval-deps.txt），
   「离线工具链」的 BFCL 补装场景消失，wheelhouse 仅剩 venv 手工部署用途
+- **不设代码能力精度项**：考察过 humaneval / mbpp / live_code_bench，EvalScope 1.15 的代码
+  执行栈只有 DOCKER / E2B 两种沙箱引擎（E2B 需云服务 API key），离线环境均不适用；
+  代码维度由多轮 Trie 轨迹回放（agentic coding 类）与 AgentX 场景覆盖
 
 ### Changed（多轮场景收敛：6 → 4）
 

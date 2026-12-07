@@ -104,7 +104,7 @@ def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
         add("|---|---|---|")
         tok_desc = tok_head if tok else "见包内 tokenizers/ 目录"
         add(f"| Tokenizer | {len(tok)} 个模型 | {tok_desc} |")
-        add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / General-FC / HumanEval 等预热缓存 |")
+        add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / General-FC 等预热缓存 |")
         add(f"| 多轮场景预设 | {cats.get('dataset', 0)} 个文件 | 多轮对话与 Agent 轨迹数据 |")
         add(f"| 合计 | {info['files']} 个文件 | 解压后约 {_human_gib(info['total_size'])}（下载约 5 GiB，分卷下载） |")
         add("")

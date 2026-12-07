@@ -32,7 +32,7 @@ TOKENIZER_FILES = (
 
 DEFAULT_MANIFEST = {
     "tokenizers": ["Qwen/Qwen2.5-0.5B-Instruct"],
-    "datasets": ["gsm8k", "gpqa_diamond", "longbench_v2", "general_fc", "humaneval"],
+    "datasets": ["gsm8k", "gpqa_diamond", "longbench_v2", "general_fc"],
     "multiturn_scenarios": ["share_gpt_zh_multi_turn", "share_gpt_en_multi_turn"],
     "include_agentx": False,
 }
@@ -196,7 +196,6 @@ ACCURACY_REPO_IDS = {
     "gsm8k": "AI-ModelScope/gsm8k",
     "longbench_v2": "ZhipuAI/LongBench-v2",
     "general_fc": "evalscope/GeneralFunctionCall-Test",
-    "humaneval": "opencompass/humaneval",
 }
 
 def _gsm8k_configs_yaml(dest: Path) -> str:
