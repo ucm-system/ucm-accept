@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.5.3 — 2026-12-08
+
+### Fixed
+
+- **general_fc 布尔容错（容器盲测第三层缺陷）**：数据集 GeneralFunctionCall-Test 的
+  should_call_tool 字段为字符串 "True"/"False"，evalscope 1.15.0 adapter 直接 int()
+  触发 ValueError。新增 `scripts/patch_evalscope_runtime.py` 构建期适配补丁（幂等），
+  接入全部四个构建面（products.yml / release.yml / build_windows.ps1 / Dockerfile）
+- **资源包 dataset_infos 补丁补齐第二层**：除 dtype 外同时移除 legacy splits 段
+  （无计数量，datasets>=4.8 verify_splits 以 expected=0 对实际样本校验必崩）
 
 ### Fixed
 
