@@ -1,0 +1,5 @@
+[      41ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:49959/:1
+[      42ms] [WARNING] The specified value "null" cannot be parsed, or is out of range. @ http://127.0.0.1:49959/:330
+[      43ms] [WARNING] The specified value "null" cannot be parsed, or is out of range. @ http://127.0.0.1:49959/:330
+[      51ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:49959/api/report:1
+[      54ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:49959/api/report:1

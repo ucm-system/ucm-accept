@@ -106,7 +106,7 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-22.04
             nfpm_arch: x86_64
           - arch: arm64
             runner: ubuntu-24.04-arm

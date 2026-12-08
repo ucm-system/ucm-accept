@@ -10,7 +10,7 @@ schema_version: 1
 app:
   title: UCM 推理加速验收工具
   subtitle: 客户现网 LLM 推理加速效果与服务质检验收
-  report_dir: ./outputs
+  report_dir: ${UCM_OUTPUTS:-./outputs}
   language: zh_CN
   # 统一资产包（tokenizers / datasets / evalscope-cache）目录；
   # 留空时自动按顺序发现：环境变量 UCM_ASSETS_DIR → 本项 → exe 同级 assets/ →
@@ -30,8 +30,9 @@ run:
   items: [perf, multiturn, accuracy]
 
 endpoint:
-  base_url: http://127.0.0.1:8801/v1
-  model: Qwen2.5-0.5B-Instruct
+  # 现场可用环境变量注入：UCM_BASE_URL / UCM_MODEL / UCM_OUTPUTS / UCM_TOKENIZER_PATH
+  base_url: ${UCM_BASE_URL:-http://127.0.0.1:8801/v1}
+  model: ${UCM_MODEL:-Qwen2.5-0.5B-Instruct}
   api_key: ""
   timeout_s: 180
   connect_timeout_s: 8
@@ -72,7 +73,7 @@ perf:
   min_tokens: 512
   max_tokens: 512
   prefix_count: 32
-  tokenizer_path: Qwen/Qwen2.5-0.5B-Instruct
+  tokenizer_path: ${UCM_TOKENIZER_PATH:-Qwen/Qwen2.5-0.5B-Instruct}
   dataset: random
   request_timeout_s: 21600
   success_threshold: 0.95

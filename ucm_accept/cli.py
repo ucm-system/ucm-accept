@@ -348,11 +348,16 @@ def _show_latest(service: AcceptanceService) -> None:
     _print_report_summary(report, path.with_suffix(".html") if path.suffix == ".json" else path)
 
 
+_STDIN_EOF = False
+
+
 def _prompt(text: str, default: str = "") -> str:
+    global _STDIN_EOF
     prompt = f"{text}" + (f"（默认 {default}）" if default else "") + "："
     try:
         value = input(prompt).strip()
     except EOFError:
+        _STDIN_EOF = True  # 管道/无 stdin：菜单循环据此优雅退出，避免无限刷屏
         return default
     return value or default
 
@@ -594,15 +599,17 @@ def _tokenizer_menu(service: AcceptanceService) -> None:
     print(f"\n当前 tokenizer：{current or '（跟随服务端模型）'}")
     if builtin:
         print(" 资产包内置：")
-        for index, name in enumerate(builtin[:12], 1):
+        for index, name in enumerate(builtin, 1):
             print(f"  [{index}] {name}")
-        if len(builtin) > 12:
-            print(f"  … 共 {len(builtin)} 个")
-    text = _prompt("选择编号 / 输入路径或 hub id（回车保持）", "")
-    if not text:
+    text = _prompt("选择编号 / 输入路径或 hub id（回车保持；q 取消）", "")
+    if not text or text.lower() in {"q", "quit", "exit"}:
         return
-    if text.isdigit() and builtin and 1 <= int(text) <= min(len(builtin), 12):
-        path = str(hub / "tokenizers" / builtin[int(text) - 1])
+    if text.isdigit() and builtin:
+        number = int(text)
+        if not (1 <= number <= len(builtin)):
+            print(RED(f"编号超出范围：{number}（有效 1–{len(builtin)}）"))
+            return
+        path = str(hub / "tokenizers" / builtin[number - 1])
         cfg.set("perf.tokenizer_path", path)
         print(GREEN(f"tokenizer 已设为资产包内置：{path}"))
         return
@@ -793,6 +800,9 @@ def _launch_gui(service: AcceptanceService, args: argparse.Namespace) -> None:
 def _interactive(service: AcceptanceService, args: argparse.Namespace) -> int:
     progress = _progress_printer()
     while True:
+        if _STDIN_EOF:
+            print(DIM("stdin 已结束（管道/重定向），交互菜单退出。用 --items 非交互执行或重新打开终端。"))
+            return 0
         _print_menu(service)
         try:
             choice = input("请选择: ").strip()

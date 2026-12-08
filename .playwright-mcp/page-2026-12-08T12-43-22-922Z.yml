@@ -1,0 +1,251 @@
+- main [ref=f1e2]:
+  - generic [ref=f1e3]:
+    - generic [ref=f1e4]: UCM Inference Acceleration · Acceptance
+    - heading "UCM 推理加速验收工具" [level=1] [ref=f1e5]
+    - paragraph [ref=f1e6]: 客户现网 LLM 推理加速效果与服务质检验收
+  - generic [ref=f1e7]:
+    - button "⚙" [ref=f1e8] [cursor=pointer]
+    - generic [ref=f1e9]:
+      - generic [ref=f1e10]:
+        - generic [ref=f1e11]: 服务地址
+        - textbox "http://127.0.0.1:8000/v1" [ref=f1e12]: http://127.0.0.1:8090/v1
+      - generic [ref=f1e13]:
+        - generic [ref=f1e14]: 模型名称 （--served-model-name）
+        - textbox "qwen3-0.6b" [ref=f1e15]: Qwen2.5-0.5B-Instruct
+      - generic [ref=f1e16]:
+        - generic [ref=f1e17]: API Key（可选）
+        - textbox [ref=f1e18]
+      - button "检测连通" [ref=f1e20] [cursor=pointer]
+    - generic [ref=f1e21]:
+      - generic [ref=f1e22]:
+        - generic [ref=f1e23]:
+          - checkbox [checked]
+          - generic [ref=f1e24] [cursor=pointer]
+        - generic [ref=f1e25]: 使用内置模型
+      - generic [ref=f1e128]:
+        - generic [ref=f1e129]: 内置模型（离线资产包 tokenizers/）
+        - combobox [ref=f1e130]:
+          - option "DeepSeek-V4-Flash"
+          - option "DeepSeek-V4-Pro"
+          - option "DeepSeek-V4.1-Flash"
+          - option "GLM-5.2"
+          - option "GLM-5.3"
+          - option "GLM-5.3-Flash"
+          - option "Kimi-K2.7-Code"
+          - option "Kimi-K3"
+          - option "Kimi-K3.1-Pro"
+          - option "MiniMax-M2.7"
+          - option "MiniMax-M3"
+          - option "MiniMax-M3.1-Flash"
+          - option "Qwen3-0.6B" [selected]
+          - option "Qwen3.6-35B-A3B"
+          - option "Qwen3.8-27B"
+          - option "Qwen3.8-Flash-Next"
+    - generic [ref=f1e29]: 尚未检测。点击“检测连通”验证地址、模型与上下文窗口。
+  - generic [ref=f1e30]:
+    - text: 验收项目
+    - generic [ref=f1e31]: 开关决定是否纳入验收，「配置」展开单项参数
+  - generic [ref=f1e32]:
+    - generic [ref=f1e33]:
+      - generic [ref=f1e34]:
+        - generic [ref=f1e41]:
+          - generic [ref=f1e42]: 基础性能测试
+          - generic [ref=f1e43]: 多组配置实测吞吐、TTFT、TPOT 与总延迟，并绘制并发趋势。
+        - button "收起配置" [ref=f1e131] [cursor=pointer]
+        - generic [ref=f1e45]:
+          - checkbox [checked]
+          - generic [ref=f1e46] [cursor=pointer]
+      - generic [ref=f1e132]:
+        - generic [ref=f1e133]: 每组独立执行一次 EvalScope perf 并聚合；前缀长度 = 输入长度 × 命中率（取整）。
+        - table [ref=f1e134]:
+          - rowgroup [ref=f1e135]:
+            - row [ref=f1e136]:
+              - columnheader "并发" [ref=f1e137]
+              - columnheader "请求数" [ref=f1e138]
+              - columnheader "输入长度" [ref=f1e139]
+              - columnheader "输出长度" [ref=f1e140]
+              - columnheader "命中率 %" [ref=f1e141]
+              - columnheader "前缀种数" [ref=f1e142]
+              - columnheader [ref=f1e143]
+          - rowgroup [ref=f1e144]:
+            - row [ref=f1e145]:
+              - cell [ref=f1e146]:
+                - textbox [ref=f1e147]: 8,16,32
+              - cell [ref=f1e148]:
+                - spinbutton [ref=f1e149]: "256"
+              - cell [ref=f1e150]:
+                - spinbutton [ref=f1e151]: "32768"
+              - cell [ref=f1e152]:
+                - spinbutton [ref=f1e153]: "512"
+              - cell [ref=f1e154]:
+                - spinbutton [ref=f1e155]: "0.9"
+              - cell [ref=f1e156]:
+                - spinbutton [ref=f1e157]: "128"
+              - cell [ref=f1e158]:
+                - button "删除" [ref=f1e159] [cursor=pointer]
+            - row [ref=f1e160]:
+              - cell [ref=f1e161]:
+                - textbox [ref=f1e162]: 8,16,32
+              - cell [ref=f1e163]:
+                - spinbutton [ref=f1e164]: "128"
+              - cell [ref=f1e165]:
+                - spinbutton [ref=f1e166]: "65536"
+              - cell [ref=f1e167]:
+                - spinbutton [ref=f1e168]: "512"
+              - cell [ref=f1e169]:
+                - spinbutton [ref=f1e170]: "0.9"
+              - cell [ref=f1e171]:
+                - spinbutton [ref=f1e172]: "64"
+              - cell [ref=f1e173]:
+                - button "删除" [ref=f1e174] [cursor=pointer]
+        - button "+ 添加一组" [ref=f1e175] [cursor=pointer]
+        - generic [ref=f1e176]:
+          - generic [ref=f1e177]:
+            - generic [ref=f1e178]: perf 数据集
+            - textbox [ref=f1e179]: random
+          - generic [ref=f1e180]:
+            - generic [ref=f1e181]: 预热请求数
+            - spinbutton [ref=f1e182]: "0"
+          - generic [ref=f1e183]:
+            - generic [ref=f1e184]: 请求超时（秒）
+            - spinbutton [ref=f1e185]: "180"
+    - generic [ref=f1e48]:
+      - generic [ref=f1e54]:
+        - generic [ref=f1e55]: 多轮对话测试
+        - generic [ref=f1e56]: 由 EvalScope 多轮压测执行真实对话 / Agent 轨迹场景，统计完成率、延迟与缓存命中。
+      - button "配置" [ref=f1e57] [cursor=pointer]
+      - generic [ref=f1e58]:
+        - checkbox
+        - generic [ref=f1e59] [cursor=pointer]
+    - generic [ref=f1e60]:
+      - generic [ref=f1e61]:
+        - generic [ref=f1e69]:
+          - generic [ref=f1e70]: SLA 自动调优
+          - generic [ref=f1e71]: EvalScope --sla-auto-tune 按 avg / P99 阈值自动搜索满足 SLA 的最大并发。
+        - button "收起配置" [ref=f1e213] [cursor=pointer]
+        - generic [ref=f1e73]:
+          - checkbox
+          - generic [ref=f1e74] [cursor=pointer]
+      - generic [ref=f1e214]:
+        - generic [ref=f1e215]: 达标判定完全由 EvalScope --sla-auto-tune 完成（avg / P99 任意档位组合，全部满足才算达标）；留空的档位不参与判定。
+        - generic [ref=f1e216]:
+          - generic [ref=f1e217]:
+            - generic [ref=f1e218]: 输入长度
+            - spinbutton [ref=f1e219]: "65536"
+          - generic [ref=f1e220]:
+            - generic [ref=f1e221]: 输出长度
+            - spinbutton [ref=f1e222]: "512"
+          - generic [ref=f1e223]:
+            - generic [ref=f1e224]: 命中率 %
+            - spinbutton [ref=f1e225]: "90"
+          - generic [ref=f1e226]:
+            - generic [ref=f1e227]: 前缀种数
+            - spinbutton [ref=f1e228]: "8"
+          - generic [ref=f1e229]:
+            - generic [ref=f1e230]: 搜索并发上限
+            - spinbutton [ref=f1e231]: "256"
+          - generic [ref=f1e232]:
+            - generic [ref=f1e233]: 搜索下限
+            - spinbutton [ref=f1e234]: "2"
+        - generic [ref=f1e235]:
+          - generic [ref=f1e236]:
+            - generic [ref=f1e237]: TTFT avg ≤（秒）
+            - spinbutton [ref=f1e238]: "30"
+          - generic [ref=f1e239]:
+            - generic [ref=f1e240]: TPOT avg ≤（毫秒）
+            - spinbutton [ref=f1e241]: "50"
+          - generic [ref=f1e242]:
+            - generic [ref=f1e243]: TTFT P99 ≤（秒，可选）
+            - spinbutton [ref=f1e244]
+          - generic [ref=f1e245]:
+            - generic [ref=f1e246]: TPOT P99 ≤（毫秒，可选）
+            - spinbutton [ref=f1e247]
+    - generic [ref=f1e75]:
+      - generic [ref=f1e76]:
+        - generic [ref=f1e82]:
+          - generic [ref=f1e83]: 模型精度测试
+          - generic [ref=f1e84]: GPQA、GSM8K、LongBench-v2、BFCL-v3 各跑两轮，核验 KVCache 落盘一致性；BFCL 需服务启用工具调用。
+        - button "收起配置" [ref=f1e186] [cursor=pointer]
+        - generic [ref=f1e86]:
+          - checkbox
+          - generic [ref=f1e87] [cursor=pointer]
+      - generic [ref=f1e187]:
+        - generic [ref=f1e188]: 先跑完一轮全部勾选数据集，再跑第二轮；两轮得分偏差用于核验一致性。
+        - generic [ref=f1e189]:
+          - generic [ref=f1e190] [cursor=pointer]:
+            - checkbox "基础问答gpqa_diamond GPQA Diamond，研究生级问答，衡量基础知识与推理" [checked] [ref=f1e191]
+            - generic [ref=f1e192]:
+              - text: 基础问答gpqa_diamond
+              - generic [ref=f1e193]: GPQA Diamond，研究生级问答，衡量基础知识与推理
+          - generic [ref=f1e194] [cursor=pointer]:
+            - checkbox "数学推理gsm8k GSM8K，小学数学应用题，衡量多步推理" [checked] [ref=f1e195]
+            - generic [ref=f1e196]:
+              - text: 数学推理gsm8k
+              - generic [ref=f1e197]: GSM8K，小学数学应用题，衡量多步推理
+          - generic [ref=f1e198] [cursor=pointer]:
+            - checkbox "长文本longbench_v2 LongBench-v2 short 子集，衡量长上下文理解" [checked] [ref=f1e199]
+            - generic [ref=f1e200]:
+              - text: 长文本longbench_v2
+              - generic [ref=f1e201]: LongBench-v2 short 子集，衡量长上下文理解
+          - generic [ref=f1e202] [cursor=pointer]:
+            - checkbox "工具调用general_fc General-FunctionCalling 函数调用与参数 Schema 匹配（tool_call_f1，静态匹配不执行工具）；需被测服务启用工具调用（vLLM 示例：--enable-auto-tool-choice --tool-call-parser hermes）" [checked] [ref=f1e203]
+            - generic [ref=f1e204]:
+              - text: 工具调用general_fc
+              - generic [ref=f1e205]: General-FunctionCalling 函数调用与参数 Schema 匹配（tool_call_f1，静态匹配不执行工具）；需被测服务启用工具调用（vLLM 示例：--enable-auto-tool-choice --tool-call-parser hermes）
+        - generic [ref=f1e206]:
+          - generic [ref=f1e207]:
+            - generic [ref=f1e208]: 轮数
+            - spinbutton [ref=f1e209]: "2"
+          - generic [ref=f1e211]:
+            - text: 每项样本数（留空 = 全量）
+            - spinbutton "每项样本数（留空 = 全量）" [ref=f1e212]
+    - generic [ref=f1e88]:
+      - generic [ref=f1e89]:
+        - generic [ref=f1e97]:
+          - generic [ref=f1e98]: Agent 场景测试
+          - generic [ref=f1e99]: EvalScope AgentX 长会话服务级压测；上下文不足时自动降级 smoke 并标注（不作验收结论）。
+        - button "收起配置" [ref=f1e248] [cursor=pointer]
+        - generic [ref=f1e101]:
+          - checkbox [active]
+          - generic [ref=f1e102] [cursor=pointer]
+      - generic [ref=f1e249]:
+        - generic [ref=f1e250]: EvalScope AgentX 服务级压测；上下文低于模型上限时自动降级 smoke 并在报告中标注。
+        - generic [ref=f1e251]:
+          - generic [ref=f1e252]:
+            - generic [ref=f1e253]: 目标上下文（tokens，决定 AgentX 变体：≥128K 用 256k，否则 full）
+            - spinbutton [ref=f1e254]: "262144"
+          - generic [ref=f1e255]:
+            - generic [ref=f1e256]: 持续时长（分钟，benchmark ≥15）
+            - spinbutton [ref=f1e257]: "15"
+          - generic [ref=f1e258]:
+            - generic [ref=f1e259]: Agent 数据集
+            - textbox [ref=f1e260]: AgentX-claudecode
+  - generic [ref=f1e103]:
+    - button "执行勾选的验收测试" [ref=f1e104] [cursor=pointer]
+    - button "导出 HTML" [ref=f1e105] [cursor=pointer]
+    - button "导出 PDF" [ref=f1e106] [cursor=pointer]
+    - button "导出 JSON" [ref=f1e107] [cursor=pointer]
+    - button "结果对比" [ref=f1e108] [cursor=pointer]
+  - generic [ref=f1e110]:
+    - generic [ref=f1e111]: 执行日志
+    - button "折叠" [ref=f1e112] [cursor=pointer]
+    - button "复制" [ref=f1e113] [cursor=pointer]
+    - button "下载全量日志" [ref=f1e114] [cursor=pointer]
+    - generic [ref=f1e115]: 配色
+    - combobox [ref=f1e116]:
+      - option "GitHub Dark" [selected]
+      - option "One Dark"
+      - option "Dracula"
+      - option "Solarized Dark"
+      - option "Paper（浅色）"
+    - button "打包下载（报告 + EvalScope 产物）" [ref=f1e117] [cursor=pointer]
+    - generic [ref=f1e118]: 0 行（页面保留最近 1000 行）
+  - generic [ref=f1e120]:
+    - generic [ref=f1e121]: 验收结论
+    - generic [ref=f1e122]: 尚未执行
+    - list
+  - generic [ref=f1e123]:
+    - text: 验收报告
+    - generic [ref=f1e124]: 报告内嵌图表与原始命令，可离线归档
+  - generic [ref=f1e125]: 执行测试后，这里会显示完整验收报告。
+  - generic [ref=f1e127]: UCM Inference Acceleration Acceptance · v1.5.0 · 测试由 EvalScope 原生执行

@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Linux 捆绑包 GLIBC 兼容性（盲测阻塞级）**：构建机 ubuntu-latest 的 glibc 高于
+  Ubuntu 24.04 目标环境，内置引擎全部秒败。Linux 构建（deb/rpm/tar）钉到 ubuntu-22.04
+  （glibc ≤2.35），向下覆盖 22.04/24.04
+- **安装态配置不被读取**：deb/rpm 安装到 /etc/ucm-accept/config.yaml 后该文件完全无效——
+  现在存在即作为默认配置源（深合并覆盖包内配置）
+- **现场环境变量注入生效**：UCM_BASE_URL / UCM_MODEL / UCM_OUTPUTS / UCM_TOKENIZER_PATH
+  在内置默认配置中接入（此前仅 offline 模板支持，内置配置为硬编码）
+- **Tokenizer 菜单校验**：全量列出（不再截断 12 个导致隐藏项无法选择）；编号越界明确报错；
+  q/quit/exit 取消；误输入不再被当作 hub id 静默接受
+- **交互菜单 EOF 死循环**：stdin 关闭（管道/重定向）时优雅退出并提示 --items 非交互方式
+- **run.items 逗号串归一化**：用户手写 `items: perf,multiturn` 不再按字符迭代
+  （曾致菜单范围渲染成 "、p、e、r、f…"）
+- **资源包补默认被测模型 tokenizer**：Qwen/Qwen2.5-0.5B-Instruct 加入预热清单
+- **资源包下载链接自适应**：Release 徽标/命令按「是否分卷」生成（--assets-parted），
+  包体 <2GiB 时整包直下，不再指向不存在的 part-00（404）
+
+### Known Limitations
+
+- PDF 导出依赖宿主机 chromium / weasyprint，deb/exe 包不内置；HTML 报告不受影响
+- 内置引擎的 doctor 版本自检无法预判 GLIBC 兼容性（构建机已钉 22.04 规避）
+
 ## 1.5.0 — 2026-12-07
 
 ### Changed

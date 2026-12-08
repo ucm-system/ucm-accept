@@ -91,6 +91,21 @@ def test_run_items_empty_rejected():
         Config.load(overrides={"run": {"items": []}})
 
 
+def test_run_items_accepts_comma_string():
+    """用户手写 YAML 常见逗号串：归一化为列表，不按字符迭代。"""
+    cfg = Config.load(overrides={"run": {"items": "perf,multiturn, accuracy"}})
+    assert cfg.run_items() == ["perf", "multiturn", "accuracy"]
+
+
+def test_env_vars_inject_endpoint_and_tokenizer(monkeypatch: pytest.MonkeyPatch):
+    """现场环境变量注入（UCM_BASE_URL / UCM_TOKENIZER_PATH）：离线部署标准接入方式。"""
+    monkeypatch.setenv("UCM_BASE_URL", "http://127.0.0.1:8090/v1")
+    monkeypatch.setenv("UCM_TOKENIZER_PATH", "/opt/ucm-assets/tokenizers/Qwen2.5-0.5B-Instruct")
+    cfg = Config.load()
+    assert cfg.get("endpoint.base_url") == "http://127.0.0.1:8090/v1"
+    assert cfg.get("perf.tokenizer_path") == "/opt/ucm-assets/tokenizers/Qwen2.5-0.5B-Instruct"
+
+
 def test_accuracy_datasets_enabled_filter(config: Config):
     config.set("accuracy.datasets.gpqa.enabled", False)
     enabled = config.enabled_accuracy_datasets()
