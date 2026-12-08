@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.2 — 2026-12-08
+
+### Fixed
+
+- **Windows 盲测修复批（20 项问题闭环）**：
+  - **AgentX 秒崩**：引擎环境强制 PYTHONUTF8/PYTHONIOENCODING——aiperf 的 UTF-8 输出
+    在 Windows cp936 控制台触发 UnicodeEncodeError 秒崩（错误信息随之变 U+FFFD 乱码）
+  - **gpqa_diamond / general_fc 全崩（Value.__init__ missing dtype）**：asset-pack 预热
+    环境补钉 pyarrow==21.0.0——预热环境 pyarrow 未钉版漂移，缓存格式与交付包（21.0.0）
+    不兼容；gsm8k/longbench 未受影响的原因是数据格式不经过该 API 路径
+  - 报告版本字段写死 1.2.0 → 跟随包版本
+  - 「打包下载」按钮改同页导航（window.open 被弹窗拦截静默吞掉）
+  - 批量任务失败时总体进度收口到 100%（曾停在 81.6%）
+  - GUI 首次勾选内置模型下拉不出现（状态未加载即切换）；/api/report 404 改 200 占位页
+    （消除首屏 console 报错）；GUI 启动输出 flush（冻结 exe 缓冲导致无输出）；
+    tokenizer 占位符平台化
+
 ## 1.5.1 — 2026-12-08
 
 ### Fixed
