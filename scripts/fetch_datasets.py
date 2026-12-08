@@ -268,7 +268,8 @@ def patch_dataset_infos_dtype(assets_dir: Path) -> int:
     datasets>=4.x 的 Value.__init__ 必需 dtype——evalscope 的缓存加载路径
     （modelscope-cache 快照目录）解析它时直接 TypeError，导致 gpqa_diamond /
     general_fc 等带 legacy 元数据的数据集崩溃（盲测确认）。
-    修复：递归补 "dtype": "string"，对所有 datasets 版本免疫。返回补丁文件数。
+    修复：递归补 "dtype": "string"，并移除 legacy splits 段（无计数量，datasets>=4.8
+    verify_splits 必崩）——对所有 datasets 版本免疫。返回补丁文件数。
     """
 
     def fix(node):
@@ -284,6 +285,21 @@ def patch_dataset_infos_dtype(assets_dir: Path) -> int:
                 patched += fix(value)
         return patched
 
+    def fix_file(data):
+        """返回 (patched_count, 移除的 legacy splits 段数)。"""
+        n = fix(data)
+        removed = 0
+        # 第二层：legacy splits 段无 num_examples/num_bytes，datasets>=4.8 verify_splits 必崩；
+        # 移除后 datasets 重新按数据文件计算
+        for info in (data.get("dataset_infos") or {}).values():
+            if "splits" in info:
+                del info["splits"]
+                removed += 1
+        if "splits" in data:
+            del data["splits"]
+            removed += 1
+        return n, removed
+
     count = 0
     targets = []
     for cache_dir in ("modelscope-cache", "evalscope-cache"):
@@ -298,7 +314,8 @@ def patch_dataset_infos_dtype(assets_dir: Path) -> int:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if fix(data):
+        n, removed = fix_file(data)
+        if n or removed:
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             count += 1
     return count

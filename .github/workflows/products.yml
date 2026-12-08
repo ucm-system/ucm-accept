@@ -68,6 +68,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           pip install -e ".[gui,build]" "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0"
+          python scripts/patch_evalscope_runtime.py   # 交付环境适配补丁（general_fc 布尔容错）
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
           ./scripts/build_linux.sh "${VERSION#v}" ${{ matrix.arch }}
       - name: Upload (windows)

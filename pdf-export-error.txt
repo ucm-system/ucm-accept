@@ -1,0 +1,22 @@
+#15146 [GET] http://127.0.0.1:49959/api/report/export/pdf
+
+  General
+    status:    [500] Internal Server Error
+    duration:  4ms
+    type:      fetch
+    mimeType:  application/json
+
+  Request headers
+    sec-ch-ua-platform: "Windows"
+    referer: http://127.0.0.1:49959/
+    user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+    sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+    sec-ch-ua-mobile: ?0
+
+  Response headers
+    content-length: 60
+    date: Tue, 08 Dec 2026 14:53:00 GMT
+    content-type: application/json
+    server: uvicorn
+
+Call browser_network_request with part="response-body" to read the response body.

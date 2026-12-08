@@ -28,6 +28,7 @@ if ($Arch -eq "arm64") {
     Write-Host "ARM64 Windows: 打包 mock 版（evalscope 因 pyarrow 缺 win_arm64 轮子而不可用）"
 } else {
     pip install "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0"
+    python scripts/patch_evalscope_runtime.py   # 交付环境适配补丁（general_fc 布尔容错）
     Stop-OnExit
 
     if ($LASTEXITCODE -gt 2) { Stop-OnExit }
