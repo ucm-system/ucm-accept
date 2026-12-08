@@ -81,13 +81,19 @@ def load_assets_manifest(path: str | None) -> dict[str, Any]:
     }
 
 
-def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
+def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool = False) -> list[str]:
     lines: list[str] = []
     add = lines.append
     add("### 离线资源包（Offline Asset Pack）")
     add("")
-    add(f"{badge('Offline Asset Pack', f'{version} part-00+ 合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')} "
-        f"{badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')}")
+    if parted:
+        pack_label, pack_target = f"{version} part-00+ 合并", f"ucm-assets-{version}.tar.gz.part-00"
+        sha_label, sha_target = "merged checksum", f"ucm-assets-{version}.tar.gz.sha256"
+    else:
+        pack_label, pack_target = "直接下载", f"ucm-assets-{version}.tar.gz"
+        sha_label, sha_target = "SHA256", f"ucm-assets-{version}.tar.gz.sha256"
+    add(f"{badge('Offline Asset Pack', pack_label, 'assets', f'{base}/{pack_target}')} "
+        f"{badge('SHA256', sha_label, 'grey', f'{base}/{sha_target}')}")
     add("")
     add("**这是什么**：一份离线物料包，为 ucm-accept 提供 tokenizer、精度数据集缓存、多轮对话"
         "预设与 AgentX traces，全部交付形态（Docker / deb / rpm / exe / wheel）通用，"
@@ -119,25 +125,29 @@ def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
     add("**导入（任选其一，首次约 5–15 分钟，视磁盘而定）**：")
     add("")
     add("- **GUI（全平台，推荐）**：启动工具（Windows 双击 `ucm-accept.exe`；Linux / macOS 运行"
-        " `ucm-accept` 后按 `G` 打开浏览器界面）→ 右上 ⚙ 齿轮 → 「离线资产包」→ 填入 `part-00` 文件"
-        "路径 → 「导入并校验」。自动完成合并、解压、SHA256 校验，界面实时显示进度；"
+        " `ucm-accept` 后按 `G` 打开浏览器界面）→ 右上 ⚙ 齿轮 → 「离线资产包」→ 填入 "
+        + ("`part-00`" if parted else "资源包 tar.gz") + " 文件路径 → 「导入并校验」。自动完成合并、解压、SHA256 校验，界面实时显示进度；"
         "重复导入同一包会跳过解压秒级复用。")
     add("- **Linux / macOS 命令行**：")
     add("")
     add("```bash")
-    add(f"cat ucm-assets-{version}.tar.gz.part-* > ucm-assets-{version}.tar.gz")
-    add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256   # 校验失败 = 分卷缺失或下载损坏")
+    if parted:
+        add(f"cat ucm-assets-{version}.tar.gz.part-* > ucm-assets-{version}.tar.gz")
+        add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256   # 校验失败 = 分卷缺失或下载损坏")
+    else:
+        add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256")
     add(f"mkdir -p ~/ucm-assets && tar -xzf ucm-assets-{version}.tar.gz -C ~/ucm-assets")
     add("UCM_ASSETS_DIR=~/ucm-assets ucm-accept --doctor   # 校验资产包与就绪状态")
     add("```")
-    add("- **Windows PowerShell**（Windows 10+ 自带 tar；命令按卷数自动适配）：")
+    add("- **Windows PowerShell**（Windows 10+ 自带 tar）：")
     add("")
     add("```powershell")
-    add("$out = [IO.File]::Create(\"ucm-assets-" + version + ".tar.gz\")")
-    add("Get-ChildItem \"ucm-assets-" + version + ".tar.gz.part-*\" | Sort-Object Name | ForEach-Object {")
-    add("  $s = [IO.File]::OpenRead($_.FullName); $s.CopyTo($out); $s.Dispose()")
-    add("}")
-    add("$out.Dispose()")
+    if parted:
+        add("$out = [IO.File]::Create(\"ucm-assets-" + version + ".tar.gz\")")
+        add("Get-ChildItem \"ucm-assets-" + version + ".tar.gz.part-*\" | Sort-Object Name | ForEach-Object {")
+        add("  $s = [IO.File]::OpenRead($_.FullName); $s.CopyTo($out); $s.Dispose()")
+        add("}")
+        add("$out.Dispose()")
     add(f"Get-FileHash ucm-assets-{version}.tar.gz -Algorithm SHA256   # 与 .sha256 文件对照")
     add("tar -xzf ucm-assets-" + version + ".tar.gz -C C:\\ucm-assets")
     add('$env:UCM_ASSETS_DIR = "C:\\ucm-assets"')
@@ -146,9 +156,12 @@ def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
     add("")
     add("**常见问题**：")
     add("")
-    add("- `sha256sum -c` / `Get-FileHash` 不一致：先 `ls ucm-assets-*.tar.gz.part-*` 核对分卷编号连续"
-        "（part-00、01、02…），补齐缺失分卷重新合并；单卷损坏请重新下载该卷。")
-    add("- GUI 导入报「分卷不完整」：缺少 part-XX，把全部分卷放同一目录后重导。")
+    if parted:
+        add("- `sha256sum -c` / `Get-FileHash` 不一致：先 `ls ucm-assets-*.tar.gz.part-*` 核对分卷编号连续"
+            "（part-00、01、02…），补齐缺失分卷重新合并；单卷损坏请重新下载该卷。")
+        add("- GUI 导入报「分卷不完整」：缺少 part-XX，把全部分卷放同一目录后重导。")
+    else:
+        add("- `sha256sum -c` / `Get-FileHash` 不一致：下载损坏，请重新下载资源包（对照 .sha256 文件）。")
     add("- 导入后 `--doctor` 提示数据集缓存缺失：该版本包未包含该数据集，可只跳过对应精度项；"
         "其余测试不受影响。")
     add("")
@@ -156,7 +169,8 @@ def _assets_section(base: str, version: str, info: dict[str, Any]) -> list[str]:
 
 
 def build_notes(
-    tag: str, repo: str, image: str, assets_info: dict[str, Any] | None = None
+    tag: str, repo: str, image: str, assets_info: dict[str, Any] | None = None,
+    assets_parted: bool = False,
 ) -> str:
     version = tag.removeprefix("v")
     base = f"https://github.com/{repo}/releases/download/{tag}"
@@ -167,8 +181,13 @@ def build_notes(
     add("")
     add("| 平台 | 架构 | 下载 |")
     add("|---|---|---|")
-    add(f"| 离线资源包 | 全平台通用 | {badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')} "
-        f"{badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')} |")
+    if assets_parted:
+        os_pack = badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')
+        os_sha = badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')
+    else:
+        os_pack = badge('Offline Asset Pack', 'tar.gz 直接下载', 'assets', f'{base}/ucm-assets-{version}.tar.gz')
+        os_sha = badge('SHA256', '', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')
+    add(f"| 离线资源包 | 全平台通用 | {os_pack} {os_sha} |")
     add(f"| Windows | x64 | {badge('Windows x64', 'zip', 'windows', f'{base}/ucm-accept-windows-x64.zip')} |")
     add(f"| Windows | ARM64 | {badge('Windows ARM64', 'zip mock', 'windows', f'{base}/ucm-accept-windows-arm64.zip')} |")
     add(f"| Linux | amd64 | {badge('Linux amd64', 'tar.gz', 'linux', f'{base}/ucm-accept-linux-amd64.tar.gz')} "
@@ -196,7 +215,7 @@ def build_notes(
     add("```")
     add("")
 
-    lines.extend(_assets_section(base, version, assets_info or {}))
+    lines.extend(_assets_section(base, version, assets_info or {}, assets_parted))
 
     add("**离线拉取 Docker 镜像（无法直连 ghcr 时）**：直接 curl Release 附件导入——")
     add("")
@@ -243,8 +262,12 @@ def main() -> int:
         help="资产包 manifest.json 路径（CI 随 asset-pack artifact 传出）；"
              "提供时资源包章节按真实清单生成内容速览",
     )
+    parser.add_argument(
+        "--assets-parted", action="store_true",
+        help="资源包超过 2GiB 被分卷时传入：徽标/命令按 part-00+合并 生成；缺省为整包直下",
+    )
     args = parser.parse_args()
-    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest))
+    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest), assets_parted=args.assets_parted)
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write(notes)
     print(f"release notes → {args.output}（{len(notes)} 字符）")
