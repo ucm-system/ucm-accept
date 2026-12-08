@@ -58,6 +58,11 @@
 - **资源包补默认被测模型 tokenizer**：Qwen/Qwen2.5-0.5B-Instruct 加入预热清单
 - **资源包下载链接自适应**：Release 徽标/命令按「是否分卷」生成（--assets-parted），
   包体 <2GiB 时整包直下，不再指向不存在的 part-00（404）
+- **Linux CLI 回测修复批（ubuntu-22.04 重建包）**：
+  - frozen 包补收集 aiperf（此前缺失 → AgentX 项必败且 agentx 插件注册链断裂）
+  - offline 配置模板 report_dir 默认 /data/outputs → ./outputs（未配置现场启动即
+    PermissionError 崩溃；容器场景由 UCM_OUTPUTS 注入 /data/outputs）
+  - doctor 文案去重（"打包内置（打包内置）"）
 
 ### Known Limitations
 

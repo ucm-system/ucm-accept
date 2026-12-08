@@ -6,7 +6,8 @@ endpoint:
   timeout_s: 180
 
 app:
-  report_dir: ${UCM_OUTPUTS:-/data/outputs}
+  # /data/outputs 仅容器场景（docker-compose 注入 UCM_OUTPUTS）；deb/手工部署默认写当前目录
+  report_dir: ${UCM_OUTPUTS:-./outputs}
 
 perf:
   tokenizer_path: ${UCM_TOKENIZER_PATH:-/opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct}

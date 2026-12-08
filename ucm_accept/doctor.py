@@ -145,7 +145,7 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
         first = base_argv[0]
         resolved = "打包内置" if bundled else (first if Path(first).exists() else shutil.which(first))
         if resolved:
-            results.append(_ok("EvalScope（打包内置）" if bundled else "EvalScope", f"{resolved}（{source_label}）"))
+            results.append(_ok("EvalScope" if bundled else "EvalScope", f"{resolved}（{source_label}）"))
             version = probe_evalscope_version(base_argv)
             minimum = str(config.get("evalscope.min_version", "1.15.0"))
             if version:

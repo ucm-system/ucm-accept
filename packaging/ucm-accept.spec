@@ -29,6 +29,14 @@ if importlib.util.find_spec("evalscope"):
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
 
+# AgentX：aiperf 是独立包（evalscope[agentx] extra），必须显式收集——
+# 缺失时冻结包内 agentx 插件注册链断裂，Agent 项必然失败（盲测确认）
+if importlib.util.find_spec("aiperf"):
+    pkg_datas, pkg_binaries, pkg_hidden = collect_all("aiperf")
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
+
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT)],
