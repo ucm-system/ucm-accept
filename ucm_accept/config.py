@@ -250,6 +250,9 @@ class Config:
                 raise ConfigError(f"缺少配置章节：{section}")
 
         items = self.get("run.items", list(ITEM_KEYS))
+        if isinstance(items, str):
+            # 用户手写 YAML 常见逗号串：归一化为列表（与 run_items() 读取逻辑一致）
+            items = items.replace("，", ",").split(",")
         if not isinstance(items, list) or not items:
             raise ConfigError("run.items 必须是非空列表，例如 [perf, sla]")
         unknown = [str(item) for item in items if str(item) not in ITEM_KEYS]
