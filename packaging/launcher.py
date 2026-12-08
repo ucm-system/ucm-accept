@@ -29,9 +29,26 @@ def _run_bundled_evalscope() -> bool:
     return True
 
 
+def _run_module_passthrough() -> bool:
+    """`ucm-accept.exe -m <module> <args>`：冻结态 `-m` 直通。
+
+    evalscope 的 AgentX 插件经 `sys.executable -m aiperf profile ...` 派生 aiperf
+    子进程（win 回测确认：冻结态 sys.executable 是本 exe，缺此直通时 aiperf 从未
+    启动、Agent 项 6 秒失败）。runpy 在冻结环境下可执行包内模块。
+    """
+    if len(sys.argv) < 3 or sys.argv[1] != "-m":
+        return False
+    module = sys.argv[2]
+    sys.argv = [module] + sys.argv[3:]
+    import runpy
+
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    return True
+
+
 if __name__ == "__main__":
     multiprocessing.freeze_support()
-    if _run_bundled_evalscope():
+    if _run_bundled_evalscope() or _run_module_passthrough():
         raise SystemExit(0)
     from ucm_accept.cli import main
 

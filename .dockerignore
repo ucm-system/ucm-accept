@@ -11,4 +11,7 @@ build
 *.egg-info
 tests
 docs
-scripts
+scripts/fetch_datasets.py
+scripts/build_linux.sh
+scripts/capture_gui.py
+scripts/term-shots

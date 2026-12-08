@@ -35,16 +35,16 @@ NEW_META = (
 def main() -> int:
     spec = importlib.util.find_spec("evalscope")
     if spec is None or not spec.submodule_search_locations:
-        print("patch_evalscope_runtime: evalscope 未安装，跳过")
+        print("patch_evalscope_runtime: evalscope not installed, skip")
         return 0
     pkg_root = Path(list(spec.submodule_search_locations)[0])
     adapter = pkg_root / "benchmarks" / "general_fc" / "general_fc_adapter.py"
     if not adapter.exists():
-        print(f"patch_evalscope_runtime: {adapter} 不存在，跳过")
+        print(f"patch_evalscope_runtime: {adapter} not found, skip")
         return 0
     src = adapter.read_text(encoding="utf-8")
     if "patch_evalscope_runtime" in src:
-        print("patch_evalscope_runtime: 已打过补丁，跳过")
+        print("patch_evalscope_runtime: already patched, skip")
         return 0
     expr_record = (
         "should_call_tool = (bool(record.get('should_call_tool', False)) "
@@ -63,10 +63,10 @@ def main() -> int:
         lambda m: f"{m.group(1)}{expr_meta}", patched, count=1
     )
     if patched == src:
-        print("patch_evalscope_runtime: 未找到目标模式，跳过（上游已修复？）")
+        print("patch_evalscope_runtime: target pattern not found, skip")
         return 0
     adapter.write_text(patched, encoding="utf-8")
-    print(f"patch_evalscope_runtime: 已补丁 {adapter}")
+    print(f"patch_evalscope_runtime: patched {adapter}")
     return 0
 
 
