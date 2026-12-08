@@ -221,6 +221,10 @@ class EvalScopeEngine(Engine):
             for var, value in assets_hub.cache_env(hub).items():
                 env[var] = value
         env.setdefault("PYTHONUNBUFFERED", "1")
+        # Windows 控制台默认 cp936：aiperf/evalscope 的 UTF-8 输出会触发
+        # UnicodeEncodeError（aiperf 秒崩、错误信息变 U+FFFD 乱码），强制 UTF-8
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         # 精度/压测均为 API 驱动，子进程不需要本机 GPU：禁用 CUDA 避免
         # torch.cuda.is_available() 在部分 WSL/CUDA 组合下段错误（精度评测依赖链带入 torch）
         env.setdefault("CUDA_VISIBLE_DEVICES", "")

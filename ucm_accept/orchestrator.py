@@ -160,6 +160,13 @@ class Orchestrator:
             self._overall_span = 1.0
             return self._execute_one(key, scenario=scenario)
         finally:
+            # 任务结束（含失败/取消）：总体进度强制收口到 100%，避免停在中间值
+            self._overall_base, self._overall_span = 1.0, 0.0
+            try:
+                emit(self.progress, self._current.key if self._current else "", "任务结束",
+                     fraction=1.0, overall=1.0, level="info")
+            except Exception:  # noqa: BLE001 - 收尾通知失败不影响结果落盘
+                pass
             self._busy = False
             self._lock.release()
 
@@ -193,6 +200,13 @@ class Orchestrator:
             self.write_outputs()
             return self.report
         finally:
+            # 任务结束（含失败/取消）：总体进度强制收口到 100%，避免停在中间值
+            self._overall_base, self._overall_span = 1.0, 0.0
+            try:
+                emit(self.progress, self._current.key if self._current else "", "任务结束",
+                     fraction=1.0, overall=1.0, level="info")
+            except Exception:  # noqa: BLE001 - 收尾通知失败不影响结果落盘
+                pass
             self._busy = False
             self._lock.release()
 

@@ -8,6 +8,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from . import __version__
+
 
 class Status(str, Enum):
     PENDING = "pending"
@@ -396,7 +398,7 @@ class AcceptanceReport:
     reasons: list[str] = field(default_factory=list)
     config_snapshot: dict[str, Any] = field(default_factory=dict)
     output_dir: str = ""
-    version: str = "1.2.0"
+    version: str = __version__
     title: str = "UCM 推理加速产品验收报告"
 
     def ordered_items(self) -> list[ItemResult]:
@@ -512,7 +514,7 @@ class AcceptanceReport:
             reasons=list(data.get("reasons") or []),
             config_snapshot=data.get("config_snapshot") or {},
             output_dir=data.get("output_dir", ""),
-            version=data.get("version", "1.2.0"),
+            version=data.get("version", __version__),
             title=data.get("title", "UCM 推理加速产品验收报告"),
         )
 

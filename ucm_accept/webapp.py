@@ -582,7 +582,11 @@ def create_app(service: AcceptanceService) -> FastAPI:
     def report_html(run_id: str = "") -> HTMLResponse:
         _json_path, html_path = _report_paths(run_id)
         if not html_path or not html_path.exists():
-            raise HTTPException(status_code=404, detail="尚未生成报告")
+            # 尚无报告：返回 200 占位页（404 会成为浏览器 console 常驻报错噪音）
+            return HTMLResponse(
+                '<div style="font:13px sans-serif;color:#888;padding:24px">'
+                "执行测试后，这里会显示完整验收报告。</div>"
+            )
         return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
     @app.get("/api/report/download")
@@ -711,7 +715,7 @@ def main(
     config = config or Config.load()
     service = AcceptanceService(config, mode=mode, mock_profile=mock_profile, mock_delay_ms=mock_delay_ms)
     if service.load_latest_report():
-        print("已加载最近一次验收报告。")
+        print("已加载最近一次验收报告。", flush=True)
 
     def _find_free_port(host_: str) -> int:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -736,7 +740,7 @@ def main(
             pass
 
     url = f"http://{host}:{chosen_port}"
-    print(f"UCM 验收工具已启动：{url}")
+    print(f"UCM 验收工具已启动：{url}", flush=True)
     if open_browser and has_desktop():
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
 

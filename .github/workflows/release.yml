@@ -273,7 +273,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[gui]" "evalscope[perf,eval,agentx]==1.15.0" "httpx[socks]"
+          pip install -e ".[gui]" "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0" "httpx[socks]"
           pip cache purge || true
           df -h /
       - name: Download tokenizer / dataset / AgentX caches
