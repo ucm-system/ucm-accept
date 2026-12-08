@@ -129,6 +129,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends binutils patchelf curl
           python -m pip install --upgrade pip
           pip install -e ".[gui,build]" "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0"
+          python scripts/patch_evalscope_runtime.py   # 交付环境适配补丁（general_fc 布尔容错）
       - name: Install nfpm (${{ matrix.nfpm_arch }})
         run: |
           NFPM_VERSION=2.43.0

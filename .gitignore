@@ -18,3 +18,6 @@ reports/
 wheelhouse/*
 !wheelhouse/.gitkeep
 .playwright-mcp/
+pdf-export-error.txt
+pdf-export-error-body.txt
+.playwright-mcp/
