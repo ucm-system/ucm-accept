@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **gpqa_diamond / general_fc 精度崩溃真根因修复（v1.5.2 修复未生效，容器盲测定位）**：
+  数据集仓库自带的 legacy `dataset_infos.json`（由老版 datasets 生成，Value 特征无
+  dtype）被 datasets>=4.x 解析时触发 `Value.__init__ missing dtype`——容器实测
+  datasets 4.8.4 + pyarrow 21.0.0 下必现；gsm8k/longbench 无 legacy 元数据故不受影响。
+  修复：`fetch_datasets.py` 在资源包组装后递归给所有 dataset_infos.json 的 Value 特征
+  补 `"dtype": "string"`（对所有 datasets 版本免疫）；本地以 datasets 4.8.4 +
+  补丁后缓存实测 gpqa_diamond 加载出报告，崩溃消失
+
 ## 1.5.2 — 2026-12-08
 
 ### Fixed
@@ -7,9 +19,10 @@
 - **Windows 盲测修复批（20 项问题闭环）**：
   - **AgentX 秒崩**：引擎环境强制 PYTHONUTF8/PYTHONIOENCODING——aiperf 的 UTF-8 输出
     在 Windows cp936 控制台触发 UnicodeEncodeError 秒崩（错误信息随之变 U+FFFD 乱码）
-  - **gpqa_diamond / general_fc 全崩（Value.__init__ missing dtype）**：asset-pack 预热
-    环境补钉 pyarrow==21.0.0——预热环境 pyarrow 未钉版漂移，缓存格式与交付包（21.0.0）
-    不兼容；gsm8k/longbench 未受影响的原因是数据格式不经过该 API 路径
+  - **gpqa_diamond / general_fc 全崩（Value.__init__ missing dtype）**：初始修复方向
+    （预热环境钉 pyarrow==21.0.0）经容器实测**未生效**——真实根因是数据集仓库自带的
+    legacy dataset_infos.json（Value 无 dtype）被 datasets>=4.x 解析时崩溃，
+    1.5.2 在 v1.5.3 修复（见下）
   - 报告版本字段写死 1.2.0 → 跟随包版本
   - 「打包下载」按钮改同页导航（window.open 被弹窗拦截静默吞掉）
   - 批量任务失败时总体进度收口到 100%（曾停在 81.6%）

@@ -261,6 +261,49 @@ def materialize_accuracy(assets_dir: Path, datasets: list[str]) -> None:
         print(f"  {name}: 物化 {count} 个文件（{size / 1048576:.1f} MB）→ {dest}", flush=True)
 
 
+def patch_dataset_infos_dtype(assets_dir: Path) -> int:
+    """给缓存快照里 legacy dataset_infos.json 的 Value 特征补 dtype 字段。
+
+    上游数据集仓库的 dataset_infos.json 由老版 datasets 生成（Value 无 dtype）；
+    datasets>=4.x 的 Value.__init__ 必需 dtype——evalscope 的缓存加载路径
+    （modelscope-cache 快照目录）解析它时直接 TypeError，导致 gpqa_diamond /
+    general_fc 等带 legacy 元数据的数据集崩溃（盲测确认）。
+    修复：递归补 "dtype": "string"，对所有 datasets 版本免疫。返回补丁文件数。
+    """
+
+    def fix(node):
+        patched = 0
+        if isinstance(node, dict):
+            if node.get("_type") == "Value" and not node.get("dtype"):
+                node["dtype"] = "string"
+                patched += 1
+            for value in node.values():
+                patched += fix(value)
+        elif isinstance(node, list):
+            for value in node:
+                patched += fix(value)
+        return patched
+
+    count = 0
+    targets = []
+    for cache_dir in ("modelscope-cache", "evalscope-cache"):
+        base = assets_dir / cache_dir
+        if base.is_dir():
+            targets += list(base.rglob("dataset_infos.json"))
+    acc = assets_dir / "datasets" / "accuracy"
+    if acc.is_dir():
+        targets += list(acc.rglob("dataset_infos.json"))
+    for path in targets:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if fix(data):
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            count += 1
+    return count
+
+
 def assemble(assets_dir: Path, move: bool = False) -> None:
     """把本机缓存放进资产包数据层（覆盖式，保留 tokenizers/）。
 
@@ -367,6 +410,10 @@ def main() -> int:
     # ---- 组装数据层 ----
     if not args.skip_cache_copy:
         assemble(assets_dir, move=args.move_caches)
+
+    # ---- legacy dataset_infos.json 补 dtype（datasets>=4.x 必需，盲测确认的崩溃根因）----
+    patched = patch_dataset_infos_dtype(assets_dir)
+    print(f"  dataset_infos.json dtype 补丁：{patched} 个文件", flush=True)
 
     summary = {name: {"ok": ok} for name, ok in results}
     (assets_dir / "fetch-summary.json").write_text(
