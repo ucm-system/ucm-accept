@@ -17,3 +17,4 @@ reports/
 # Local offline build artifacts (populated by pip download during docker/offline builds)
 wheelhouse/*
 !wheelhouse/.gitkeep
+.playwright-mcp/
