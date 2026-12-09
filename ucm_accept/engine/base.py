@@ -137,6 +137,9 @@ class AgentParams:
     scenario_name: str = "agentx"
     tokenizer_path: str = ""
     dataset_path: str = ""
+    # 显式指定 AgentX 变体（"256k" / "full"）；留空时引擎按目标上下文推导。
+    # 资源包只随附其中一种 traces 时由编排层填这里，避免离线去连 ModelScope。
+    variant: str = ""
     extra_args: list[str] = field(default_factory=list)
 
 

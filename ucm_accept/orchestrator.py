@@ -776,6 +776,43 @@ class Orchestrator:
         self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
 
     # ------------------------------------------------------------------ agent
+    # AgentX traces 在 ModelScope 上的两个仓库：目标上下文 ≥128K 用 256k 变体，否则 full
+    _AGENT_TRACE_REPOS = {
+        "256k": "evalscope/cc-traces-weka-062126-256k",
+        "full": "evalscope/cc-traces-weka-062126",
+    }
+
+    def _agent_traces(self, target: int) -> tuple[str, str]:
+        """定位资源包内随包的 AgentX traces 快照，返回 (dataset_path, variant)。
+
+        离线必须直读本地 traces：否则 AgentX 会去 ModelScope 在线解析仓库，内网直接
+        失败（v1.5.6 实测：资源包只随附 full 变体，≥128K 目标选 256k 就去联网）。
+        资源包缺目标变体时退回可用的那个——trace 仍由 AgentX 按 max_context_length
+        裁剪——并明确提示口径变化。
+        """
+        try:
+            hub = assets_hub.find_assets_root(
+                str(self.config.get("app.assets_dir", "") or "") or None
+            )
+        except Exception:  # noqa: BLE001 - 资产发现失败不阻断，回落在线解析
+            hub = None
+        if hub is None:
+            return "", ""
+        want = "256k" if target >= 131072 else "full"
+        snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[want])
+        if snapshot:
+            return snapshot, want
+        if want == "256k":
+            snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS["full"])
+            if snapshot:
+                self._emit(
+                    "资源包未随附 256k AgentX traces，改用 full 变体"
+                    "（trace 仍按目标上下文裁剪）",
+                    level="warning",
+                )
+                return snapshot, "full"
+        return "", ""
+
     def _run_agent(self, item: ItemResult, *, scenario: str | None = None) -> None:
         target = int(self.config.get("agent.context_required", 262144))
         configured = int(self.config.get("agent.context_detected", 0) or 0)
@@ -804,6 +841,10 @@ class Orchestrator:
                 level="warning",
             )
             duration_s = 900
+        dataset_path = str(self.config.get("agent.dataset_path", "") or "")
+        variant = ""
+        if not dataset_path:
+            dataset_path, variant = self._agent_traces(target)
         params = AgentParams(
             target_context=target,
             context_detected=detected,
@@ -814,7 +855,8 @@ class Orchestrator:
             degraded_parallel=int(self.config.get("agent.degraded.parallel", 1)),
             scenario_name=str(self.config.get("agent.scenario_name", "agentx")),
             tokenizer_path=self._tokenizer(),
-            dataset_path=str(self.config.get("agent.dataset_path", "") or ""),
+            dataset_path=dataset_path,
+            variant=variant,
             extra_args=[str(arg) for arg in (self.config.get("agent.extra_args", []) or [])],
         )
         output_dir = ensure_dir(self.raw_root / "agent")

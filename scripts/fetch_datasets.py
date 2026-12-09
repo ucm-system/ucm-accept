@@ -142,19 +142,23 @@ def trigger_multiturn_download(evalscope_bin: str, scenario: str, source: str,
 
 
 def trigger_agentx_download(evalscope_bin: str, source: str, work_dir: Path,
-                            tokenizer_path: str = "", api_url: str = "") -> tuple[bool, str]:
+                            tokenizer_path: str = "", api_url: str = "",
+                            variant: str = "full") -> tuple[bool, str]:
     """下载 AgentX traces。成功标准 = 缓存落盘（打包只依赖数据）。
 
     缓存体量稳定后提前结束触发进程：没有活端点时 benchmark 阶段只会空转，
     有活端点时 benchmark 结果也不影响组包（端到端验证属于验收工具自身的职责）。
+
+    variant 必须两个都拉：工具在目标上下文 ≥128K 时选 256k 变体，资源包若只带
+    full，离线跑 AgentX 会去 ModelScope 在线解析仓库（内网直接失败）。
     """
     if source == "huggingface":
         print("  跳过 agentx：traces 下载仅 modelscope 源", flush=True)
         return True, "skipped"
     cmd = [evalscope_bin, "perf",
-           "--scenario", json.dumps({"name": "agentx", "variant": "full"}),
+           "--scenario", json.dumps({"name": "agentx", "variant": variant}),
            "--model", "mock-model", "--parallel", "1", "--duration", "900",
-           "--outputs-dir", str(work_dir / "agentx"), "--no-timestamp",
+           "--outputs-dir", str(work_dir / f"agentx-{variant}"), "--no-timestamp",
            "--no-test-connection",
            "--tokenizer-path", tokenizer_path]
     if api_url:
@@ -426,10 +430,13 @@ def main() -> int:
 
     # ---- AgentX ----
     if include_agentx:
-        print("== AgentX traces（约 1.9GB）...", flush=True)
-        ok, tail = trigger_agentx_download(args.evalscope_bin, args.source, work_dir,
-                                           tokenizer_path, args.agentx_api_url)
-        results.append(("agentx", ok))
+        # 两个变体都要：≥128K 目标上下文走 256k，否则走 full；缺一个离线就会去联网
+        for variant in ("full", "256k"):
+            print(f"== AgentX traces（{variant} 变体）...", flush=True)
+            ok, tail = trigger_agentx_download(args.evalscope_bin, args.source, work_dir,
+                                               tokenizer_path, args.agentx_api_url,
+                                               variant=variant)
+            results.append((f"agentx:{variant}", ok))
 
     # ---- 组装数据层 ----
     if not args.skip_cache_copy:

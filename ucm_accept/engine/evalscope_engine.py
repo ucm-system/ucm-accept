@@ -813,7 +813,7 @@ class EvalScopeEngine(Engine):
         # - 上下文不足/短时长时进入 smoke 模式（trace_limit 用内置默认）
         scenario_obj: dict[str, Any] = {
             "name": params.scenario_name,
-            "variant": "256k" if params.target_context >= 131072 else "full",
+            "variant": params.variant or ("256k" if params.target_context >= 131072 else "full"),
             "max_context_length": params.target_context,
         }
         if params.degraded:

@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ucm_accept.config import Config
+from ucm_accept.engine.base import AgentParams, Endpoint
+from ucm_accept.engine.evalscope_engine import EvalScopeEngine
+from ucm_accept.engine.mock import MockEngine
+from ucm_accept.orchestrator import Orchestrator
+
+FULL_REPO = "evalscope--cc-traces-weka-062126"
+K256_REPO = "evalscope--cc-traces-weka-062126-256k"
+
+
+def _make_hub(root: Path, *, full: bool, k256: bool) -> Path:
+    """造一个最小资产包：manifest + AgentX traces 快照。"""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "manifest.json").write_text("{}", encoding="utf-8")
+    for enabled, repo in ((full, FULL_REPO), (k256, K256_REPO)):
+        if not enabled:
+            continue
+        snap = root / "modelscope-cache" / "datasets" / repo / "snapshots" / "rev1"
+        snap.mkdir(parents=True, exist_ok=True)
+        (snap / "traces.jsonl").write_text('{"id": "t1"}\n', encoding="utf-8")
+    return root
+
+
+def _orchestrator(config: Config, hub: Path) -> Orchestrator:
+    config.set("app.assets_dir", str(hub))
+    return Orchestrator(config, MockEngine(delay_ms=0))
+
+
+def test_agent_traces_prefers_256k_when_present(config: Config, tmp_path: Path):
+    """目标上下文 ≥128K 且资源包带 256k traces：直读本地 256k 快照。"""
+    hub = _make_hub(tmp_path / "hub", full=True, k256=True)
+    orch = _orchestrator(config, hub)
+    path, variant = orch._agent_traces(262144)
+    assert variant == "256k"
+    assert K256_REPO in path and path.endswith("rev1")
+
+
+def test_agent_traces_falls_back_to_full(config: Config, tmp_path: Path):
+    """资源包只带 full（v1.5.6 及更早的包）：退回 full 并给出告警，绝不去联网。"""
+    hub = _make_hub(tmp_path / "hub", full=True, k256=False)
+    orch = _orchestrator(config, hub)
+    messages: list[str] = []
+    orch.progress = lambda event: messages.append(getattr(event, "message", ""))  # type: ignore[assignment]
+    path, variant = orch._agent_traces(262144)
+    assert variant == "full"
+    assert FULL_REPO in path
+    assert any("256k" in m and "full" in m for m in messages), messages
+
+
+def test_agent_traces_uses_full_for_small_target(config: Config, tmp_path: Path):
+    """目标上下文 <128K 本来就该用 full 变体。"""
+    hub = _make_hub(tmp_path / "hub", full=True, k256=True)
+    orch = _orchestrator(config, hub)
+    path, variant = orch._agent_traces(65536)
+    assert variant == "full"
+    assert FULL_REPO in path
+
+
+def test_agent_traces_empty_hub_returns_blank(config: Config, tmp_path: Path):
+    """资源包里两个变体都没有：返回空，交给 AgentX 在线解析（保持既有行为）。"""
+    hub = _make_hub(tmp_path / "hub", full=False, k256=False)
+    orch = _orchestrator(config, hub)
+    assert orch._agent_traces(262144) == ("", "")
+
+
+def test_engine_uses_explicit_variant(tmp_path: Path, config: Config, fake_evalscope: Path):
+    """编排层显式指定变体时，引擎不能再按目标上下文推回 256k。"""
+    config.set("evalscope.executable", str(fake_evalscope))
+    engine = EvalScopeEngine(config)
+    params = AgentParams(
+        target_context=262144,
+        context_detected=262144,
+        parallel=4,
+        duration_s=900,
+        degraded=False,
+        variant="full",
+        dataset_path="/tmp/traces",
+    )
+    argv = engine._agent_argv(
+        Endpoint(base_url="http://127.0.0.1:8801/v1", model="m"), params, tmp_path / "agent"
+    )
+    scenario = json.loads(argv[argv.index("--scenario") + 1])
+    assert scenario["variant"] == "full"
+    assert scenario["max_context_length"] == 262144
+    assert "--dataset-path" in argv
+
+
+def test_engine_defaults_variant_from_context(tmp_path: Path, config: Config, fake_evalscope: Path):
+    config.set("evalscope.executable", str(fake_evalscope))
+    engine = EvalScopeEngine(config)
+    params = AgentParams(
+        target_context=262144,
+        context_detected=262144,
+        parallel=4,
+        duration_s=900,
+        degraded=False,
+    )
+    argv = engine._agent_argv(
+        Endpoint(base_url="http://127.0.0.1:8801/v1", model="m"), params, tmp_path / "agent"
+    )
+    scenario = json.loads(argv[argv.index("--scenario") + 1])
+    assert scenario["variant"] == "256k"
+    assert "--dataset-path" not in argv

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.7 — 2026-12-09
+
+### Fixed
+
+- **AgentX 离线不可用（P0，v1.5.6 实测发现）**：资源包只随附 `full` 变体 traces，
+  目标上下文 ≥128K 时工具却选 `256k` 变体、且不把本地 traces 传给 AgentX ——
+  结果 AgentX 去 ModelScope 在线解析仓库，内网/离线必然失败；即便手工指到 `full`
+  的 1.8 GB traces，aiperf 整文件加载在 16 GB 机器上直接 OOM。
+  - 编排层自动定位资源包内 AgentX traces 快照并传 `--dataset-path`（离线直读，
+    跳过 ModelScope 在线探测）；目标变体缺失时退回可用变体并明确告警
+  - `AgentParams.variant` 支持显式指定变体，引擎不再只按目标上下文推导
+  - 组包脚本 `scripts/fetch_datasets.py` 改为 `full` + `256k` 两个变体都拉
+    （此前只拉 full，资源包里 256k 目录是空的）
+  - 实测：256k traces（544 MB）+ 本地直读，离线（挂死代理）跑完 AgentX，
+    17 分钟，AgentX 服务级成功率 100%
+
 ## 1.5.6 — 2026-12-09
 
 ### Fixed
