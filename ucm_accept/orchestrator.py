@@ -36,7 +36,14 @@ from .models import (
     percent,
 )
 from .report import render_report
-from .utils import ensure_dir, new_run_id, relative_artifact, set_latest_pointer, write_json_atomic
+from .utils import (
+    ensure_dir,
+    new_run_id,
+    relative_artifact,
+    sanitize_log_line,
+    set_latest_pointer,
+    write_json_atomic,
+)
 
 # 兼容“精度数据集配置里没有显式 limit”的情况
 _FALLBACK_LIMIT = 0  # 0 = 全量（不向 evalscope 传 --limit）
@@ -117,6 +124,8 @@ class Orchestrator:
             pass
 
     def _emit(self, message: str, *, level: str = "info", fraction: float | None = None) -> None:
+        # 日志编码兜底：制表符转 ASCII + GBK 兜底，避免现场终端/查看器乱码
+        message = sanitize_log_line(message)
         if fraction is not None:
             self._fraction = max(0.0, min(1.0, fraction))
         overall = self._overall_base + self._overall_span * self._fraction

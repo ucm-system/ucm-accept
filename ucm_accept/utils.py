@@ -168,6 +168,31 @@ def compare_versions(left: str, right: str) -> int:
     return (a > b) - (a < b)
 
 
+
+# Unicode 制表符 → ASCII 映射：evalscope 表格用的是 Unicode 制表符，GBK 终端/查看器
+# 按 GBK 解码即成乱码；统一转成 ASCII 结构符，任何编码环境都清晰可读
+_BOX_TRANSLATION = str.maketrans({
+    "─": "-", "━": "-", "╴": "-", "╶": "-",
+    "│": "|", "┃": "|", "║": "|", "╵": "|", "╷": "|",
+    "┌": "+", "┐": "+", "└": "+", "┘": "+", "├": "+", "┤": "+",
+    "┬": "+", "┴": "+", "┼": "+", "╭": "+", "╮": "+", "╯": "+", "╰": "+",
+    "╔": "+", "╗": "+", "╚": "+", "╝": "+", "╠": "+", "╣": "+",
+    "╦": "+", "╩": "+", "╬": "+", "╒": "+", "╓": "+", "╕": "+",
+    "╘": "+", "╛": "+", "╙": "+", "╞": "+", "╡": "+", "╤": "+", "╧": "+",
+    "╪": "+", "╫": "+", "═": "=", "■": "#", "●": "o", "◆": "*",
+})
+
+
+def sanitize_log_line(text: str) -> str:
+    """日志行编码兜底：制表符转 ASCII + 无法 GBK 编码的残留字符替换为 '?'，
+    保证在 GBK 控制台/查看器下不再出现乱码。"""
+    text = text.translate(_BOX_TRANSLATION)
+    try:
+        text.encode("gbk")
+    except UnicodeEncodeError:
+        text = text.encode("gbk", errors="replace").decode("gbk")
+    return text
+
 def has_desktop() -> bool:
     if sys.platform.startswith("win") or sys.platform == "darwin":
         return True

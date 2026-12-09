@@ -236,3 +236,15 @@ def test_summarize_pack(tmp_path: Path):
     assert summary["total_size"] > 0
     assert summary["tokenizers"] == ["Qwen2.5-0.5B-Instruct"]
     assert summarize_pack(tmp_path / "empty") == {}
+
+
+def test_sanitize_log_line_box_characters():
+    """日志行编码兜底：Unicode 制表符转 ASCII，GBK 兜底替换（现场乱码问题）。"""
+    from ucm_accept.utils import sanitize_log_line
+
+    line = "╒══ Metric (tok/s) ═══╕ Total Prompt tok/s │ 7847524.01 │"
+    sanitized = sanitize_log_line(line)
+    assert "╒" not in sanitized and "│" not in sanitized
+    assert "+== Metric (tok/s) ===+ Total Prompt tok/s | 7847524.01 |" in sanitized
+    # GBK 兜底：无法编码的残留字符替换为 '?' 而非乱码
+    assert sanitize_log_line("仪表 ✓ 🚀") == "仪表 ? ?"
