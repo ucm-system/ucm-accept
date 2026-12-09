@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import os
 import re
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -88,10 +89,14 @@ class Config:
     def load(cls, path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
         source = Path(path).expanduser().resolve() if path else None
         if source is None:
-            # 安装态（deb/rpm）的站点配置：nfpm 装到 /etc/ucm-accept/config.yaml；
-            # 存在则作为默认配置源（深合并覆盖包内 resources/config.yaml）
-            site_config = Path("/etc/ucm-accept/config.yaml")
-            source = site_config if site_config.exists() else DEFAULT_CONFIG_PATH
+            # 安装态（deb/rpm，冻结运行）的站点配置：nfpm 装到 /etc/ucm-accept/config.yaml；
+            # 存在则作为默认配置源（深合并覆盖包内 resources/config.yaml）。
+            # 仅冻结态生效：源码/测试环境若装过 deb，残留的 /etc 会污染本地运行
+            if getattr(sys, "frozen", False):
+                site_config = Path("/etc/ucm-accept/config.yaml")
+                if site_config.exists():
+                    source = site_config
+            source = source or DEFAULT_CONFIG_PATH
         source = source.resolve()
         if not source.exists():
             raise ConfigError(f"配置文件不存在：{source}")
