@@ -391,11 +391,23 @@ def test_engine_env_no_proxy_includes_endpoint_host(config: Config, monkeypatch:
     assert env["HTTP_PROXY"] == "http://corporate-proxy:3128"
 
 
-def test_chat_client_no_proxy_direct_connect():
-    """no_proxy=True 时 probe/request 走空 ProxyHandler 直连。"""
+def test_chat_client_no_proxy_direct_connect(monkeypatch: pytest.MonkeyPatch):
+    """no_proxy=True 时 probe/request 直连（opener 不含带系统代理的 ProxyHandler）。"""
+    import urllib.request
+
     from ucm_accept.engine.chat import ChatClient
 
-    client = ChatClient(Endpoint(base_url="http://x/v1", model="m"))
-    proxy_handlers = [h for h in client._opener().handlers if hasattr(h, "proxies")]
-    assert proxy_handlers, "缺少 ProxyHandler"
-    assert all(not h.proxies for h in proxy_handlers), "不应继承系统代理"
+    monkeypatch.setattr(
+        urllib.request, "getproxies", lambda: {"http": "http://corporate-proxy:3128"}
+    )
+    direct = ChatClient(Endpoint(base_url="http://x/v1", model="m"))._opener()
+    proxy_handlers = [h for h in direct.handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert proxy_handlers == [] or all(not h.proxies for h in proxy_handlers), "不应继承系统代理"
+
+    # 对照：no_proxy=False 时走系统代理
+    ep = Endpoint(base_url="http://x/v1", model="m", no_proxy=False)
+    via_proxy = ChatClient(ep)._opener()
+    proxy_handlers = [h for h in via_proxy.handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert proxy_handlers and any(
+        h.proxies.get("http") == "http://corporate-proxy:3128" for h in proxy_handlers
+    ), "no_proxy=False 应回落系统代理"
