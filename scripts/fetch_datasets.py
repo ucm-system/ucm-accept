@@ -286,18 +286,25 @@ def patch_dataset_infos_dtype(assets_dir: Path) -> int:
         return patched
 
     def fix_file(data):
-        """返回 (patched_count, 移除的 legacy splits 段数)。"""
+        """返回 (patched_count, 移除的 legacy splits 段数)。
+
+        splits 段可能出现在任意层级（新版有 dataset_infos 包裹，legacy 直接顶层或
+        配置层级且无 num_examples/num_bytes）——递归移除全部 "splits" 键，
+        datasets>=4.8 verify_splits 才不会以 expected=0 校验实际样本而崩
+        （容器盲测实测：仅清顶层不够，配置层级的 splits 段仍会崩）。
+        """
         n = fix(data)
         removed = 0
-        # 第二层：legacy splits 段无 num_examples/num_bytes，datasets>=4.8 verify_splits 必崩；
-        # 移除后 datasets 重新按数据文件计算
-        for info in (data.get("dataset_infos") or {}).values():
-            if "splits" in info:
-                del info["splits"]
-                removed += 1
-        if "splits" in data:
-            del data["splits"]
-            removed += 1
+        stack = [data]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                if "splits" in node:
+                    del node["splits"]
+                    removed += 1
+                stack += list(node.values())
+            elif isinstance(node, list):
+                stack += node
         return n, removed
 
     count = 0
