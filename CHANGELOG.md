@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.5.5 — 2026-12-09
+
+### Added
+
+- **验收端点自动绕过系统代理（no_proxy）**：现场 HTTP_PROXY 把验收请求拦去网关
+  （504，用户实测）——ChatClient 改空 ProxyHandler 直连；evalscope 子进程把端点主机
+  + localhost 注入 NO_PROXY（数据集在线下载仍走代理）；`endpoint.no_proxy: false` 可关
+- **应用图标**：复刻网页 favicon 设计生成多尺寸 app.ico/app.png（Windows exe 图标 +
+  Linux desktop + 生成脚本 `scripts/make_app_icon.py` 入库）
+
+### Changed
+
+- **资源包导入解压默认目录**：打包态默认应用同级 `assets/`（自动发现免配置，不可写
+  回退 ~/ucm-assets）；源码态不变
+- **日志行编码兜底**：evalscope 表格的 Unicode 制表符转 ASCII + GBK 无法编码的残留
+  字符替换为 `?`——GBK 终端/查看器不再出现乱码（GUI 日志面板、CLI 控制台、run.log
+  全路径生效）
+
+### Fixed
+
+- **GLIBC 阻塞（Linux 包）**：构建机钉 ubuntu-22.04（v1.5.1 起）
+- **AgentX 冻结态崩溃**：launcher `-m <module>` 直通 + aiperf 收集进冻结包 +
+  `AIPERF_SERVICE_WINDOWS_TCP_*` 高位端口窗（Address in use 规避）
+- **精度 gpqa/general_fc**：资源包 dataset_infos.json 补 dtype + 递归移除 legacy
+  splits 段（四层定位，容器盲测全程留证）
+
+## 1.5.4 — 2026-12-08
+
+（v1.5.4 = v1.5.3 + GLIBC/精度/AgentX 修复批；win 盲测修复批见 1.5.2 后续条目）
+
 ## 1.5.3 — 2026-12-08
 
 ### Fixed
