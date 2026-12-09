@@ -378,10 +378,13 @@ def test_banner_reports_external_version(
     assert "外部环境" in eng.banner
 
 
-def test_engine_env_no_proxy_includes_endpoint_host(config: Config, monkeypatch: pytest.MonkeyPatch):
+def test_engine_env_no_proxy_includes_endpoint_host(
+    config: Config, tmp_path: Path, fake_evalscope: Path, monkeypatch: pytest.MonkeyPatch
+):
     """验收端点绕过系统代理：NO_PROXY 注入端点主机（现场 HTTP_PROXY 拦截验收请求 504）。"""
     monkeypatch.setenv("HTTP_PROXY", "http://corporate-proxy:3128")
     monkeypatch.setenv("HTTPS_PROXY", "http://corporate-proxy:3128")
+    config.set("evalscope.executable", str(fake_evalscope))  # CI 无 PATH evalscope
     config.set("endpoint.base_url", "http://tmp.test.huawei.com/v1")
     engine = EvalScopeEngine(config)
     env = engine._env()
