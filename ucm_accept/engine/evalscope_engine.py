@@ -220,6 +220,17 @@ class EvalScopeEngine(Engine):
             # 资产包缓存路径覆盖镜像内置默认（容器 ENV 指向只读路径时必须强制切换）
             for var, value in assets_hub.cache_env(hub).items():
                 env[var] = value
+        # 验收端点绕过代理：现场 HTTP_PROXY 拦截验收请求（502/504，用户实测）。
+        # 数据集下载仍走代理（仅把端点主机加入 NO_PROXY），在线预热不受影响
+        if bool(self.config.get("endpoint.no_proxy", True)):
+            from urllib.parse import urlparse
+
+            hosts = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+            endpoint_host = urlparse(str(self.config.get("endpoint.base_url", "") or "")).hostname
+            if endpoint_host:
+                hosts.add(endpoint_host)
+            existing = [h.strip() for h in (env.get("NO_PROXY") or env.get("no_proxy") or "").split(",") if h.strip()]
+            env["NO_PROXY"] = env["no_proxy"] = ",".join(dict.fromkeys([*existing, *sorted(hosts)]))
         env.setdefault("PYTHONUNBUFFERED", "1")
         # Windows 控制台默认 cp936：aiperf/evalscope 的 UTF-8 输出会触发
         # UnicodeEncodeError（aiperf 秒崩、错误信息变 U+FFFD 乱码），强制 UTF-8

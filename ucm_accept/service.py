@@ -86,6 +86,7 @@ class AcceptanceService:
             timeout_s=float(self.config.get("endpoint.timeout_s", 180)),
             connect_timeout_s=float(self.config.get("endpoint.connect_timeout_s", 8)),
             verify_ssl=bool(self.config.get("endpoint.verify_ssl", False)),
+            no_proxy=bool(self.config.get("endpoint.no_proxy", True)),
             probe_mode=str(self.config.get("endpoint.probe_mode", "auto")),
         )
 

@@ -376,3 +376,26 @@ def test_banner_reports_external_version(
     eng = EvalScopeEngine(config)
     assert "evalscope 1.15.0" in eng.banner
     assert "外部环境" in eng.banner
+
+
+def test_engine_env_no_proxy_includes_endpoint_host(config: Config, monkeypatch: pytest.MonkeyPatch):
+    """验收端点绕过系统代理：NO_PROXY 注入端点主机（现场 HTTP_PROXY 拦截验收请求 504）。"""
+    monkeypatch.setenv("HTTP_PROXY", "http://corporate-proxy:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://corporate-proxy:3128")
+    config.set("endpoint.base_url", "http://tmp.test.huawei.com/v1")
+    engine = EvalScopeEngine(config)
+    env = engine._env()
+    assert "tmp.test.huawei.com" in env["NO_PROXY"]
+    assert "127.0.0.1" in env["NO_PROXY"]
+    # 数据集在线下载不受影响：代理变量本体不删
+    assert env["HTTP_PROXY"] == "http://corporate-proxy:3128"
+
+
+def test_chat_client_no_proxy_direct_connect():
+    """no_proxy=True 时 probe/request 走空 ProxyHandler 直连。"""
+    from ucm_accept.engine.chat import ChatClient
+
+    client = ChatClient(Endpoint(base_url="http://x/v1", model="m"))
+    proxy_handlers = [h for h in client._opener().handlers if hasattr(h, "proxies")]
+    assert proxy_handlers, "缺少 ProxyHandler"
+    assert all(not h.proxies for h in proxy_handlers), "不应继承系统代理"

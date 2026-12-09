@@ -37,6 +37,9 @@ endpoint:
   timeout_s: 180
   connect_timeout_s: 8
   probe_mode: auto          # auto | models | chat
+  # 验收端点绕过系统代理（默认开）：现场 HTTP_PROXY 会拦截验收请求导致 502/504；
+  # 数据集在线下载不受影响（仅端点主机加入 NO_PROXY）。服务必须经代理可达时置 false
+  no_proxy: true
   verify_ssl: false
 
 defaults:

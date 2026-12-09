@@ -56,6 +56,10 @@
 - **run.items 逗号串归一化**：用户手写 `items: perf,multiturn` 不再按字符迭代
   （曾致菜单范围渲染成 "、p、e、r、f…"）
 - **资源包补默认被测模型 tokenizer**：Qwen/Qwen2.5-0.5B-Instruct 加入预热清单
+- **dataset_infos 补丁补齐 splits 层**：legacy 格式的 splits 段在配置层级（无
+  dataset_infos 包裹）且无计数量——仅清顶层不够，datasets>=4.8 verify_splits 仍崩；
+  补丁改为递归移除任意层级 splits 键（容器盲测复测定位，本地 4.8.4 崩溃路径
+  双探针验证 gpqa/general_fc 均正常出报告）
 - **资源包下载链接自适应**：Release 徽标/命令按「是否分卷」生成（--assets-parted），
   包体 <2GiB 时整包直下，不再指向不存在的 part-00（404）
 - **Linux CLI 回测修复批（ubuntu-22.04 重建包）**：

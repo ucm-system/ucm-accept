@@ -25,6 +25,9 @@ class Endpoint:
     connect_timeout_s: float = 8.0
     verify_ssl: bool = False
     probe_mode: str = "auto"
+    # 验收端点绕过系统代理（现场 HTTP_PROXY 会拦截验收请求 → 502/504，用户实测）；
+    # 罕见场景服务必须经代理可达时置 False
+    no_proxy: bool = True
 
     @property
     def normalized(self) -> str:

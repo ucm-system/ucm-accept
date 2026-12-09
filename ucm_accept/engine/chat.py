@@ -55,6 +55,16 @@ class ChatClient:
             return ssl._create_unverified_context()  # noqa: S323 - 客户内网自签证书是常态
         return None
 
+    def _opener(self) -> urllib.request.OpenerDirector:
+        """验收请求一律直连端点：urllib 默认读系统代理，现场 HTTP_PROXY 会把
+        验收请求拦去网关（502/504，用户实测）。no_proxy=False 时走系统代理。"""
+        if self.endpoint.no_proxy:
+            handlers: list = [urllib.request.ProxyHandler({})]
+            if self._ssl_context() is not None:
+                handlers.append(urllib.request.HTTPSHandler(context=self._ssl_context()))
+            return urllib.request.build_opener(*handlers)
+        return urllib.request.build_opener()
+
     def _request(
         self,
         method: str,
@@ -72,7 +82,7 @@ class ChatClient:
             headers["Authorization"] = f"Bearer {self.endpoint.api_key}"
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(
+            with self._opener().open(
                 request,
                 timeout=timeout or self.endpoint.timeout_s,
                 context=self._ssl_context(),
