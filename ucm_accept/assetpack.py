@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +19,25 @@ from typing import Any
 from .assets import builtin_tokenizers, verify_manifest
 
 PART_SUFFIX = ".part-"
-DEFAULT_EXTRACT_DIR = Path.home() / "ucm-assets"
+
+
+def default_extract_dir() -> Path:
+    """导入解压的默认目录：打包态优先应用同级 assets/（自动发现，免配置）。
+
+    目录不可写（如安装到 Program Files / /opt）或源码态回退 ~/ucm-assets。
+    """
+    if getattr(sys, "frozen", False):
+        app_dir = Path(sys.executable).parent
+        candidate = app_dir / "assets"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".ucm-write-probe"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            return candidate
+        except OSError:
+            pass
+    return Path.home() / "ucm-assets"
 # 进度上报粒度：合并每 512 MiB、解压每 500 个文件
 _MERGE_REPORT_STEP = 512 * 2**20
 _EXTRACT_REPORT_STEP = 500
@@ -161,7 +180,7 @@ def summarize_pack(hub: Path) -> dict[str, Any]:
 def _import_marker(tar_path: Path) -> Path:
     """同一 tar.gz（按文件名+字节数识别）成功导入后的标记文件。"""
     safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", tar_path.name)
-    return DEFAULT_EXTRACT_DIR / ".imported" / f"{safe_name}.{tar_path.stat().st_size}.json"
+    return default_extract_dir() / ".imported" / f"{safe_name}.{tar_path.stat().st_size}.json"
 
 
 def _disk_pack_identity(hub: Path) -> str:
@@ -203,7 +222,7 @@ def import_asset_pack(
 
 def _import_from_tar(config: Any, tar_path: Path, progress: ProgressFn) -> dict[str, Any]:
     """tar.gz / 合并产物的导入：已导入过则跳过解压（秒级复用），否则解压后校验。"""
-    dest = DEFAULT_EXTRACT_DIR
+    dest = default_extract_dir()
     marker = _import_marker(tar_path)
     hub = dest
     reused = False

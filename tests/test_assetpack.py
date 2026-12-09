@@ -85,7 +85,7 @@ def _split(file: Path, parts: int) -> Path:
 def extract_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """把默认解压目录指到测试临时目录，避免污染真实用户目录。"""
     root = tmp_path / "extract"
-    monkeypatch.setattr(assetpack, "DEFAULT_EXTRACT_DIR", root)
+    monkeypatch.setattr(assetpack, "default_extract_dir", lambda: root)
     return root
 
 
