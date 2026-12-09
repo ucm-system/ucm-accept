@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ucm-accept"
-version = "1.5.4"
+version = "1.5.5"
 description = "UCM 推理加速产品 · 客户现网验收工具（GUI + CLI，统一由 EvalScope 承载）"
 readme = "README.md"
 requires-python = ">=3.10"
