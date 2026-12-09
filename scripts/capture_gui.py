@@ -116,7 +116,7 @@ def capture_docker_shots(pack: Path) -> dict[str, str]:
     """真实拉取镜像并逐屏采集容器内 CLI 交互（P 导入 / A 执行 / R 报告 / E 导出）。
 
     本机演示拉取 fork 公开镜像（同一份代码构建），终端展示统一为
-    ghcr.io/ucm-system/ucm-accept:1.3.0 交付口径。容器引擎不可用时返回空。
+    ghcr.io/ucm-system/ucm-accept:1.5.4 交付口径。容器引擎不可用时返回空。
     """
     def term_html(cmd: str, output: str) -> str:
         out = re.sub(r"\x1b\[K|\x1b\[\?2004[hl]|\x1b\[\d*[A-Za-z]", "", output)
@@ -151,9 +151,9 @@ def capture_docker_shots(pack: Path) -> dict[str, str]:
     if "error" in pull_out.lower() or "denied" in pull_out.lower():
         print(f"  镜像拉取失败，Docker 终端图使用仓库内置片段：{pull_out[:200]}", flush=True)
         return load_static()
-    pull_out = pull_out.replace("potterluo", "ucm-system").replace(":dev", ":1.3.0")
+    pull_out = pull_out.replace("potterluo", "ucm-system").replace(":dev", ":latest")
     shots["docker-pull"] = term_html(
-        "docker pull ghcr.io/ucm-system/ucm-accept:1.3.0", pull_out.strip())
+        "docker pull ghcr.io/ucm-system/ucm-accept:1.5.4", pull_out.strip())
 
     image = DOCKER_IMAGE_LOCAL
     mount = f"{pack}:/opt/ucm-accept/assets"
@@ -165,7 +165,7 @@ def capture_docker_shots(pack: Path) -> dict[str, str]:
     menu_out = _clip(menu_out, "=" * 20, "请选择:")
     shots["docker-cli"] = term_html(
         "docker run --rm -it -v /data/ucm:/data \\\n"
-        "  ghcr.io/ucm-system/ucm-accept:1.3.0", _strip_tails(menu_out))
+        "  ghcr.io/ucm-system/ucm-accept:1.5.4", _strip_tails(menu_out))
 
     # ③ P 导入资产包（容器内路径）
     p_out = _pty_run(engine, image, [mount],
@@ -211,11 +211,11 @@ BROWSER_STEPS_TMPL = """
   <p>需要两样：<code>ucm-accept-&lt;版本&gt;-&lt;架构&gt;.tar.gz</code>（Docker 镜像，Release 页 Docker 段徽标 curl 直下）
   和离线资源包 <code>ucm-assets-*.tar.gz.part-00/01</code>。Windows 侧下载后 scp 上传，
   或服务器能连外网时直接 curl：</p>
-  <pre class="cmdcard">cat ucm-assets-1.3.0.tar.gz.part-* > ucm-assets-1.3.0.tar.gz
-sha256sum -c ucm-assets-1.3.0.tar.gz.sha256
-docker load -i ucm-accept-1.3.0-amd64.tar.gz
+  <pre class="cmdcard">cat ucm-assets-1.5.4.tar.gz.part-* > ucm-assets-1.5.4.tar.gz
+sha256sum -c ucm-assets-1.5.4.tar.gz.sha256
+docker load -i ucm-accept-1.5.4-amd64.tar.gz
 mkdir -p /data/ucm/assets /data/ucm/outputs
-tar -xzf ucm-assets-1.3.0.tar.gz -C /data/ucm/assets</pre>
+tar -xzf ucm-assets-1.5.4.tar.gz -C /data/ucm/assets</pre>
 </div></div>
 
 <div class="step"><div class="num">2</div><div class="body">
@@ -223,7 +223,7 @@ tar -xzf ucm-assets-1.3.0.tar.gz -C /data/ucm/assets</pre>
   <pre class="cmdcard">docker run -d --name ucm-accept -p 8080:8080 \\
   -v /data/ucm/assets:/opt/ucm-accept/assets \\
   -v /data/ucm/outputs:/data/outputs \\
-  ghcr.io/ucm-system/ucm-accept:1.3.0 --gui --host 0.0.0.0 --port 8080</pre>
+  ghcr.io/ucm-system/ucm-accept:1.5.4 --gui --host 0.0.0.0 --port 8080</pre>
   <p>浏览器访问 <code>http://&lt;服务器IP&gt;:8080</code>——之后的操作与 Windows 版完全一致：</p>
   <!--FIG:home-->
 </div></div>
@@ -244,11 +244,11 @@ CLI_STEPS_TMPL = """
   <p>场景：服务器无外网、无法开端口，只有 SSH。资产包与镜像已按上一节传到服务器
   （<code>/data/ucm/</code> 下），分卷合并、校验、导入镜像、解压资产包：</p>
   <pre class="cmdcard">cd /data/ucm
-cat ucm-assets-1.3.0.tar.gz.part-* > ucm-assets-1.3.0.tar.gz
-sha256sum -c ucm-assets-1.3.0.tar.gz.sha256      # 显示 OK 才继续
-docker load -i ucm-accept-1.3.0-amd64.tar.gz     # 或 arm64，按服务器架构
+cat ucm-assets-1.5.4.tar.gz.part-* > ucm-assets-1.5.4.tar.gz
+sha256sum -c ucm-assets-1.5.4.tar.gz.sha256      # 显示 OK 才继续
+docker load -i ucm-accept-1.5.4-amd64.tar.gz     # 或 arm64，按服务器架构
 mkdir -p /data/ucm/assets /data/ucm/outputs
-tar -xzf ucm-assets-1.3.0.tar.gz -C /data/ucm/assets
+tar -xzf ucm-assets-1.5.4.tar.gz -C /data/ucm/assets
 ls /data/ucm/assets        # 应看到 tokenizers / datasets / evalscope-cache / manifest.json</pre>
 </div></div>
 
@@ -257,7 +257,7 @@ ls /data/ucm/assets        # 应看到 tokenizers / datasets / evalscope-cache /
   <p>挂载资产包与输出目录，启动交互菜单（SSH 终端内直接操作）：</p>
   <pre class="cmdcard">docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \\
   -v /data/ucm/outputs:/data/outputs \\
-  ghcr.io/ucm-system/ucm-accept:1.3.0</pre>
+  ghcr.io/ucm-system/ucm-accept:1.5.4</pre>
   <p>出现如下菜单。输入 <code>P</code> 回车，进入资产包管理：</p>
   <!--FIG:docker-cli-->
 </div></div>
@@ -439,6 +439,98 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
     return pages
 
 
+def _md_inline(text: str) -> str:
+    text = re.sub(r"`([^`]+)`", r"<code></code>", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<b></b>", text)
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href=""></a>', text)
+    return text
+
+
+def _md_table_html(rows: list[str]) -> str:
+    cells = [c.strip() for c in rows[0].strip("|").split("|")]
+    head = "".join(f"<th>{_md_inline(c)}</th>" for c in cells if set(c) <= set("- :"))
+    if not head:
+        return ""
+    body_rows = []
+    for row in rows[1:]:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        if all(set(c) <= set("- :") for c in cells):
+            continue
+        body_rows.append("<tr>" + "".join(f"<td>{_md_inline(c)}</td>" for c in cells) + "</tr>")
+    return ('<table class="md-table"><thead><tr>' + head + "</tr></thead><tbody>"
+            + "".join(body_rows) + "</tbody></table>")
+
+
+def md_to_html(md_text: str) -> str:
+    """极简 Markdown → HTML（站点文档用）：标题/代码块/表格/列表/行内样式。
+    面向 docs/drafts 三份快速指南的固定结构，不追求通用。"""
+    out: list[str] = []
+    lines = md_text.splitlines()
+    i = 0
+    in_code = False
+    code_buf: list[str] = []
+    while i < len(lines):
+        line = lines[i]
+        if line.strip().startswith("```"):
+            if in_code:
+                out.append('<pre class="cmdcard">' + "\n".join(code_buf) + "</pre>")
+                code_buf = []
+            in_code = not in_code
+            i += 1
+            continue
+        if in_code:
+            code_buf.append(line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+            i += 1
+            continue
+        stripped = line.strip()
+        if not stripped:
+            i += 1
+            continue
+        if stripped.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append(lines[i].strip())
+                i += 1
+            out.append(_md_table_html(rows))
+            continue
+        if stripped.startswith("#"):
+            level = len(stripped) - len(stripped.lstrip("#"))
+            text = _md_inline(stripped.lstrip("#").strip())
+            tag = {1: "h2", 2: "h2", 3: "h3"}.get(level, "h4")
+            out.append(f"<{tag}>{text}</{tag}>")
+            i += 1
+            continue
+        if stripped.startswith(">"):
+            out.append(f"<aside>{_md_inline(stripped.lstrip('> ').strip())}</aside>")
+            i += 1
+            continue
+        if re.match(r"^- ", stripped) or re.match(r"^\d+\. ", stripped):
+            items = []
+            ordered = bool(re.match(r"^\d+\. ", stripped))
+            while i < len(lines) and (re.match(r"^- ", lines[i].strip()) or re.match(r"^\d+\. ", lines[i].strip()) or (lines[i].startswith("  ") and items)):
+                item = lines[i].strip()
+                item = re.sub(r"^(- |\d+\. )", "", item)
+                items.append(f"<li>{_md_inline(item)}</li>")
+                i += 1
+            tag = "ol" if ordered else "ul"
+            out.append(f"<{tag}>" + "".join(items) + f"</{tag}>")
+            continue
+        out.append(f"<p>{_md_inline(stripped)}</p>")
+        i += 1
+    if in_code and code_buf:
+        out.append('<pre class="cmdcard">' + "\n".join(code_buf) + "</pre>")
+    html = "\n".join(out)
+    html = html.replace("<!--", "«").replace("-->", "»")  # 草稿内注释占位转可见括注
+    return html
+
+
+def _load_draft(name: str) -> str:
+    draft = ROOT / "docs" / "drafts" / name
+    if not draft.exists():
+        return f"<p>（指南缺失：docs/drafts/{name}）</p>"
+    return md_to_html(draft.read_text(encoding="utf-8"))
+
+
 def write_index(out_dir: Path, pages: list[dict], release_url: str,
                 docker_shots: dict[str, str] | None = None) -> None:
     by_file = {p["file"]: p["caption"] for p in pages}
@@ -455,68 +547,13 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
                 f"<figcaption>{cap}</figcaption></figure>")
 
     release_href = release_url or "#"
-    steps_html = f"""
-<div class="step"><div class="num">1</div><div class="body">
-  <h2>下载</h2>
-  <p>打开 <a href="{release_href}">Releases · v1.3.0</a>，按操作系统点徽标下载。Windows 64 位选
-  <code>ucm-accept-windows-x64.zip</code>，解压到任意目录（免安装）。</p>
-  {fig("release")}
-  <aside>Linux 用户另有 tar.gz / deb / rpm；内网环境请同时下载「离线资产包」分卷
-  <code>ucm-assets-*.tar.gz.part-00/01</code> 与 <code>SHA256SUMS</code>。</aside>
-</div></div>
-
-<div class="step"><div class="num">2</div><div class="body">
-  <h2>双击启动 · 验收菜单</h2>
-  <p>双击 <code>ucm-accept.exe</code>（解压目录内）打开<b>交互式验收菜单</b>：
-  输入编号跑单项/组合、<code>C</code> 改每项配置、<code>P</code> 导入资产包、<code>L</code> 对比历史——
-  输入 <code>G</code> 随时切换到浏览器 GUI（两者共用同一份配置与输出目录，互相看得见对方的结果）。</p>
-  {fig("cli-menu")}
-</div></div>
-
-<div class="step"><div class="num">3</div><div class="body">
-  <h2>启动浏览器 GUI</h2>
-  <p>输入 <code>G</code> 后浏览器自动打开控制台（也可命令行 <code>ucm-accept --gui</code>）。
-  首页填被测服务的 <b>服务地址</b>（如 <code>http://127.0.0.1:8000/v1</code>）与
-  <b>模型名称</b>（--served-model-name），点「检测连通」验证上下文窗口。</p>
-  {fig("home")}
-</div></div>
-
-<div class="step"><div class="num">4</div><div class="body">
-  <h2>导入离线资源包</h2>
-  <p>内网环境必做。右上角 <b>⚙ 齿轮</b> → 「离线资产包」→ 填入资源包路径
-  （<code>tar.gz</code>、<code>part-00</code> 分卷或已解压目录均可）→ 点「导入并校验」。
-  分卷合并、解压、SHA256 校验一步完成，校验通过后当前会话即时生效，内置 tokenizer 下拉自动刷新。</p>
-  {fig("assets-status")}
-  {fig("assets-import")}
-  <aside>Windows 上全程零命令行；命令行用户可按 Release 页的 PowerShell 三步操作
-  （copy /b 合并 → Get-FileHash 校验 → tar 解压）。</aside>
-</div></div>
-
-<div class="step"><div class="num">5</div><div class="body">
-  <h2>配置并执行</h2>
-  <p>每个测试项行内「配置」可展开单项参数（并发档位、多轮场景、SLA 探测区间、精度数据集与样本上限等），
-  改完即生效。勾选要执行的测试项，点「执行勾选的验收测试」——进度与日志实时滚动，可随时「停止当前任务」，
-  已产生数据不会丢失。</p>
-  {fig("item-config")}
-  {fig("running")}
-</div></div>
-
-<div class="step"><div class="num">6</div><div class="body">
-  <h2>查看结果与对比</h2>
-  <p>跑完自动出<b>验收结论</b>（通过 / 有条件通过 / 不通过）与各项耗时摘要；报告区为自包含 HTML，
-  点「导出 HTML / 导出 PDF」归档分发。所有判定由 EvalScope 原生引擎执行，报告内附原始数据路径。</p>
-  {fig("result")}
-  {fig("report")}
-</div></div>
-
-<div class="step"><div class="num">7</div><div class="body">
-  <h2>多次验收 · 对比</h2>
-  <p>改参数（或换部署）再跑一次，点「结果对比」勾选两次验收——吞吐、TTFT/TPOT、逐项结论并排呈现，
-  一眼看出加速效果。对比报告是独立 HTML，可单独归档分发。</p>
-  {fig("compare-select")}
-  {fig("compare-report")}
-</div></div>
-"""
+    steps_html = (
+        _load_draft("quickstart-windows-gui.md")
+        + fig("release") + fig("cli-menu") + fig("home")
+        + fig("assets-status") + fig("assets-import") + fig("item-config")
+        + fig("running") + fig("result") + fig("report")
+        + fig("compare-select") + fig("compare-report")
+    )
     docker_shots = docker_shots or {}
 
     def term_fig(key: str, caption: str) -> str:
@@ -529,7 +566,7 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
         html = tmpl
         for key in set(docker_shots) | set(re.findall(r"<!--FIG:([a-z-]+)-->", html)):
             repl = fig(key) if not key.startswith("docker") else term_fig(key, {
-                "docker-pull": "拉取 ghcr.io/ucm-system/ucm-accept:1.3.0",
+                "docker-pull": "拉取 ghcr.io/ucm-system/ucm-accept:1.5.4",
                 "docker-doctor": "环境自检：引擎、资产包 SHA256 与就绪状态",
                 "docker-cli": "容器内验收菜单（交互式 CLI）",
                 "docker-import": "菜单 [P] 导入资产包并校验",
@@ -546,8 +583,11 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
         '<button class="mode-btn" data-mode="cli">服务器 Docker 纯 CLI</button>'
         '</div>'
         f'<section id="mode-win">{steps_html}</section>'
-        f'<section id="mode-browser" hidden>{fill(BROWSER_STEPS_TMPL)}</section>'
-        f'<section id="mode-cli" hidden>{fill(CLI_STEPS_TMPL)}</section>'
+        f'<section id="mode-browser" hidden>'
+        + _load_draft("quickstart-docker-browser.md")
+        + fill(BROWSER_STEPS_TMPL) + '</section>'
+        '<section id="mode-cli" hidden>'
+        + _load_draft("quickstart-docker-cli.md") + fill(CLI_STEPS_TMPL) + '</section>'
         '<script>'
         'document.querySelectorAll(".mode-btn").forEach(function(btn){'
         'btn.addEventListener("click", function(){'
@@ -564,7 +604,7 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UCM 验收工具 · 操作指南（Windows）</title>
+<title>UCM 验收工具 · 操作指南（三形态）</title>
 <style>
   :root {{ --blue:#0071e3; --ink:#1d1d1f; --muted:#86868b; --line:#e8e8ed; }}
   body {{ margin:0; background:#f5f5f7; color:var(--ink);
@@ -631,7 +671,7 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
 {steps_html}
 {("" if has("home") else "<p style='color:#86868b'>截图生成中，稍后刷新本页。</p>")}
 </main>
-<footer>ucm-accept v1.3.0 · GitHub Pages 自动发布 · 所有测试由 EvalScope 原生引擎执行</footer>
+<footer>ucm-accept · GitHub Pages 自动发布 · 所有测试由 EvalScope 原生引擎执行</footer>
 </body>
 </html>
 """,
