@@ -17,6 +17,8 @@ contents:
     dst: /opt/ucm-accept
   - src: packaging/config.offline.yaml
     dst: /etc/ucm-accept/config.yaml
+  - src: packaging/app.png
+    dst: /opt/ucm-accept/share/app.png
   - src: packaging/launch-cli.sh
     dst: /usr/bin/ucm-accept
     file_info:

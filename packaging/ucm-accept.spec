@@ -56,6 +56,7 @@ exe = EXE(  # noqa: F821
     [],
     exclude_binaries=True,
     name="ucm-accept",
+    icon=str(ROOT / "packaging" / "app.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
