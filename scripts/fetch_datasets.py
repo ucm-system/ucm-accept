@@ -168,20 +168,17 @@ def trigger_agentx_download(evalscope_bin: str, source: str, work_dir: Path,
     repo = {"full": "evalscope--cc-traces-weka-062126",
             "256k": "evalscope--cc-traces-weka-062126-256k"}[variant]
     cache_dir = Path.home() / ".cache" / "modelscope" / "datasets" / repo
+    legacy_dir = Path.home() / ".cache" / "evalscope" / "agentx"
     proc = subprocess.Popen(cmd, start_new_session=True)
     deadline = time.monotonic() + 2700
-    stable = 0
-    last_size = -1
     while True:
         time.sleep(10)
-        size = _dir_size(cache_dir)
-        stable = stable + 1 if (size > 100_000_000 and size == last_size) else 0
-        last_size = size
+        # legacy 目录里放的是 full 变体的 traces，256k 不能拿它当就绪
+        ready = _traces_complete(cache_dir) or (variant == "full" and _traces_complete(legacy_dir))
         exited = proc.poll() is not None
-        if stable >= 2:
-            if not exited:
-                print("   traces 缓存就绪，提前结束触发进程（跳过 benchmark 阶段）", flush=True)
-                _kill_group(proc)
+        if ready and not exited:
+            print("   traces 文件已完整落盘，提前结束触发进程（跳过 benchmark 阶段）", flush=True)
+            _kill_group(proc)
             break
         if exited:
             break
@@ -189,11 +186,29 @@ def trigger_agentx_download(evalscope_bin: str, source: str, work_dir: Path,
             print("   触发超时（45 分钟），终止", flush=True)
             _kill_group(proc)
             break
+    ok = _traces_complete(cache_dir) or (variant == "full" and _traces_complete(legacy_dir))
     size = _dir_size(cache_dir)
-    ok = size > 100_000_000
-    print(f"   {variant} traces 缓存 {size / 1e9:.2f} GB" + ("（就绪）" if ok else "（不足/缺失）"),
+    print(f"   {variant} traces 缓存 {size / 1e9:.2f} GB"
+          + ("（完整）" if ok else "（不完整：缺 traces.jsonl 或仍是 .incomplete）"),
           flush=True)
     return ok, f"cache_bytes={size}"
+
+
+def _traces_complete(root: Path) -> bool:
+    """AgentX traces 是否已完整落盘。
+
+    只看体积稳定会被下载卡顿骗过去（v1.5.7 两次都把 256k 下到一半掐掉，包里留下
+    traces.jsonl.incomplete）。必须存在完整的 traces.jsonl 且体积够大。
+    """
+    if not root.is_dir():
+        return False
+    for path in root.rglob("traces.jsonl"):
+        try:
+            if path.stat().st_size > 100_000_000 and not list(path.parent.glob("*.incomplete")):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
