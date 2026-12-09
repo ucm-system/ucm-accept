@@ -9,6 +9,16 @@
 > 界面实时预览：main 分支每次更新后，CI 自动截图发布到 GitHub Pages ——
 > **https://ucm-system.github.io/ucm-accept/**
 
+## 快速上手（三形态完整操作指南）
+
+> 步骤由三轮现场级盲测校准（下载→安装→导入资源包→检测配置→连通性→测试配置→运行日志→结果查看→FAQ），站点首页按部署形态分页展示：
+
+- **Windows 纯界面**（exe 双击 + GUI）：解压 → 导入资源包 → 填端点即可
+- **服务器 Docker + 浏览器**（远程工作台）：`docker load` → 挂载运行 → 工作台浏览器操作
+- **服务器 Docker 纯 CLI**（非交互）：`docker run` + `--items` 全 5 项非交互执行
+
+FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScope / HuggingFace，含具体文件清单与放置目录）、连不通六步排查、资源包哈希不一致、SLA 实测耗时预算、PDF 后备方案等。
+
 ---
 
 ## 1. 安装
