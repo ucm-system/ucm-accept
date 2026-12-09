@@ -273,7 +273,7 @@ const ITEMS = {
   sla: {eta: '', name: 'SLA 自动调优', eta: '约 8 分钟', accent: '#ff9500',
          desc: 'EvalScope --sla-auto-tune 按 avg / P99 阈值自动搜索满足 SLA 的最大并发。'},
   accuracy: {eta: '', name: '模型精度测试', eta: '约 20 分钟', accent: '#34c759',
-         desc: 'GPQA、GSM8K、LongBench-v2、BFCL-v3 各跑两轮，核验 KVCache 落盘一致性；BFCL 需服务启用工具调用。'},
+         desc: 'GPQA、GSM8K、LongBench-v2、General-FunctionCalling 各跑两轮，核验 KVCache 落盘一致性；工具调用项需服务启用工具调用。'},
   agent: {eta: '', name: 'Agent 场景测试', eta: '', accent: '#30b0c7',
          desc: 'EvalScope AgentX 长会话服务级压测；上下文不足时自动降级 smoke 并标注（不作验收结论）。'}
 };

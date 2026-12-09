@@ -142,6 +142,18 @@ def _strip_tails(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text.rstrip())
 
 
+def _trim_main_menu(text: str) -> str:
+    """截掉输出末尾的主菜单横幅，避免图里留半截菜单。"""
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).replace("\r", "")
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if re.fullmatch(r"={30,}", line.strip()):
+            nxt = next((x for x in lines[i + 1:i + 4] if x.strip()), "")
+            if "UCM 推理加速验收工具" in nxt:
+                return "\n".join(lines[:i]).rstrip()
+    return text
+
+
 def _pty_run(engine: str, image: str, mounts: list[str], feed: str,
              timeout: int, tail_only: bool = False) -> str:
     """script -qec 外层 pty 跑交互容器，按键序列喂给 script 的 stdin。"""
@@ -206,13 +218,18 @@ def capture_docker_shots(pack: Path, version: str = "") -> dict[str, str]:
         f"docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \\\n  {image}",
         _strip_tails(_clip(menu_out, "=" * 20, "请选择:")))
 
-    # ② P 导入资产包（容器内路径）
-    p_out = _pty_run(engine, image, [mount, outs],
-                     'sleep 3; printf "P\n"; sleep 2; printf "/opt/ucm-accept/assets\n"; '
-                     'sleep 2; printf "\n"; sleep 1; printf "Q\n"', 180)
+    # ② P → [1] 导入资产包（容器内路径）；按键没对上就重试，别把「无效选择」截进图里
+    import_feed = ('sleep 4; printf "P\n"; sleep 3; printf "1\n"; sleep 3; '
+                   'printf "/opt/ucm-accept/assets\n"; sleep 8; printf "\n"; sleep 2; '
+                   'printf "B\n"; sleep 2; printf "Q\n"')
+    for attempt in range(3):
+        p_out = _pty_run(engine, image, [mount, outs], import_feed, 300)
+        if "资源包路径" in p_out and "无效选择，请输入 1-3" not in p_out:
+            break
+        print(f"  导入截图第 {attempt + 1} 次没对上按键，重试", flush=True)
     shots["docker-import"] = term_html(
-        "菜单 [P] 导入资产包（容器内挂载点 /opt/ucm-accept/assets）",
-        _strip_tails(_clip(p_out, "── 资产包 ──", "请选择:")))
+        "菜单 [P] → [1] 导入资源包（容器内挂载点 /opt/ucm-accept/assets）",
+        _strip_tails(_trim_main_menu(_clip(p_out, "── 资产包 ──"))))
 
     # ③ 真实跑一次（非交互），拿验收结论
     a_out = _clip(run([engine, "run", "--rm", "-v", mount, "-v", outs, image,
@@ -224,9 +241,10 @@ def capture_docker_shots(pack: Path, version: str = "") -> dict[str, str]:
 
     # ④ 菜单 [R] 读同一份输出目录里的报告
     r_out = _pty_run(engine, image, [mount, outs],
-                     'sleep 3; printf "R\n"; sleep 2; printf "Q\n"', 180)
+                     'sleep 4; printf "R\n"; sleep 3; printf "Q\n"', 300)
     shots["docker-report"] = term_html(
-        "菜单 [R] 查看最近报告", _strip_tails(_clip(r_out, "验收结论：", "报告：")))
+        "菜单 [R] 查看最近报告",
+        _strip_tails(_trim_main_menu(_clip(r_out, "验收结论："))))
 
     return shots
 
