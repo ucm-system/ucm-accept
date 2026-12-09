@@ -81,7 +81,8 @@ def load_assets_manifest(path: str | None) -> dict[str, Any]:
     }
 
 
-def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool = False) -> list[str]:
+def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool = False,
+                   tar_size: int = 0) -> list[str]:
     lines: list[str] = []
     add = lines.append
     add("### 离线资源包（Offline Asset Pack）")
@@ -112,7 +113,9 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
         add(f"| Tokenizer | {len(tok)} 个模型 | {tok_desc} |")
         add(f"| 精度数据集缓存 | {cats.get('dataset-cache', 0)} 个文件 | GPQA / GSM8K / LongBench-v2 / General-FC 等预热缓存 |")
         add(f"| 多轮场景预设 | {cats.get('dataset', 0)} 个文件 | 多轮对话与 Agent 轨迹数据 |")
-        add(f"| 合计 | {info['files']} 个文件 | 解压后约 {_human_gib(info['total_size'])}（下载约 5 GiB，分卷下载） |")
+        size_note = f"下载约 {_human_gib(tar_size)}" if tar_size else "下载体积以 Release 页显示为准"
+        shape = "分卷下载，需先合并" if parted else "单文件整包，不分卷"
+        add(f"| 合计 | {info['files']} 个文件 | 解压后约 {_human_gib(info['total_size'])}（{size_note}；{shape}） |")
         add("")
         add(f"包生成时间：{info['generated_at'] or '未知'}；manifest schema v{info.get('schema_version', 1)}。")
     else:
@@ -171,6 +174,7 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
 def build_notes(
     tag: str, repo: str, image: str, assets_info: dict[str, Any] | None = None,
     assets_parted: bool = False,
+    assets_tar_size: int = 0,
 ) -> str:
     version = tag.removeprefix("v")
     base = f"https://github.com/{repo}/releases/download/{tag}"
@@ -209,13 +213,14 @@ def build_notes(
     add("```bash")
     add(f"docker pull {image}:{version}")
     add("")
-    add("# 单架构 / 离线加载（release 附带 docker save 导出包；若带 .part-00 分卷，先 cat 合并再 load）")
+    add("# 单架构 / 离线加载（release 附带 docker save 导出包，单文件不分卷）")
     add(f"docker load -i ucm-accept-{version}-amd64.tar.gz")
     add(f"docker load -i ucm-accept-{version}-arm64.tar.gz")
     add("```")
     add("")
 
-    lines.extend(_assets_section(base, version, assets_info or {}, assets_parted))
+    lines.extend(_assets_section(base, version, assets_info or {}, assets_parted,
+                                  assets_tar_size))
 
     add("**离线拉取 Docker 镜像（无法直连 ghcr 时）**：直接 curl Release 附件导入——")
     add("")
@@ -263,11 +268,16 @@ def main() -> int:
              "提供时资源包章节按真实清单生成内容速览",
     )
     parser.add_argument(
+        "--assets-tar-size", type=int, default=0,
+        help="资源包 tar.gz 实际字节数（CI 用 stat 取）；用于在合计行写真实下载体积",
+    )
+    parser.add_argument(
         "--assets-parted", action="store_true",
         help="资源包超过 2GiB 被分卷时传入：徽标/命令按 part-00+合并 生成；缺省为整包直下",
     )
     args = parser.parse_args()
-    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest), assets_parted=args.assets_parted)
+    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest), assets_parted=args.assets_parted,
+                        assets_tar_size=args.assets_tar_size)
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write(notes)
     print(f"release notes → {args.output}（{len(notes)} 字符）")

@@ -488,11 +488,22 @@ jobs:
           VERSION="${{ needs.prepare.outputs.version }}"
           MANIFEST="release-assets/asset-pack/ucm-assets-manifest-${VERSION}.json"
           [ -f "$MANIFEST" ] || MANIFEST=""
+          # 资源包 tar.gz 实际体积写进合计行；被分卷时（>2GiB）tar 已被删，改走 part-00 口径
+          TAR=$(ls release-assets/asset-pack/ucm-assets-*.tar.gz 2>/dev/null | head -1 || true)
+          if [ -n "$TAR" ]; then
+            TAR_SIZE=$(stat -c %s "$TAR")
+            PARTED=""
+          else
+            TAR_SIZE=0
+            PARTED="--assets-parted"
+          fi
           python scripts/gen_release_notes.py \
             --tag "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
             --image "$IMAGE" \
             --assets-manifest "$MANIFEST" \
+            --assets-tar-size "$TAR_SIZE" \
+            $PARTED \
             --output notes.md
           cat notes.md
       - name: Publish GitHub Release
