@@ -163,8 +163,12 @@ def trigger_agentx_download(evalscope_bin: str, source: str, work_dir: Path,
            "--tokenizer-path", tokenizer_path]
     if api_url:
         cmd += ["--url", api_url]
-    cache_dir = Path.home() / ".cache" / "evalscope" / "agentx"
-    proc = subprocess.Popen(cmd)
+    # 两个变体写各自的 ModelScope 仓库目录；早先统一量 ~/.cache/evalscope/agentx，
+    # 第二个变体会把第一个的体积当成自己的「就绪」，结果下载到 4% 就被掐掉。
+    repo = {"full": "evalscope--cc-traces-weka-062126",
+            "256k": "evalscope--cc-traces-weka-062126-256k"}[variant]
+    cache_dir = Path.home() / ".cache" / "modelscope" / "datasets" / repo
+    proc = subprocess.Popen(cmd, start_new_session=True)
     deadline = time.monotonic() + 2700
     stable = 0
     last_size = -1
@@ -177,22 +181,37 @@ def trigger_agentx_download(evalscope_bin: str, source: str, work_dir: Path,
         if stable >= 2:
             if not exited:
                 print("   traces 缓存就绪，提前结束触发进程（跳过 benchmark 阶段）", flush=True)
-                proc.terminate()
-                try:
-                    proc.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                _kill_group(proc)
             break
         if exited:
             break
         if time.monotonic() > deadline:
             print("   触发超时（45 分钟），终止", flush=True)
-            proc.kill()
+            _kill_group(proc)
             break
     size = _dir_size(cache_dir)
     ok = size > 100_000_000
-    print(f"   traces 缓存 {size / 1e9:.2f} GB" + ("（就绪）" if ok else "（不足/缺失）"), flush=True)
+    print(f"   {variant} traces 缓存 {size / 1e9:.2f} GB" + ("（就绪）" if ok else "（不足/缺失）"),
+          flush=True)
     return ok, f"cache_bytes={size}"
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """连同子进程一起收掉：evalscope 会派生 aiperf 服务，只 terminate 父进程会留孤儿。"""
+    import os
+    import signal
+
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
 
 
 ACCURACY_REPO_IDS = {

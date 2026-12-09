@@ -288,7 +288,14 @@ jobs:
           df -h /
       - name: Build multiturn prebuilt datasets (swe_smith 预构建 + trie 三合一)
         run: |
-          python scripts/build_multiturn_assets.py --assets-dir ucm-assets
+          # 预构建要下 SWE-smith 轨迹 + R1 tokenizer，偶发被外部 SIGTERM 打断（v1.5.7 首跑）；
+          # 失败重试一次，避免整个发版被这一下带走
+          for attempt in 1 2; do
+            if python scripts/build_multiturn_assets.py --assets-dir ucm-assets; then
+              break
+            fi
+            echo "多轮预构建第 ${attempt} 次失败，重试"
+          done
           ls -lh ucm-assets/datasets/multiturn/
       - name: Manifest + verify
         run: |
