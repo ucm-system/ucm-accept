@@ -148,3 +148,22 @@ def test_tokenizer_without_hub_match_keeps_raw_value(config: Config, tmp_path: P
     config.set("perf.tokenizer_path", "Qwen/Qwen2.5-0.5B-Instruct")
     orch = Orchestrator(config, MockEngine(delay_ms=0))
     assert orch._tokenizer() == "Qwen/Qwen2.5-0.5B-Instruct"
+
+
+def test_multiturn_uses_tokenizer_fallback(config: Config, tmp_path: Path):
+    """多轮路径也必须走 _tokenizer()：直接读配置会绕过内置回落（v1.5.8 漏掉这一处）。"""
+    hub = _hub_with_tokenizer(tmp_path / "hub", "Qwen2.5-0.5B-Instruct")
+    config.set("app.assets_dir", str(hub))
+    config.set("endpoint.model", "Qwen2.5-0.5B-Instruct")
+    config.set("perf.tokenizer_path", "/opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct")
+
+    captured: dict = {}
+
+    class _RecordingEngine(MockEngine):
+        def run_multiturn(self, endpoint, params, output_dir, log=None, cancel=None):
+            captured["params"] = params
+            return super().run_multiturn(endpoint, params, output_dir, log, cancel)
+
+    orch = Orchestrator(config, _RecordingEngine(delay_ms=0))
+    orch.run_item("multiturn", scenario="share_gpt_zh")
+    assert captured["params"].tokenizer_path == str(hub / "tokenizers" / "Qwen2.5-0.5B-Instruct")

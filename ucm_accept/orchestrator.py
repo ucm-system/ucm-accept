@@ -526,7 +526,7 @@ class Orchestrator:
             scenario_label=str(preset.get("label", key)),
             dataset_name=str(preset.get("dataset", "") or ""),
             dataset_path=dataset_path,
-            tokenizer_path=str(self.config.get("perf.tokenizer_path", "") or ""),
+            tokenizer_path=self._tokenizer(),
             parallel=int(self.config.get("multiturn.parallel", 4)),
             conversations=conversations,
             min_turns=self.config.get("multiturn.min_turns") or None,
