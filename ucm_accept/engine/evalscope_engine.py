@@ -225,6 +225,11 @@ class EvalScopeEngine(Engine):
         # UnicodeEncodeError（aiperf 秒崩、错误信息变 U+FFFD 乱码），强制 UTF-8
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
+        # Windows 不支持 ipc://：aiperf 的 ZMQ 端点回退到确定性 TCP 端口
+        # （默认窗口 28000-48000，与现场服务/TIME_WAIT 撞 port 即 Address in use，
+        # win 盲测 2/2 复现）——官方环境变量换到高位窗口避让
+        env.setdefault("AIPERF_SERVICE_WINDOWS_TCP_BASE_PORT", "51000")
+        env.setdefault("AIPERF_SERVICE_WINDOWS_TCP_PORT_RANGE", "14000")
         # 精度/压测均为 API 驱动，子进程不需要本机 GPU：禁用 CUDA 避免
         # torch.cuda.is_available() 在部分 WSL/CUDA 组合下段错误（精度评测依赖链带入 torch）
         env.setdefault("CUDA_VISIBLE_DEVICES", "")
