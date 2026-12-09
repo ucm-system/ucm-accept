@@ -57,13 +57,19 @@ class ChatClient:
 
     def _opener(self) -> urllib.request.OpenerDirector:
         """验收请求一律直连端点：urllib 默认读系统代理，现场 HTTP_PROXY 会把
-        验收请求拦去网关（502/504，用户实测）。no_proxy=False 时走系统代理。"""
+        验收请求拦去网关（502/504，用户实测）。no_proxy=False 时走系统代理。
+
+        SSL 上下文只能经 HTTPSHandler 传进去——OpenerDirector.open() 不接受
+        context 关键字（那是 urlopen 的参数），早先照搬 urlopen 的写法会让
+        每一个真实请求直接 TypeError。
+        """
+        handlers: list = []
         if self.endpoint.no_proxy:
-            handlers: list = [urllib.request.ProxyHandler({})]
-            if self._ssl_context() is not None:
-                handlers.append(urllib.request.HTTPSHandler(context=self._ssl_context()))
-            return urllib.request.build_opener(*handlers)
-        return urllib.request.build_opener()
+            handlers.append(urllib.request.ProxyHandler({}))
+        context = self._ssl_context()
+        if context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=context))
+        return urllib.request.build_opener(*handlers)
 
     def _request(
         self,
@@ -85,7 +91,6 @@ class ChatClient:
             with self._opener().open(
                 request,
                 timeout=timeout or self.endpoint.timeout_s,
-                context=self._ssl_context(),
             ) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:

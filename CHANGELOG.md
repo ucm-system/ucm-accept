@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.6 — 2026-12-09
+
+### Fixed
+
+- **no_proxy 直连一发真实请求就崩（P0）**：v1.5.5 把 `urlopen(..., context=...)` 的写法
+  照搬成 `OpenerDirector.open(..., context=...)`，而 opener.open 并不接受 context 关键字
+  ——结果是**所有真实 HTTP 请求（检测连通 / `--doctor --probe` / 对话）直接 TypeError**，
+  浏览器与无代理环境同样中招。SSL 上下文改由 `HTTPSHandler` 传入；新增真正发请求的
+  回归测试：环境挂着打不通的代理时 `no_proxy=true` 仍直连成功，`no_proxy=false` 对照被拦
+- **GUI 精度项文案**：仍写着已下线的 BFCL-v3，改为 General-FunctionCalling
+
+### Changed
+
+- **文档站重写**：修掉行内渲染吞字（反向引用被写坏成裸控制字符）、表格整张丢失、
+  占位符外泄；截图改为按步骤内嵌，新增「检测连通 / 现场自检 / 打包下载」三张真实截图；
+  Docker 终端图改拉官方版本化镜像；三份操作指南按口语化重写、版本统一 `{{VERSION}}`；
+  站点生成后自检（控制字符 / 占位符 / 断图任一出现即构建失败）
+
 ## 1.5.5 — 2026-12-09
 
 ### Added
