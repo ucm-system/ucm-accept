@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.8 — 2026-12-09
+
+### Fixed
+
+- **tokenizer 路径写死，资源包换个位置就起不来（v1.5.7 复验时发现）**：离线配置模板把
+  `perf.tokenizer_path` 写死成 `/opt/ucm-accept/assets/tokenizers/...`；资源包按文档导到
+  应用同级 `assets/` 或 `~/ucm-assets` 时该绝对路径不存在，工具会把死路径交给 EvalScope，
+  perf / multiturn / agent 全部起不来。
+  - 模板改为相对路径 `tokenizers/Qwen2.5-0.5B-Instruct`，按资产包实际位置解析
+    （`UCM_TOKENIZER_PATH` 仍可覆盖）
+  - 编排层新增回落：配置路径不存在时按被测模型名在资产包 `tokenizers/` 下找内置
+    tokenizer 并告警；找不到才保留原值，报错仍指向配置本身
+
 ## 1.5.7 — 2026-12-09
 
 ### Fixed

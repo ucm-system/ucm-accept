@@ -10,7 +10,9 @@ app:
   report_dir: ${UCM_OUTPUTS:-./outputs}
 
 perf:
-  tokenizer_path: ${UCM_TOKENIZER_PATH:-/opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct}
+  # 相对路径：按资产包实际位置解析（/opt/ucm-accept/assets、应用同级 assets/、~/ucm-assets 均可），
+  # 写死绝对路径会在资源包导到别处时把死路径交给 EvalScope。UCM_TOKENIZER_PATH 可覆盖。
+  tokenizer_path: ${UCM_TOKENIZER_PATH:-tokenizers/Qwen2.5-0.5B-Instruct}
 
 evalscope:
   executable: ${UCM_EVALSCOPE:-/opt/venv/bin/evalscope}

@@ -106,3 +106,45 @@ def test_engine_defaults_variant_from_context(tmp_path: Path, config: Config, fa
     scenario = json.loads(argv[argv.index("--scenario") + 1])
     assert scenario["variant"] == "256k"
     assert "--dataset-path" not in argv
+
+
+def _hub_with_tokenizer(root: Path, name: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "manifest.json").write_text("{}", encoding="utf-8")
+    (root / "tokenizers" / name).mkdir(parents=True, exist_ok=True)
+    (root / "tokenizers" / name / "tokenizer.json").write_text("{}", encoding="utf-8")
+    return root
+
+
+def test_tokenizer_falls_back_to_builtin_when_configured_path_missing(
+    config: Config, tmp_path: Path
+):
+    """离线模板写死的绝对路径不存在时，按模型名回落到资产包内置 tokenizer。"""
+    hub = _hub_with_tokenizer(tmp_path / "hub", "Qwen2.5-0.5B-Instruct")
+    config.set("app.assets_dir", str(hub))
+    config.set("endpoint.model", "Qwen2.5-0.5B-Instruct")
+    config.set("perf.tokenizer_path", "/opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct")
+    orch = Orchestrator(config, MockEngine(delay_ms=0))
+    assert orch._tokenizer() == str(hub / "tokenizers" / "Qwen2.5-0.5B-Instruct")
+
+
+def test_tokenizer_keeps_configured_path_when_it_exists(config: Config, tmp_path: Path):
+    """配置路径存在时保持原样，不做回落。"""
+    hub = _hub_with_tokenizer(tmp_path / "hub", "Qwen2.5-0.5B-Instruct")
+    real = tmp_path / "custom-tokenizer"
+    real.mkdir()
+    config.set("app.assets_dir", str(hub))
+    config.set("endpoint.model", "Qwen2.5-0.5B-Instruct")
+    config.set("perf.tokenizer_path", str(real))
+    orch = Orchestrator(config, MockEngine(delay_ms=0))
+    assert orch._tokenizer() == str(real)
+
+
+def test_tokenizer_without_hub_match_keeps_raw_value(config: Config, tmp_path: Path):
+    """资产包里没有匹配的 tokenizer 时保持原值，报错信息仍然指向配置本身。"""
+    hub = _hub_with_tokenizer(tmp_path / "hub", "Other-Model")
+    config.set("app.assets_dir", str(hub))
+    config.set("endpoint.model", "Qwen2.5-0.5B-Instruct")
+    config.set("perf.tokenizer_path", "Qwen/Qwen2.5-0.5B-Instruct")
+    orch = Orchestrator(config, MockEngine(delay_ms=0))
+    assert orch._tokenizer() == "Qwen/Qwen2.5-0.5B-Instruct"

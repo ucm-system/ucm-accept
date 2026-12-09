@@ -112,9 +112,39 @@ class Orchestrator:
         candidate = self.config.resolve_asset(raw)
         if candidate.exists():
             return str(candidate)
+        # 配置的路径不存在（典型场景：离线模板写死 /opt/ucm-accept/assets，而资源包
+        # 实际导到了应用同级 assets/ 或 ~/ucm-assets）时，回落到资产包内置 tokenizer，
+        # 否则会把一个死路径交给 EvalScope，perf/multiturn/agent 全部起不来。
+        fallback = self._builtin_tokenizer()
+        if fallback:
+            self._emit(f"配置的 tokenizer 路径不存在（{candidate}），改用资产包内置：{fallback}",
+                       level="warning")
+            return fallback
         if raw.startswith(("/", "./", "../", "~")):
             return str(candidate)
         return raw
+
+    def _builtin_tokenizer(self) -> str:
+        """按被测模型名在资产包 tokenizers/ 下找内置 tokenizer，找不到返回空串。"""
+        model = str(self.config.get("endpoint.model", "") or "").strip()
+        tail = model.split("/")[-1].lower()
+        if not tail:
+            return ""
+        try:
+            hub = assets_hub.find_assets_root(
+                str(self.config.get("app.assets_dir", "") or "") or None
+            )
+        except Exception:  # noqa: BLE001 - 资产发现失败不阻断，回落原值
+            return ""
+        if hub is None:
+            return ""
+        for name in assets_hub.builtin_tokenizers(hub):
+            lowered = name.lower()
+            if lowered == tail or tail in lowered or lowered in tail:
+                path = hub / "tokenizers" / name
+                if path.is_dir():
+                    return str(path)
+        return ""
 
     def _append_log(self, message: str) -> None:
         try:
