@@ -1,3 +1,7 @@
 # 多轮预设 JSONL 以 LF 入库，保证各平台 SHA256 清单一致
 ucm_accept/resources/datasets/**/*.jsonl text eol=lf
 *.jsonl text eol=lf
+
+# 文档与站点素材统一 LF：指南/终端片段会被原样渲染进页面，CRLF 会让代码块多出 ^M
+docs/**/*.md text eol=lf
+scripts/term-shots/*.html text eol=lf
