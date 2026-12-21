@@ -11,7 +11,7 @@
 
 ## 快速上手（三形态完整操作指南）
 
-> 步骤由三轮现场级盲测校准（下载→安装→导入资源包→检测配置→连通性→测试配置→运行日志→结果查看→FAQ），站点首页按部署形态分页展示（**默认首屏为服务器容器部署 + 浏览器访问**）：
+> 步骤由三轮现场级盲测校准（下载→安装→导入资源包→检测配置→连通性→确认验收项目→运行日志→结果查看→FAQ），站点首页按部署形态分页展示（**默认首屏为服务器容器部署 + 浏览器访问**）：
 
 - **服务器容器部署 + 浏览器访问（推荐）**：`docker load` → 挂载运行 → 工作台浏览器操作（见 1.1）
 - **Windows 纯界面**（exe 双击 + GUI）：解压 → 导入资源包 → 填端点即可
@@ -30,13 +30,13 @@ FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScop
 服务器（Linux x86_64，Docker 20.10+）上一条命令起 GUI，工作台浏览器访问，服务器无需桌面环境：
 
 ```bash
-docker load -i ucm-accept-1.2.0-amd64.tar.gz
+docker load -i ucm-accept-1.6.0-amd64.tar.gz
 docker run --rm -it -p 8080:8080 \
   -v /data/ucm-assets:/opt/ucm-accept/assets \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
-  ucm-accept:1.2.0 --gui --host 0.0.0.0 --port 8080
+  ucm-accept:1.6.0 --gui --host 0.0.0.0 --port 8080
 ```
 
 在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
@@ -61,10 +61,10 @@ ucm-accept.exe --gui
 
 ```bash
 # deb 包（麒麟 V10 / Ubuntu / Debian）
-sudo dpkg -i ucm-accept_1.2.0_amd64.deb
+sudo dpkg -i ucm-accept_1.6.0_amd64.deb
 
 # rpm 包（openEuler / 麒麟）
-sudo rpm -ivh ucm-accept-1.2.0-1.x86_64.rpm
+sudo rpm -ivh ucm-accept-1.6.0-1.x86_64.rpm
 
 # portable tar 包（无需管理员权限）
 tar -xzf ucm-accept-linux-amd64.tar.gz
@@ -78,9 +78,9 @@ deb/rpm 安装后会在桌面创建「UCM 验收工具」入口，亦可直接�
 `ucm-accept-offline-tooling-<版本>-<架构>.tar.gz` 内含验收工具、全部依赖 wheel、离线配置模板与本文档：
 
 ```bash
-tar -xzf ucm-accept-offline-tooling-1.2.0-amd64.tar.gz -C offline && cd offline
+tar -xzf ucm-accept-offline-tooling-1.6.0-amd64.tar.gz -C offline && cd offline
 python -m venv .venv && source .venv/bin/activate
-pip install --no-index --find-links wheelhouse "ucm-accept==1.2.0" "evalscope[perf,service]>=1.15,<2"
+pip install --no-index --find-links wheelhouse "ucm-accept==1.6.0" "evalscope[perf,service]>=1.15,<2"
 ucm-accept --doctor --probe
 ```
 
@@ -100,11 +100,11 @@ ucm-accept --doctor --probe
 
 填写后点击「检测连通」，状态为绿色即配置生效。
 
-### 2.2 可选项（GUI「测试配置」面板 / `config.yaml`）
+### 2.2 可选项（GUI「验收项目」每项「配置」 / `config.yaml`）
 
-全部参数均有默认值，默认口径为：基础性能 并发 8 / 请求 64 / 输入 65536 / 输出 512 / 命中率 90% / 前缀种数 32；SLA 输入 65536 / 输出 512 / 命中率 90% / 前缀种数 8 / 搜索上限 256，阈值 avg_ttft ≤ 30s、avg_tpot ≤ 50ms（avg / P99 档位均可配置）；精度默认两轮（先全量一轮再全量第二轮）。可修改项包括：性能多组口径、并发梯度、SLA 阈值档位、精度数据集启停、报告标题与署名等。
+全部参数均有默认值，默认口径为：基础性能两组（32K 输入 × 并发 8/16/32 × 256 请求；64K 输入 × 并发 8/16/32 × 128 请求，输出 512、命中率 90%）；SLA 输入 65536 / 输出 512 / 命中率 90% / 前缀种数 8 / 搜索上限 256，阈值 avg_ttft ≤ 30s、avg_tpot ≤ 50ms（avg / P99 档位均可配置）；精度默认两轮（先全量一轮再全量第二轮）。可修改项包括：性能多组口径、并发梯度、SLA 阈值档位、精度数据集启停、报告标题与署名等。
 
-修改后的配置可点击「保存到配置文件」持久化，后续启动通过 `--config <路径>` 复用；亦可通过「导出 / 导入」在环境间迁移。API Key 不写入配置文件。
+修改后的配置可点击右上角 ⚙ 里的「保存到配置文件」持久化，后续启动通过 `--config <路径>` 复用；环境间迁移直接拷贝该 YAML 文件。API Key 不写入配置文件。
 
 配置文件完整说明见 [`ucm_accept/resources/config.yaml`](ucm_accept/resources/config.yaml) 内注释，支持 `${ENV_VAR:-默认值}` 形式的环境变量展开。
 
@@ -112,7 +112,7 @@ ucm-accept --doctor --probe
 
 默认执行全部五项测试。可在以下位置调整：
 
-- GUI：顶部「验收范围」勾选框；
+- GUI：「验收项目」每项右侧的开关；
 - CLI：`--items perf,sla`（支持名称或编号，如 `--items 1,3`）；
 - 配置文件：`run.items` 字段。
 
@@ -132,7 +132,7 @@ ucm-accept --doctor --probe
 
 ### 3.2 执行
 
-**GUI**：点击测试卡片上的「运行」执行单项，或点击「执行所选测试项」按勾选范围顺序执行。
+**GUI**：在「验收项目」用开关选好本次范围，点击「执行勾选的验收测试」按范围顺序执行。
 
 **CLI**：
 
@@ -140,13 +140,13 @@ ucm-accept --doctor --probe
 ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 ```
 
-执行过程中输出实时进度与 EvalScope 日志摘要。默认参数下五项合计约 1 小时；各项预计耗时见第 6 节。
+执行过程中输出实时进度与 EvalScope 日志摘要。五项全跑约 2~2.5 小时（SLA 实测量级 60 分钟以上，建议排期按半天）；各项预计耗时见第 7 节。
 
 ### 3.3 中断与容错
 
 | 场景 | 行为 |
 |---|---|
-| 浏览器页面被关闭 | 测试在后台继续执行，结果正常落盘；重新打开页面后工具自动加载最近一次报告（或点击「查看最新报告」） |
+| 浏览器页面被关闭 | 测试在后台继续执行，结果正常落盘；重新打开页面后工具自动加载最近一次报告 |
 | 应用进程被关闭（`Ctrl+C` / 关闭终端 / `kill`） | 当前测试项被终止（EvalScope 子进程一并终止），该项标记为「已取消」，报告与已完成项的原始数据立即落盘到 `<报告目录>/runs/<任务号>/` |
 | 单项失败 / 中断后再执行 | 重新执行同一项会覆盖该项结果并重算结论；其余项结果保留 |
 
@@ -158,7 +158,7 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 
 | 位置 | 说明 |
 |---|---|
-| GUI「验收报告」区域 | 实时预览，点击「下载完整 HTML 报告」保存 |
+| GUI「验收报告」区域 | 自动预览当前报告，点击操作区「导出 HTML」保存 |
 | CLI 输出 | 命令结束时打印报告路径 |
 | 输出目录 | `<报告目录>/runs/<任务号>/`，含 `report.html`、`report.json` 与各项原始数据 |
 
@@ -216,11 +216,11 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 
 | 验收项 | 内容 | 默认口径 | 预计耗时 |
 |---|---|---|---|
-| 基础性能 | 多组口径下的吞吐、TTFT、TPOT、总延迟及并发趋势 | 默认 并发 8 / 请求 64 / 输入 65536 / 输出 512 / 命中率 90%（可配多组） | ~5 分钟 |
-| 多轮对话 | 多轮会话完成率、延迟、KV Cache 命中率 | 4 场景：ShareGPT 中/英（12 组 × 2–5 轮）、SWE-smith 预构建（256 条，首轮 16K/后续 4K，8–20 轮）、Trie 三合一轨迹回放（~8K） | ~10 分钟 |
-| SLA 自动调优 | avg / P99 时延是否满足阈值（EvalScope `--sla-auto-tune` 原生判定） | 上限 256 并发、avg_ttft≤30s、avg_tpot≤50ms | ~8 分钟 |
-| 精度测试 | 数学/问答/长文本/工具调用得分与两遍一致性 | GPQA、GSM8K、LongBench-v2、General-FC 各 2 遍 | ~20 分钟 |
-| Agent 场景 | 256K 长会话服务级压测（AgentX） | 持续 15 分钟负载 | ~15 分钟 |
+| 基础性能 | 多组口径下的吞吐、TTFT、TPOT、总延迟及并发趋势 | 默认两组口径（32K/64K 输入 × 并发 8/16/32） | 约 18~28 分钟 |
+| 多轮对话 | 多轮会话完成率、延迟、KV Cache 命中率 | 4 场景：ShareGPT 中/英（12 组会话）、SWE-smith 预构建（256 条，首轮 16K/后续 4K，8–20 轮）、Trie 三合一轨迹回放（~8K） | 约 1 分钟 |
+| SLA 自动调优 | avg / P99 时延是否满足阈值（EvalScope `--sla-auto-tune` 原生判定） | 上限 256 并发、avg_ttft≤30s、avg_tpot≤50ms | 约 60~75 分钟 |
+| 精度测试 | 数学/问答/长文本/工具调用得分与两遍一致性 | GPQA、GSM8K、LongBench-v2、General-FC 各 2 遍 | 约 18~33 分钟 |
+| Agent 场景 | 256K 长会话服务级压测（AgentX） | 持续 15 分钟负载（需 ≥12GB 可用内存） | 约 15 分钟 |
 
 ---
 
@@ -232,4 +232,4 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 - **资产包构建**：[docs/offline-build.md](docs/offline-build.md)（统一资产包一次构建，Docker / deb / rpm / exe / wheel 四形态共用）。
 - **打包流水线**：[docs/packaging-pipeline.md](docs/packaging-pipeline.md)。产物：wheel/sdist、Windows exe、Linux deb/rpm/portable tar、amd64/arm64 Docker 镜像、离线 wheelhouse、SHA256SUMS。
 - **开发**：`pip install -e ".[dev,gui]"`；`ruff check ucm_accept tests scripts && pytest -q`。
-- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.2.0。
+- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.0。

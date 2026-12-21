@@ -4,6 +4,10 @@
 
 在只有 SSH 的服务器上，用 Docker 从下载镜像包开始，跑完一次 ucm-accept 验收并拿到报告。
 
+> **先看这里（最短路径）**：下载并校验 → `docker load` 导入镜像 → 解压资源包（推荐同时只读挂载推理模型目录 `-v /data/models/<模型目录名>:/models/<模型目录名>:ro -e UCM_TOKENIZER_PATH=/models/<模型目录名>`）→ `--doctor --probe` 自检 → `--items perf,multiturn,sla,accuracy,agent` 执行验收 → 从 `/data/ucm/outputs/runs/<任务号>/` 取 `report.html`。
+>
+> 下面「最小命令序列」可整段复制执行；每一步的细节、参数与排查见后续章节和 FAQ。
+
 | 项 | 内容 |
 |---|---|
 | 交付物 | `/data/ucm/outputs/runs/{run_id}/report.html`、`report.json`、`summary.json`，以及按需导出的 `outputs/{run_id}-bundle.zip` |
@@ -227,7 +231,7 @@ docker run --rm \
 
 ## 第三步：把资源包挂进容器
 
-资源包为 xz 压缩（下载约 1 GiB），解压后约 6–8 GiB，含 tokenizers（17 个）、精度数据集缓存、多轮预设、ModelScope 缓存，共 600 个以上文件。
+资源包为 xz 压缩（下载约 0.6–1 GiB，1.6.0 实测 641 MiB），解压后约 6–8 GiB，含 tokenizers（17 个）、精度数据集缓存、多轮预设、ModelScope 缓存，共 600 个以上文件。
 
 ### 方式 A：解压加挂载
 
@@ -259,7 +263,7 @@ tar.xz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包�
 
 `[P]` 解压出来的目录在容器里。要跨 `docker run` 保留，解压目标必须落在挂载卷上，例如把 `/data/ucm` 以可写方式挂进来，再导入到 `/data/ucm/assets`。否则新容器里没有该目录，改用方式 A。
 
-另有两个功能：`[P]` → `[2]` 刷新状态并重新校验；`[P]` → `[3]` 从内置 tokenizer 列表里挑，1–16 全量列出，输入越界会被拒绝，`q` 取消。
+另有两个功能：`[P]` → `[2]` 刷新状态并重新校验；`[P]` → `[3]` 从内置 tokenizer 列表里挑，1–17 全量列出，输入越界会被拒绝，`q` 取消。
 
 ### 推荐：直接挂载推理服务使用的模型目录作为 tokenizer
 
