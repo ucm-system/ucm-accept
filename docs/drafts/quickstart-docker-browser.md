@@ -295,6 +295,8 @@ docker run --rm \
 
 <!--FIG:doctor-->
 
+> 上图为文档构建环境的 mock 自检示例（未安装 aiperf，所以 AgentX 依赖显示「关注」）；容器镜像内置 EvalScope 与 aiperf，现场实际输出中这两项应为 ✓，通常只剩 PDF 一项「关注」。
+
 ### 5.1 逐项怎么读
 
 | 检查项 | 通过判据 | 不达标怎么办 |

@@ -67,7 +67,7 @@ SHOT_CAPTIONS = {
     "result": "验收结论 — 结论、各项状态与耗时一览",
     "report": "完整报告 — 自包含 HTML，可导出 PDF，离线归档分发",
     "bundle": "打包下载 — 报告 + EvalScope 原始产物一个 zip 带走",
-    "doctor": "现场自检 — --doctor 逐项检查引擎、资产包与连通性",
+    "doctor": "现场自检 — --doctor 逐项检查引擎、资产包与连通性（演示环境为 mock 自检，现场以实际输出为准）",
     "cli-menu": "不进浏览器也行 — 双击 exe 直接在验收菜单里完成全部操作",
     "compare-select": "结果对比 — 勾选两次验收（GUI 与 CLI 的结果同目录互通）",
     "compare-report": "对比报告 — 多次验收并排：指标、曲线与逐项结论",
