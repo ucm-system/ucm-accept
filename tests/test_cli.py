@@ -129,3 +129,24 @@ def test_cli_no_tty_requires_mode(monkeypatch):
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     code = main([])
     assert code == 2
+
+
+def test_render_table_uses_prettytable_and_aligns_ansi_cjk():
+    """CLI 表格改用 prettytable：带 ANSI 颜色与中文宽字符时每行显示宽度一致。"""
+    import re
+
+    from ucm_accept.utils import display_width, render_table
+
+    output = render_table(
+        ["检查项", "状态", "说明"],
+        [
+            ["Tokenizer", "\x1b[32m✓ 通过\x1b[0m", "路径 /opt/ucm-accept/assets/tokenizers"],
+            ["资产包清单", "\x1b[33m! 关注\x1b[0m", "未发现统一资产包"],
+        ],
+    )
+    assert output.startswith("+") and "+-" in output  # prettytable 默认 ASCII 表格
+    widths = {
+        display_width(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line))
+        for line in output.splitlines()
+    }
+    assert len(widths) == 1

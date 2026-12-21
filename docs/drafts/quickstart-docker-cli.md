@@ -43,7 +43,7 @@ mkdir -p /data/ucm/pkg && cd /data/ucm/pkg
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 
 # 1) 装镜像 + 解资源包 + 授权
 docker load -i ucm-accept-{{VERSION}}-amd64.tar.gz
@@ -52,6 +52,9 @@ tar -xJf ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
 sudo chown -R 999:999 /data/ucm
 
 # 2) 自检（被测服务地址按现场替换；服务在宿主机上就加 --add-host）
+#    推荐加上这两行，把推理服务的模型目录只读挂进来当 tokenizer：
+#    -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
+#    -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
 docker run --rm \
   -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm:/data \
@@ -127,7 +130,7 @@ cat ucm-assets-{{VERSION}}.tar.xz.part-* > ucm-assets-{{VERSION}}.tar.xz
 
 ```bash
 cd /data/ucm/pkg
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 ```
 
 两条都输出 `OK` 才继续。
@@ -255,6 +258,28 @@ tar.xz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包�
 `[P]` 解压出来的目录在容器里。要跨 `docker run` 保留，解压目标必须落在挂载卷上，例如把 `/data/ucm` 以可写方式挂进来，再导入到 `/data/ucm/assets`。否则新容器里没有该目录，改用方式 A。
 
 另有两个功能：`[P]` → `[2]` 刷新状态并重新校验；`[P]` → `[3]` 从内置 tokenizer 列表里挑，1–16 全量列出，输入越界会被拒绝，`q` 取消。
+
+### 推荐：直接挂载推理服务使用的模型目录作为 tokenizer
+
+推理服务（vLLM / SGLang）加载的模型目录里通常自带与线上完全一致的 tokenizer 和对话模板。**服务器部署验收时推荐直接把这个模型目录只读挂进容器，用 `UCM_TOKENIZER_PATH` 指过去**，token 计数口径最准确，也不依赖资源包是否覆盖该模型：
+
+```bash
+# 找推理服务使用的模型目录（vLLM --model / SGLang --model-path）
+ps -ef | grep -E "vllm|sglang" | grep -E -- "--model|--model-path"
+# 容器化推理服务则查宿主机挂载路径
+docker inspect <推理服务容器名>
+# 在输出 JSON 的 Mounts 段里看 Source（宿主机路径）与 Destination（容器内路径）
+
+# 启动验收容器时加两行
+docker run --rm \
+  -v /data/models/Qwen2.5-0.5B-Instruct:/models/Qwen2.5-0.5B-Instruct:ro \
+  -e UCM_TOKENIZER_PATH=/models/Qwen2.5-0.5B-Instruct \
+  ... ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent
+```
+
+- 模型目录缺 `chat_template`（DeepSeek-V4 等 checkpoint 本身不带）时，工具会在运行目录自动生成同族官方模板的覆盖副本，**不修改只读模型目录**；
+- Kimi-K3 / K3.1-Pro / K2.7-Code 模型目录自带 `tokenization_kimi.py`、`tiktoken.model` 等辅助文件，直接挂载即可；
+- 模型目录不可挂载时再用资源包内置 tokenizer 兜底（`ls /data/ucm/assets/tokenizers/` 选目录，设 `UCM_TOKENIZER_PATH=/opt/ucm-accept/assets/tokenizers/<目录名>`）。
 
 ### 导入后的逐文件校验
 
@@ -467,14 +492,16 @@ outputs/
 处理：用 `grep` 过滤出已下载的文件再校验：
 
 ```bash
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 ```
 
 ### Q2：doctor 显示 `Tokenizer ! 路径不存在` 或 `Tokenizer ! 使用模型 ID`，perf 项无法正确计 token
 
 原因：资产包 `tokenizers/` 下没有与被测模型同名的目录，或 `perf.tokenizer_path` 未配置。
 
-处理：把 tokenizer 放到 `{assets}/tokenizers/{模型名}/`，目录名与被测模型同名，如 `{assets}/tokenizers/Qwen2.5-0.5B-Instruct/`。`perf.tokenizer_path` 只写模型名时，工具会在资产包的 `tokenizers/` 下自动补全路径；写完整 hub ID（`Qwen/Qwen2.5-…`）也会按名称解析。
+处理（首选，最准确）：直接挂载推理服务使用的模型目录，见第三步「推荐：直接挂载推理服务使用的模型目录作为 tokenizer」：`-v /data/models/<模型目录名>:/models/<模型目录名>:ro -e UCM_TOKENIZER_PATH=/models/<模型目录名>`。
+
+备选：把 tokenizer 放到 `{assets}/tokenizers/{模型名}/`，目录名与被测模型同名，如 `{assets}/tokenizers/Qwen2.5-0.5B-Instruct/`。`perf.tokenizer_path` 只写模型名时，工具会在资产包的 `tokenizers/` 下自动补全路径；写完整 hub ID（`Qwen/Qwen2.5-…`）也会按名称解析。
 
 来源一，资源包自带，零联网。资源包内置 17 个 tokenizer，含 Qwen2.5-0.5B-Instruct。交互菜单 `[P]`→`[3]` 可按编号从列表里选。
 

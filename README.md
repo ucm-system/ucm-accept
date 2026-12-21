@@ -34,10 +34,12 @@ docker load -i ucm-accept-1.2.0-amd64.tar.gz
 docker run --rm -it -p 8080:8080 \
   -v /data/ucm-assets:/opt/ucm-accept/assets \
   -v /data/ucm-outputs:/data/outputs \
+  -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
+  -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
   ucm-accept:1.2.0 --gui --host 0.0.0.0 --port 8080
 ```
 
-在浏览器访问 `http://<服务器IP>:8080`。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
+在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
 
 > **代理环境注意**：宿主设置了 `HTTP_PROXY/HTTPS_PROXY` 时，容器内验收会继承代理导致
 > 连本机 mock/内网服务失败（502/超时）。运行容器时显式清除：

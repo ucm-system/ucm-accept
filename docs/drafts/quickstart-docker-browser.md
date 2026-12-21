@@ -33,7 +33,7 @@
 |---|---|
 | 第一步 | 把交付物下到服务器，校验 SHA256 |
 | 第二步 | 用 `docker load` 把镜像导进 Docker，确认版本 |
-| 第三步 | 建目录、解压资源包、给权限，起 GUI 容器，从工作台浏览器打开 |
+| 第三步 | 建目录、解压资源包、给权限；**推荐把推理服务的模型目录只读挂进容器当 tokenizer**，起 GUI 容器，从工作台浏览器打开 |
 | 第四步 | 确认挂载的资源包已生效 |
 | 第五步 | 跑一次 doctor 自检 |
 | 第六步 | 按容器视角写对服务地址 |
@@ -84,7 +84,7 @@ ghfast.top 是第三方公共加速代理，只帮你把下载提速。文件对
 两个交付物一起校验，从 `SHA256SUMS` 里挑出对应行再喂给 `sha256sum`：
 
 ```bash
-grep -E 'ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz' SHA256SUMS | sha256sum -c -
+grep -E 'ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz' SHA256SUMS | sha256sum -c -
 ```
 
 或者自己算一遍，再跟清单里那一行对：
@@ -146,13 +146,33 @@ ls /data/ucm-assets/tokenizers/
 # 这一条的输出记一下，下一步要用
 ```
 
-### 3.2 指定 tokenizer 路径
+### 3.2 指定 tokenizer 路径（推荐直接挂载推理服务的模型目录）
 
-镜像内置配置默认把 tokenizer 指向 `/opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct`，而资源包里放的是另外一组模型的 tokenizer 目录（参考包为 16 个），不含这个默认模型。
+**推荐做法：把推理服务正在使用的模型目录只读挂进验收容器，直接当 tokenizer。** 推理服务的模型目录（vLLM `--model` / SGLang `--model-path` 指向的路径）通常已带与线上完全一致的 tokenizer 文件；直接用它，token 计数口径和对话模板与服务端一致，也不依赖资源包是否覆盖了该模型。
 
-不处理的后果：doctor 的 Tokenizer 那一行是 `! 关注：路径不存在`，而且 perf、agent 两项的 token 计数全都不对，必现。
+先在服务器上找到推理服务使用的模型目录：
 
-处理办法：起容器时用 `-e UCM_TOKENIZER_PATH=...` 指到包内真实存在的一个目录，就是上一条 `ls` 输出里的某一个。资源包里实在没有你要的模型 tokenizer，就按 Q1 的三个来源补一个。
+```bash
+# vLLM / SGLang 启动命令里的 --model / --model-path 就是模型目录
+ps -ef | grep -E "vllm|sglang" | grep -E -- "--model|--model-path"
+
+# 如果是容器化推理服务，在宿主机上查挂载路径
+docker inspect <推理服务容器名>
+# 在输出 JSON 的 Mounts 段里看 Source（宿主机路径）与 Destination（容器内路径）
+```
+
+启动验收容器时把这个目录挂进去（只读即可），并用 `UCM_TOKENIZER_PATH` 指向容器内路径，例如：
+
+```bash
+-v /data/models/Qwen2.5-0.5B-Instruct:/models/Qwen2.5-0.5B-Instruct:ro
+-e UCM_TOKENIZER_PATH=/models/Qwen2.5-0.5B-Instruct
+```
+
+说明：
+
+- 模型目录只读挂载完全够用：如果目录里没有 `chat_template`（DeepSeek-V4 等 checkpoint 本身不带），工具会在运行目录自动生成同族官方模板的 tokenizer 覆盖副本，**不会修改只读模型目录**；
+- Kimi-K3 / K3.1-Pro / K2.7-Code 的模型目录自带 `tokenization_kimi.py`、`tiktoken.model` 等辅助文件，直接挂载即可加载，无需手动补齐；
+- 如果推理服务的模型目录在别的机器 / 拿不到，再用资源包内置 tokenizer 兜底：`ls /data/ucm-assets/tokenizers/` 挑一个最接近的目录，`-e UCM_TOKENIZER_PATH=/opt/ucm-accept/assets/tokenizers/<目录名>`；资源包里没有对应模型时按 Q1 补一个。
 
 ### 3.3 docker run 起容器
 
@@ -163,9 +183,10 @@ docker run -d --name ucm-accept-gui \
   -p 8080:8080 \
   -v /data/ucm-assets:/opt/ucm-accept/assets \
   -v /data/ucm-outputs:/data/outputs \
+  -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_BASE_URL=http://<被测服务IP>:<端口>/v1 \
   -e UCM_MODEL=<模型名> \
-  -e UCM_TOKENIZER_PATH=/opt/ucm-accept/assets/tokenizers/<包内实际tokenizer目录名> \
+  -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
   ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 \
   --gui --host 0.0.0.0 --port 8080
 ```
@@ -178,9 +199,10 @@ docker run -d --name ucm-accept-gui \
 | `-p 8080:8080` | 把容器的 8080 映射到服务器 8080，你的浏览器就是连这个口 |
 | `-v /data/ucm-assets:/opt/ucm-accept/assets` | 挂载即导入资源包（见第四步）。别加 `:ro`，原因见 Q1 |
 | `-v /data/ucm-outputs:/data/outputs` | 报告输出目录，镜像固定写 `/data/outputs`（镜像注入 `UCM_OUTPUTS`），宿主机那一侧的路径自己定 |
+| `-v /data/models/<模型目录名>:/models/<模型目录名>:ro` | **推荐**：把推理服务使用的模型目录只读挂进来当 tokenizer（见 3.2）；模型目录不可用时删掉这行，改用资源包内置 tokenizer |
 | `-e UCM_BASE_URL` | 被测服务地址，必须以 `/v1` 结尾；容器视角怎么写见第六步 |
 | `-e UCM_MODEL` | 被测模型名，填 `UCM_BASE_URL` 后面加 `/models` 能查到的那个实际名称 |
-| `-e UCM_TOKENIZER_PATH` | 必填：指向包内真实存在的 tokenizer 目录 |
+| `-e UCM_TOKENIZER_PATH` | 推荐指向挂载进来的模型目录 `/models/<模型目录名>`；模型目录不可用时指向包内 `/opt/ucm-accept/assets/tokenizers/<目录名>` |
 | `--gui --host 0.0.0.0 --port 8080` | 起浏览器 GUI。`--host` 默认是 `127.0.0.1`，远程浏览器连不上，必须显式写 `0.0.0.0`；`--port` 默认是随机端口，也必须显式指定 |
 
 还有几个常用的可选项，按需加到上面那条命令里：
@@ -263,7 +285,8 @@ N 大概六百多，确切数字跟着包版本走，两行的具体内容也跟
 docker run --rm \
   -v /data/ucm-assets:/opt/ucm-accept/assets \
   -v /data/ucm-outputs:/data/outputs \
-  -e UCM_TOKENIZER_PATH=/opt/ucm-accept/assets/tokenizers/<包内实际tokenizer目录名> \
+  -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
+  -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
   ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 \
   --doctor --probe \
   --base-url http://<容器视角的被测服务地址>/v1 \
@@ -276,7 +299,7 @@ docker run --rm \
 
 | 检查项 | 通过判据 | 不达标怎么办 |
 |---|---|---|
-| Tokenizer | `✓` 并且显示实际路径。`UCM_TOKENIZER_PATH` 注入对了之后，这一项的 `! 关注` 就该消失 | 路径写错或者目录不存在：`ls /data/ucm-assets/tokenizers/` 核对目录名；包里实在没有就补一个（Q1） |
+| Tokenizer | `✓` 并且显示实际路径（推荐是挂载进来的 `/models/<模型目录名>`）。`UCM_TOKENIZER_PATH` 注入对了之后，这一项的 `! 关注` 就该消失 | 路径写错或者目录不存在：优先检查模型目录挂载路径（见 3.2）；改用资源包内置时 `ls /data/ucm-assets/tokenizers/` 核对目录名 |
 | 资产包清单 | `✓ N 项资产 SHA256 校验通过` | 哈希不一致 → Q3 |
 | 数据集缓存 | `✓ EVALSCOPE_CACHE=...；MODELSCOPE_CACHE=...` | 显示 `! 无 evalscope-cache` 说明资源包不完整 |
 | 服务连通（`--probe`） | `✓`，而且消息里带被测模型名 | Q2 |
@@ -288,7 +311,7 @@ docker run --rm \
 
 GUI 上那个「检测连通」按钮只管服务连通这一项，完整自检以上面这条 CLI 为准。
 
-管道或无人值守的时候，doctor 表格的说明列可能被截断（大约 80 列宽），关键路径读不全。这时候就对着上面这张表看，或者直接去挂载目录和 `-e` 参数上核对。
+管道或无人值守的时候，doctor 表格的说明/建议列超过最大宽度会以 `…` 截断，关键路径可能读不全。这时候就对着上面这张表看，或者直接去挂载目录和 `-e` 参数上核对。
 
 ## 第六步：按容器视角写服务地址
 
@@ -427,7 +450,9 @@ GUI 里点「结果对比」→「+ 添加结果」，每行选一个结果来�
 
 现象：doctor 里是 `│ Tokenizer │ ! 关注 │ 路径不存在：/opt/ucm-accept/asset… │`。默认路径在资源包里根本不存在，必现，后果是 perf 和 agent 两项的 token 计数不对。
 
-处理：把 tokenizer 放进挂载目录下，目录名就写模型名（三个来源都一样）：
+处理（首选，最准确）：不要往资源包里补，直接把推理服务使用的模型目录挂进容器当 tokenizer，步骤见 3.2：`-v /data/models/<模型目录名>:/models/<模型目录名>:ro -e UCM_TOKENIZER_PATH=/models/<模型目录名>`。模型目录缺 chat_template 时工具会自动在运行目录补同族模板，不修改只读挂载。
+
+备选（模型目录拿不到时）：把 tokenizer 放进挂载目录下，目录名就写模型名（三个来源都一样）：
 
 ```text
 /data/ucm-assets/tokenizers/<模型名>/     ← 目录名 = 模型名

@@ -14,7 +14,7 @@ ROOT = Path(SPECPATH).resolve().parent  # noqa: F821  # spec 位于 packaging/�
 
 datas = [(str(ROOT / "ucm_accept" / "resources"), "ucm_accept/resources")]
 binaries = []
-hiddenimports = ["yaml", "ucm_accept.cli", "ucm_accept.gui", "ucm_accept.service"]
+hiddenimports = ["yaml", "prettytable", "ucm_accept.cli", "ucm_accept.gui", "ucm_accept.service"]
 
 for package in ("gradio", "gradio_client", "safehttpx"):
     if importlib.util.find_spec(package):

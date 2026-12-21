@@ -97,30 +97,34 @@ def render_table(
     aligns: Sequence[str] | None = None,
     max_width: int = 34,
 ) -> str:
-    matrix = [[str(cell) for cell in row] for row in rows]
-    all_rows = [list(headers)] + matrix
-    widths: list[int] = []
-    for index in range(len(headers)):
-        width = max(display_width(row[index]) for row in all_rows if index < len(row))
-        widths.append(min(width, max_width))
-    aligns = list(aligns or ["left"] * len(headers))
+    """用 prettytable 渲染终端表格：正确处理中文全角宽度与 ANSI 颜色码对齐。
 
-    def line(left: str, mid: str, right: str) -> str:
-        return left + mid.join("─" * (width + 2) for width in widths) + right
+    prettytable 内置 wcwidth 宽度计算与 ANSI 转义识别，修复旧自绘表格在着色
+    单元格（doctor 状态列）下边框错位的问题；单元格超过 ``max_width`` 先截断，
+    避免长路径/长说明把终端撑爆。
+    """
+    from prettytable import PrettyTable
 
-    output = [line("┌", "┬", "┐")]
-    output.append("│ " + " │ ".join(pad_display(cell, widths[i], aligns[i]) for i, cell in enumerate(headers)) + " │")
-    output.append(line("├", "┼", "┤"))
-    for row in matrix:
-        output.append(
-            "│ "
-            + " │ ".join(
-                pad_display(row[i] if i < len(row) else "", widths[i], aligns[i]) for i in range(len(headers))
-            )
-            + " │"
-        )
-    output.append(line("└", "┴", "┘"))
-    return "\n".join(output)
+    table = PrettyTable()
+    table.field_names = [str(header) for header in headers]
+    table.align = "l"
+    table.valign = "m"
+    table.padding_width = 1
+    align_map = {"left": "l", "center": "c", "right": "r"}
+    align_list = list(aligns or ["left"] * len(headers))
+    for index, name in enumerate(table.field_names):
+        align = align_list[index] if index < len(align_list) else "left"
+        table.align[name] = align_map.get(align, "l")
+    for row in rows:
+        cells: list[str] = []
+        for index in range(len(table.field_names)):
+            value = str(row[index]) if index < len(row) else ""
+            visible = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", value)
+            if display_width(visible) > max_width:
+                value = truncate_display(visible, max_width)
+            cells.append(value)
+        table.add_row(cells)
+    return table.get_string()
 
 
 def find_latest_report(outputs_root: str | Path = "./outputs") -> Path | None:

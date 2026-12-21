@@ -43,9 +43,11 @@ jobs:
           if gh api "repos/${{ github.repository }}/releases/tags/${TAG}" >/dev/null 2>&1; then
             URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
           fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "url=${URL}"
+          } >> "$GITHUB_OUTPUT"
           echo "文档版本：${VERSION}（${URL}）"
         env:
           GH_TOKEN: ${{ github.token }}

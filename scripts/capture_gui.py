@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,13 +81,32 @@ DOCKER_CAPTIONS = {
 }
 
 
+def _grid_escape(seg: str) -> str:
+    """HTML 转义 + 中文全角字符锁死为 2ch 宽（浏览器等宽字体下表格才真正对齐）。
+
+    终端模拟器会把东亚宽字符固定按 2 个单元格排版；浏览器不会，CJK 回退字体
+    实际字宽往往不是 ASCII 的整 2 倍，导致 Pages 里 CLI 表格看起来错位。
+    这里把每个宽字符包成 2ch 的 inline-block，ASCII 仍是 1 个等宽字符，网格
+    与 wcwidth / prettytable 的计算一致。
+    """
+    out: list[str] = []
+    for ch in seg:
+        if ch == "\n":
+            out.append(ch)
+            continue
+        esc = ch.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        width = "2ch" if unicodedata.east_asian_width(ch) in {"W", "F"} else "1ch"
+        out.append(
+            f'<span style="display:inline-block;width:{width};text-align:center">{esc}</span>'
+        )
+    return "".join(out)
+
+
 def _ansi_to_html(text: str) -> str:
     """ANSI 着色输出 → 终端风格 HTML 片段。"""
     text = text.replace("\r", "")
     text = re.sub(r"\x1b\[K|\x1b\[\?2004[hl]", "", text)
-
-    def esc(seg: str) -> str:
-        return seg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    esc = _grid_escape
 
     rendered, cursor, color = "", 0, None
     for m in re.finditer(r"\x1b\[(\d+)m", text):
@@ -188,7 +208,7 @@ def _term_body(cmd: str, output: str) -> str:
     body = _ansi_to_html(_strip_tails(output))
     return (
         '<span style="color:#8b949e">$ </span>'
-        f'<span style="color:#79c0ff">{_esc(cmd)}</span>\n{body}'
+        f'<span style="color:#79c0ff">{_grid_escape(cmd)}</span>\n{body}'
     )
 
 
@@ -203,7 +223,14 @@ def _load_static_term_shots() -> dict[str, tuple[str, str]]:
     static_dir = ROOT / "scripts" / "term-shots"
     shots: dict[str, tuple[str, str]] = {}
     for path in sorted(static_dir.glob("*.html")):
-        shots[path.stem] = (titles.get(path.stem, path.stem), path.read_text(encoding="utf-8"))
+        # 静态片段存纯文本（首行 `$ 命令`），统一经 _term_body 走网格对齐渲染
+        raw = path.read_text(encoding="utf-8")
+        first, _, rest = raw.partition("\n")
+        cmd = first[2:] if first.startswith("$ ") else first
+        shots[path.stem] = (
+            titles.get(path.stem, path.stem),
+            _term_body(cmd, rest),
+        )
     return shots
 
 
