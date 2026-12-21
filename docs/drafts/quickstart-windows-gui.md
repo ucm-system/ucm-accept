@@ -9,7 +9,7 @@
 
 | 项目 | 内容 |
 |------|------|
-| 交付物 | 工具包 `ucm-accept-windows-x64-v{{VERSION}}.zip`；离线资源包 `ucm-assets-{{VERSION}}.tar.xz` |
+| 交付物 | 工具包 `ucm-accept-windows-x64.zip`；离线资源包 `ucm-assets-{{VERSION}}.tar.xz` |
 | 前置条件 | Windows 10/11 x64 工作机，不需要管理员权限；任意可写解压目录；被测服务地址 `http://<IP>:<端口>/v1`；被测模型名，与服务的 `--served-model-name` 逐字一致，区分大小写；服务开鉴权时的 API Key；工具包与资源包同为 v{{VERSION}} |
 | 内存要求 | **完整跑完五项验收（含高并发压测、SLA、AgentX 256K）建议可用内存 ≥12GB（推荐 16GB）**。AgentX 256K 实测峰值约 12.4GB，7GB 内存会 OOM。**内存低于 12GB 时不要运行高并发（并发 ≥32）以及 AgentX 测试**，只跑低并发 perf / 多轮 / 精度小样本，或启用 `agent.force_smoke: true` 跑 smoke |
 | 预计耗时 | 五项全跑 2~2.5 小时；含导包、排查连通性、写结论，排期约 3 小时 |
@@ -49,7 +49,7 @@
 
 | 文件 | 内容 | 是否必需 |
 |------|------|----------|
-| `ucm-accept-windows-x64-v{{VERSION}}.zip` | 验收工具本体，解压后是 exe 加一个 `_internal` 依赖目录 | 必需 |
+| `ucm-accept-windows-x64.zip` | 验收工具本体，解压后是 exe 加一个 `_internal` 依赖目录 | 必需 |
 | `ucm-assets-{{VERSION}}.tar.xz` | 离线资源包（xz 压缩），单文件整包，内含 tokenizer、精度数据集缓存、多轮预设、AgentX 轨迹；下载约 0.6–1 GiB（1.6.0 实测 641 MiB），解压后约 7 GiB | 必需，离线与内网验收必带 |
 | `ucm-assets-{{VERSION}}.tar.xz.sha256` | 资源包单独的校验文件，一行哈希 | 可选，有 `SHA256SUMS` 时不用下 |
 | `SHA256SUMS` | 全部产物的 SHA256 清单，文本文件，约 17 个文件，含 Linux deb/rpm、Docker 镜像等其他平台产物 | 建议下，校验要用 |
@@ -83,7 +83,7 @@ https://ghfast.top/https://github.com/<org>/<repo>/releases/download/v{{VERSION}
 Get-Content .\SHA256SUMS
 
 # 本地文件哈希
-Get-FileHash .\ucm-accept-windows-x64-v{{VERSION}}.zip -Algorithm SHA256
+Get-FileHash .\ucm-accept-windows-x64.zip -Algorithm SHA256
 Get-FileHash .\ucm-assets-{{VERSION}}.tar.xz -Algorithm SHA256
 ```
 
@@ -113,7 +113,7 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 
 解压工具包并启动浏览器界面。
 
-右键 `ucm-accept-windows-x64-v{{VERSION}}.zip` → 全部解压缩，目标选任意可写目录，例如 `D:\ucm-accept\`。
+右键 `ucm-accept-windows-x64.zip` → 全部解压缩，目标选任意可写目录，例如 `D:\ucm-accept\`。
 
 - 不要解压到 `C:\Program Files` 这类受保护目录。导入资源包时无写权限，工具回退到用户目录，资产和工具分在两处。
 - `ucm-accept.exe` 和 `_internal\` 必须留在同一级。exe 单独拖出来无法运行。
@@ -186,7 +186,7 @@ D:\交付\ucm-assets-{{VERSION}}.tar.xz
 ```
 
 5. ⚙ 面板顶部状态行自动刷新为「当前：`<资产目录>` ✓ manifest 全部完整 · 内置 tokenizer 17 个」。切到其他页面后，重新打开 ⚙ 面板查看。
-6. 回到页面顶部的 tokenizer 区域，勾「使用内置模型」，下拉出现完整列表，约 17 项。列表出现即资产到位。
+6. 回到页面顶部的 tokenizer 区域：导入成功后会自动切到「使用内置模型」，下拉出现 17 项内置 tokenizer；未自动切换时手动打开开关，确认选中与被测模型匹配的一项即可。列表出现即资产到位。
 
 资产落盘位置：
 
@@ -340,7 +340,7 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 
 对比两次验收：
 
-1. 打开 ⚙ 齿轮里的「结果对比」，菜单里也有对应入口。
+1. 点击页面操作区的「结果对比」按钮（CLI 菜单也有历史对比入口 `[L]`）。
 2. 按任务号勾两份验收，例如调优前与调优后。
 3. 生成并排对比页，含元信息 / 性能 / 多轮 / SLA / 精度和趋势图，在新页签打开。
 
@@ -389,7 +389,7 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 
 - 导出副本：操作区「导出 HTML」/「导出 JSON」；报告区自动预览当前报告，顶部「查看任务」可切换历史任务。
 - 打包归档：「打包下载」生成的 `ucm-accept-run-<任务号>.zip` 含全部原始产物。
-- 对比：⚙ 齿轮「结果对比」按任务号选两份，生成并排对比页；留存用 `Ctrl+S` 或打包两份 run 目录。对比页表格的已知显示问题见 FAQ。
+- 对比：操作区「结果对比」按任务号选两份，生成并排对比页；留存用 `Ctrl+S` 或打包两份 run 目录。对比页表格的已知显示问题见 FAQ。
 
 ## FAQ
 
@@ -420,7 +420,7 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 |------|--------|
 | `tokenizer.json` | 必需 |
 | `tokenizer_config.json` | 必需 |
-| `special_tokens_map.json` | 必需 |
+| `special_tokens_map.json` | 有则一并拷贝（新版模型常并入 tokenizer_config.json） |
 | `chat_template.jinja` | 建议一并拷贝；缺失时工具会在运行目录自动补充同族官方模板（DeepSeek / GLM / Qwen / Kimi / MiniMax），不影响 perf / 多轮 / SLA 的 token 计数 |
 | `vocab.json` | Qwen 系（Qwen2.5 / Qwen3）需要 |
 | `merges.txt` | Qwen 系需要 |

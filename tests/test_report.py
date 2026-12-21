@@ -64,3 +64,13 @@ def test_agent_report_shows_full_metrics_and_context_display(config: Config):
     assert "262,144 (256K)" in html
     # 运行信息（场景/数据集/版本）
     assert "运行信息" in html
+
+
+def test_report_shows_company_and_operator(config: Config):
+    config.set("report.company", "某客户单位")
+    config.set("report.operator", "张三")
+    orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
+    orchestrator.run_item("perf")
+    html = render_report(orchestrator.report)
+    assert "客户/公司 <b>某客户单位</b>" in html
+    assert "测试执行人 <b>张三</b>" in html

@@ -65,12 +65,12 @@ docker run --rm \
   --add-host=host.docker.internal:host-gateway \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
   -e UCM_MODEL=Qwen2.5-0.5B-Instruct \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 
 # 3) 链路冒烟（可选，1 秒级）
 docker run --rm -v /data/ucm:/data \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --mock --fast --items perf,multiturn
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --mock --fast --items perf,multiturn
 
 # 4) 全五项真实验收（把 <模型目录名> 换成推理服务实际模型目录）
 docker run --rm \
@@ -81,7 +81,7 @@ docker run --rm \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
   -e UCM_MODEL=Qwen2.5-0.5B-Instruct \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,multiturn,sla,accuracy,agent \
   --report /data/report-final.html 2>&1 | tee /data/ucm/accept-console.log
 
 # 5) 取结果：/data/ucm/outputs/runs/{run_id}/{report.html,report.json,summary.json} 与 /data/ucm/report-final.html
@@ -158,7 +158,7 @@ sha256sum -c ucm-assets-{{VERSION}}.tar.xz.sha256
 ```bash
 docker load -i /data/ucm/pkg/ucm-accept-{{VERSION}}-amd64.tar.gz
 docker images | grep ucm-accept        # 看清楚镜像名，后面所有命令都用它
-docker run --rm ghcr.io/ucm-system/ucm-accept:{{VERSION}} --version   # 打出 ucm-accept {{VERSION}} 就对了
+docker run --rm ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --version   # 打出 ucm-accept {{VERSION}} 就对了
 ```
 
 第三条打出版本号，说明镜像和入口脚本正常。这一步过不去不要往下走。
@@ -190,7 +190,7 @@ exec ucm-accept --config "$UCM_CONFIG" --outputs "$UCM_OUTPUTS" "$@"
 docker run --rm -it \
   -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm:/data \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}}
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64
 ```
 
 <!--FIG:docker-cli-->
@@ -208,7 +208,7 @@ docker run --rm \
   -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm:/data \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 ```
 
 常用非交互参数：
@@ -241,16 +241,16 @@ docker run --rm \
 mkdir -p /data/ucm/assets && tar -xJf /data/ucm/pkg/ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
 ```
 
-解出 875–892 个文件，耗时 1–2 分钟。
+解出 600 多个文件，耗时 1–2 分钟（视磁盘而定）。
 
 挂载点二选一：
 
 ```bash
 # A1：挂到镜像约定路径 /opt/ucm-accept/assets（盖掉镜像内置骨架，只读挂载就够）
-docker run --rm -v /data/ucm/assets:/opt/ucm-accept/assets:ro … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor
+docker run --rm -v /data/ucm/assets:/opt/ucm-accept/assets:ro … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor
 
 # A2：挂到任意路径，再用 UCM_ASSETS_DIR 指过去（优先级最高）
-docker run --rm -v /data/ucm/assets:/assets:ro -e UCM_ASSETS_DIR=/assets … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor
+docker run --rm -v /data/ucm/assets:/assets:ro -e UCM_ASSETS_DIR=/assets … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor
 ```
 
 工具找资源包的顺序固定：`UCM_ASSETS_DIR` > 配置项 `app.assets_dir` > exe 同级 `assets/` > `/opt/ucm-accept/assets` > 包内置骨架。保证其中一个指对位置即可。
@@ -280,7 +280,7 @@ docker inspect <推理服务容器名>
 docker run --rm \
   -v /data/models/Qwen2.5-0.5B-Instruct:/models/Qwen2.5-0.5B-Instruct:ro \
   -e UCM_TOKENIZER_PATH=/models/Qwen2.5-0.5B-Instruct \
-  ... ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent
+  ... ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,multiturn,sla,accuracy,agent
 ```
 
 - 模型目录缺 `chat_template`（DeepSeek-V4 等 checkpoint 本身不带）时，工具会在运行目录自动生成同族官方模板的覆盖副本，**不修改只读模型目录**；
@@ -289,7 +289,7 @@ docker run --rm \
 
 ### 导入后的逐文件校验
 
-下载阶段的整包校验在第一步。导入之后，工具按包内的 `manifest.json` 逐文件再验一遍，612 项全部通过，doctor 显示“资产包清单 ✓ N 项 SHA256 校验通过”。
+下载阶段的整包校验在第一步。导入之后，工具按包内的 `manifest.json` 逐文件再验一遍，全部通过后 doctor 显示“资产包清单 ✓ N 项 SHA256 校验通过”。
 
 任何一项对不上，工具会列出问题明细。这说明包被改动过或解压损坏，恢复原始内容后重新导入。
 
@@ -302,19 +302,22 @@ docker run --rm \
   -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm:/data \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 ```
 
 <!--FIG:doctor-->
 
-典型输出：
+典型输出（prettytable 对齐表格，节选）：
 
 ```text
-Python ✓ 3.11.x            │ 配置 ✓ /etc/ucm-accept/config.yaml │ 报告目录 ✓ /data/outputs（可写）
-EvalScope ✓ 打包内置 1.15.0 │ GUI 依赖 ✓ │ 资产包 ✓ /opt/ucm-accept/assets
-资产包清单 ✓ 612 项 SHA256 校验通过 │ 数据集缓存 ✓ │ 多轮预设 ✓ 4 场景
-服务连通 ✓ Qwen2.5-0.5B-Instruct │ AgentX 依赖 ✓ aiperf 已安装 │ PDF 导出 !（未装 weasyprint/chromium）
-Tokenizer ✓ /opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct
+| EvalScope  | ✓ 通过 | 1.15.0（打包内置）                     |
+| 资产包     | ✓ 通过 | /opt/ucm-accept/assets                 |
+| 资产包清单 | ✓ 通过 | N 项资产 SHA256 校验通过               |
+| 数据集缓存 | ✓ 通过 | EVALSCOPE_CACHE=...                    |
+| Tokenizer  | ✓ 通过 | /models/<模型目录名>（推荐挂载模型目录）|
+| 多轮预设   | ✓ 通过 | 4 个场景数据可用                       |
+| AgentX 依赖| ✓ 通过 | aiperf 已安装                          |
+| PDF 导出   | ! 关注 | 未安装 weasyprint / chromium           |
 ```
 
 三种标记的读法：
@@ -333,16 +336,16 @@ Tokenizer ✓ /opt/ucm-accept/assets/tokenizers/Qwen2.5-0.5B-Instruct
 
 ```bash
 # 方式 1：命令行覆盖（优先级最高，临时验证首选）
-docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe --base-url http://192.168.1.100:8801/v1
+docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe --base-url http://192.168.1.100:8801/v1
 
 # 方式 2：环境变量（离线模板支持 ${UCM_BASE_URL:-默认值} 这种展开）
-docker run --rm -e UCM_BASE_URL=http://192.168.1.100:8801/v1 … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+docker run --rm -e UCM_BASE_URL=http://192.168.1.100:8801/v1 … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 #   同族变量：UCM_MODEL（模型名）、UCM_TOKENIZER_PATH（tokenizer 路径）、UCM_OUTPUTS（输出目录）
 
 # 方式 3：配置文件 /etc/ucm-accept/config.yaml（容器内置的是离线模板，
 #   里面写着 base_url: ${UCM_BASE_URL:-http://127.0.0.1:8801/v1}）
 #   持久化：宿主机备一份改好的配置，挂进去盖掉容器里的
-docker run --rm -v /data/ucm/config.yaml:/etc/ucm-accept/config.yaml:ro … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+docker run --rm -v /data/ucm/config.yaml:/etc/ucm-accept/config.yaml:ro … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 #   或者整体换掉：-e UCM_CONFIG=/conf/my.yaml -v /data/ucm/my.yaml:/conf/my.yaml:ro
 ```
 
@@ -356,7 +359,7 @@ docker run --rm -v /data/ucm/config.yaml:/etc/ucm-accept/config.yaml:ro … ghcr
 docker run --rm -it \
   --add-host=host.docker.internal:host-gateway \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --doctor --probe
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --doctor --probe
 ```
 
 被测服务在别的服务器上，直接写它的 IP，容器默认的 bridge 网络出内网没问题。被测服务自身也容器化时，用 `--network` 把两个容器放进同一网络，再用容器名/服务名互联。
@@ -376,9 +379,9 @@ docker run --rm -it \
 配置默认 `run.items: [perf, multiturn, accuracy]`，SLA 和 AgentX 默认不选，`--all` 只跑默认三项。验收全五项要显式点名：
 
 ```bash
-docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent   # 名称写法
-docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items 1,2,3,4,5                            # 编号写法（1=perf 2=multiturn 3=sla 4=accuracy 5=agent）
-docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,accuracy                        # 只跑子集；区间写法如 1,3-5
+docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,multiturn,sla,accuracy,agent   # 名称写法
+docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items 1,2,3,4,5                            # 编号写法（1=perf 2=multiturn 3=sla 4=accuracy 5=agent）
+docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,accuracy                        # 只跑子集；区间写法如 1,3-5
 ```
 
 执行顺序固定：perf → multiturn → sla → accuracy → agent。单项失败不打断后面几项，结束时给出总体结论、逐项原因和各自耗时。
@@ -388,12 +391,12 @@ docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,accur
 ```bash
 # 1) 导出当前生效的配置（环境变量已展开成实际值；API Key 不落盘）
 docker run --rm -v /data/ucm:/data -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
-  ghcr.io/ucm-system/ucm-accept:{{VERSION}} --save-config /data/my.yaml
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --save-config /data/my.yaml
 
 # 2) 在宿主机上编辑 /data/ucm/my.yaml（改并发梯度、多轮场景、精度数据集开关、SLA 阈值之类）
 
 # 3) 回灌使用
-docker run --rm -v /data/ucm:/data ghcr.io/ucm-system/ucm-accept:{{VERSION}} --config /data/my.yaml --items perf,multiturn,sla,accuracy,agent
+docker run --rm -v /data/ucm:/data ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --config /data/my.yaml --items perf,multiturn,sla,accuracy,agent
 ```
 
 常改字段：
@@ -427,7 +430,7 @@ docker run --rm -v /data/ucm:/data ghcr.io/ucm-system/ucm-accept:{{VERSION}} --c
 非交互执行时进度直接打到 stdout：`▶ {阶段}` 表示开始、`[xx.x%]` 是进度行（长压测期间会按 EvalScope 心跳日志持续刷新百分比，不再长时间停在同一数值）、`✓/!/✗` 是单步结果，结束输出逐项结论和耗时。用 tee 留一份档：
 
 ```bash
-docker run --rm -v /data/ucm:/data … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent \
+docker run --rm -v /data/ucm:/data … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,multiturn,sla,accuracy,agent \
   2>&1 | tee /data/ucm/console-$(date +%Y%m%d_%H%M%S).log
 ```
 
@@ -537,7 +540,7 @@ huggingface-cli download Qwen/Qwen2.5-0.5B-Instruct \
 
 | 步骤 | 做什么 | 通过的样子 | 不通过的常见原因 |
 |---|---|---|---|
-| ① 容器内探服务 | `docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}` 进菜单 `[D]`，或 `docker exec` 进去执行 `curl -s http://{host}:{port}/v1/models` | 返回模型 id 列表 | 服务没起 / 地址端口写错 / 服务只绑了 127.0.0.1 而容器从另一个网络访问 |
+| ① 容器内探服务 | `docker run --rm … ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64` 进菜单 `[D]`，或 `docker exec` 进去执行 `curl -s http://{host}:{port}/v1/models` | 返回模型 id 列表 | 服务没起 / 地址端口写错 / 服务只绑了 127.0.0.1 而容器从另一个网络访问 |
 | ② 自检探测 | `--doctor --probe` | `服务连通 ✓ {模型名}` | 见 ③④⑤ |
 | ③ 模型名对照 | 拿 `curl …/v1/models` 返回的 id 与 `UCM_MODEL` 逐字比对 | 完全一致，大小写也算 | vLLM 的 `--served-model-name` 与配置对不上 |
 | ④ 代理干扰 | 默认 `endpoint.no_proxy: true` 已自动绕过；确认现场没有强制透明代理 | 服务连通 ✓ | 被测服务必须走代理才可达时，设 `endpoint.no_proxy: false` |

@@ -709,8 +709,11 @@ async function pollImportStatus() {
     await refreshAssets();
     const s = await (await fetch('/api/state')).json();  // 刷新内置 tokenizer 下拉
     STATE.tokenizer = s.tokenizer;
+    document.getElementById('tok_use_builtin').checked = s.tokenizer.has_builtin && s.tokenizer.use_builtin;
+    document.getElementById('tok_custom').value = s.tokenizer.custom || '';
     document.getElementById('tok_builtin').innerHTML =
       (s.tokenizer.builtin_choices || []).map(n => `<option ${n === s.tokenizer.builtin ? 'selected' : ''}>${n}</option>`).join('');
+    tokToggle();
     toast('资产包已导入并生效');
   } catch (e) {
     errEl.style.color = '#c21b17';

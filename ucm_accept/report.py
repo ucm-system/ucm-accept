@@ -974,6 +974,14 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
         else ""
     )
     endpoint = report.endpoint or {}
+    report_cfg = (report.config_snapshot or {}).get("report", {}) or {}
+    company = str(report_cfg.get("company", "") or "").strip()
+    operator = str(report_cfg.get("operator", "") or "").strip()
+    customer_meta = ""
+    if company:
+        customer_meta += f"<span>客户/公司 <b>{esc(company)}</b></span>"
+    if operator:
+        customer_meta += f"<span>测试执行人 <b>{esc(operator)}</b></span>"
     sections = [
         _overview(report),
         _perf_section(report, report.items.get("perf")),
@@ -1000,6 +1008,7 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
     <p class="sub">面向客户现网的推理加速效果与服务质量验收 · 统一由 EvalScope 承载性能、SLA、精度与 Agent 测试</p>
     <div class="hero-meta">
       <span>任务编号 <b>{esc(report.run_id)}</b></span>
+      {customer_meta}
       <span>被测模型 <b>{esc(endpoint.get('model', '—'))}</b></span>
       <span>生成时间 <b>{_time_text(report.finished_at or report.started_at)}</b></span>
       <span class="mode-pill">{esc(mode_text)}</span>
