@@ -186,6 +186,65 @@ def test_tqdm_heartbeat_updates_fraction_and_step(config: Config):
     assert any(e.level == "info" and e.message == "ordinary line" for e in events)
 
 
+def test_agentx_aiperf_progress_maps_phases_monotonically(config: Config):
+    """AgentX 的 AIPerf 多阶段进度条应映射到项内进度并显示中文阶段，不刷普通日志。"""
+    from ucm_accept.models import ItemResult, Status
+
+    orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
+    orchestrator._current = ItemResult(key="agent", name="Agent 场景测试", status=Status.RUNNING)
+    orchestrator._begin_step("Agent 长会话测试（标准 256K）", 0.0, 1.0)
+    events = []
+    orchestrator.progress = events.append
+    log = orchestrator._log_fn()
+
+    log("WekaTraceLoader: spawning 8 worker process(es) for parallel reconstruction of 400 trace(s)")
+    snap = orchestrator.progress_snapshot()
+    assert snap["fraction"] == 0.0
+    assert "重建数据集 0/400" in snap["step"] and "worker" in snap["step"]
+
+    log("WekaTraceLoader: reconstructed 100/400 (25%) in 1.0s (100.0 traces/s)")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.0375) < 0.01  # 重建阶段占 0~15%
+    assert "重建数据集 100/400" in snap["step"]
+
+    log("WekaTraceLoader: workers finished in 2.0s; assembling Conversation objects")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.147) < 0.01
+    assert "汇总会话" in snap["step"]
+
+    log("Warmup:  50% |██████| [00:01<00:01]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.165) < 0.01
+    assert "预热" in snap["step"] and "50%" in snap["step"]
+    assert snap["step"].count("Agent 长会话测试") == 1
+
+    log("Profiling:  25% |█████| [00:20<01:00]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.375) < 0.01  # 20% + 25% * 70%
+    assert "压测采样" in snap["step"] and "25%" in snap["step"]
+
+    log("Profiling: 1,200/2,500 |████|  48% [00:30<01:30]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.536) < 0.01
+    assert "压测采样 1200/2500" in snap["step"]
+
+    log("Profiling: 100% |██████| [01:00<00:00]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.90) < 0.01
+    assert snap["fraction"] < 1.0  # 采样结束不等于整项完成，后面还要汇总记录
+
+    log("Processing Records: 50/100 |████| 50% [00:01<00:01]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.965) < 0.01
+    assert "汇总记录" in snap["step"] and "50/100" in snap["step"]
+
+    assert any(e.level == "progress" and "压测采样" in e.step for e in events)
+    assert not any(
+        e.level == "info" and ("Profiling" in e.message or "Processing Records" in e.message)
+        for e in events
+    )
+
+
 def test_multiturn_multi_scenario_overall_is_monotonic(config: Config):
     config.set("run.items", ["multiturn"])
     events = []

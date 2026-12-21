@@ -39,6 +39,19 @@ _TQDM_DESC_RE = re.compile(
     r"(?P<desc>[A-Za-z][A-Za-z0-9_\-\[\]\. ]{0,60}?)\s+(?P<pct>\d{1,3})%\|\s*(?P<n>[\d.]+)/(?P<total>[\d.]+)"
 )
 _TQDM_PCT_RE = re.compile(r"(?P<pct>\d{1,3})%\|")
+# AIPerf `--ui simple` 的 tqdm 格式（AgentX 场景）：
+#   有总数: ``Profiling: 1,200/5,000 |████|  24% [00:30<01:30]``
+#   无总数: ``Profiling:  23% |██████| [00:12<00:39]``
+# 与 EvalScope 的 ``Processing[...] 45%| 29/64`` 顺序相反，且百分比后有空格。
+_AIPERF_TQDM_TOTAL_RE = re.compile(
+    r"(?P<desc>[A-Za-z][A-Za-z0-9_\-\[\]\. ]{0,60}?):\s+"
+    r"(?P<n>[\d,]+(?:\.\d+)?)/(?P<total>[\d,]+(?:\.\d+)?)\s+"
+    r"\|[^|]*\|\s*(?P<pct>\d{1,3})%"
+)
+_AIPERF_TQDM_PCT_RE = re.compile(
+    r"(?P<desc>[A-Za-z][A-Za-z0-9_\-\[\]\. ]{0,60}?):\s+"
+    r"(?P<pct>\d{1,3})%\s+\|[^|]*\|"
+)
 
 
 def parse_tqdm_progress(line: str) -> tuple[float, str, float | None, float | None] | None:
@@ -64,6 +77,26 @@ def parse_tqdm_progress(line: str) -> tuple[float, str, float | None, float | No
             coerce_float(match.group("n")),
             coerce_float(match.group("total")),
         )
+    match = _AIPERF_TQDM_TOTAL_RE.search(clean)
+    if match:
+        pct = int(match.group("pct"))
+        if not 0 <= pct <= 100:
+            return None
+        desc = match.group("desc").strip()
+        desc = desc.rsplit(" - ", 1)[-1].strip()
+        return (
+            pct / 100.0,
+            desc,
+            coerce_float(match.group("n")),
+            coerce_float(match.group("total")),
+        )
+    match = _AIPERF_TQDM_PCT_RE.search(clean)
+    if match:
+        pct = int(match.group("pct"))
+        if not 0 <= pct <= 100:
+            return None
+        desc = match.group("desc").strip().rsplit(" - ", 1)[-1].strip()
+        return pct / 100.0, desc, None, None
     match = _TQDM_PCT_RE.search(clean)
     if match:
         pct = int(match.group("pct"))

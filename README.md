@@ -30,13 +30,13 @@ FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScop
 服务器（Linux x86_64，Docker 20.10+）上一条命令起 GUI，工作台浏览器访问，服务器无需桌面环境：
 
 ```bash
-docker load -i ucm-accept-1.6.1-amd64.tar.gz
+docker load -i ucm-accept-1.6.2-amd64.tar.gz
 docker run --rm -it -p 8080:8080 \
   -v /data/ucm-assets:/opt/ucm-accept/assets \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
-  ucm-accept:1.6.1 --gui --host 0.0.0.0 --port 8080
+  ucm-accept:1.6.2 --gui --host 0.0.0.0 --port 8080
 ```
 
 在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
@@ -61,10 +61,10 @@ ucm-accept.exe --gui
 
 ```bash
 # deb 包（麒麟 V10 / Ubuntu / Debian）
-sudo dpkg -i ucm-accept_1.6.1_amd64.deb
+sudo dpkg -i ucm-accept_1.6.2_amd64.deb
 
 # rpm 包（openEuler / 麒麟）
-sudo rpm -ivh ucm-accept-1.6.1-1.x86_64.rpm
+sudo rpm -ivh ucm-accept-1.6.2-1.x86_64.rpm
 
 # portable tar 包（无需管理员权限）
 tar -xzf ucm-accept-linux-amd64.tar.gz
@@ -78,9 +78,9 @@ deb/rpm 安装后会在桌面创建「UCM 验收工具」入口，亦可直接�
 `ucm-accept-offline-tooling-<版本>-<架构>.tar.gz` 内含验收工具、全部依赖 wheel、离线配置模板与本文档：
 
 ```bash
-tar -xzf ucm-accept-offline-tooling-1.6.1-amd64.tar.gz -C offline && cd offline
+tar -xzf ucm-accept-offline-tooling-1.6.2-amd64.tar.gz -C offline && cd offline
 python -m venv .venv && source .venv/bin/activate
-pip install --no-index --find-links wheelhouse "ucm-accept==1.6.1" "evalscope[perf,service]>=1.15,<2"
+pip install --no-index --find-links wheelhouse "ucm-accept==1.6.2" "evalscope[perf,service]>=1.15,<2"
 ucm-accept --doctor --probe
 ```
 
@@ -232,4 +232,4 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 - **资产包构建**：[docs/offline-build.md](docs/offline-build.md)（统一资产包一次构建，Docker / deb / rpm / exe / wheel 四形态共用）。
 - **打包流水线**：[docs/packaging-pipeline.md](docs/packaging-pipeline.md)。产物：wheel/sdist、Windows exe、Linux deb/rpm/portable tar、amd64/arm64 Docker 镜像、离线 wheelhouse、SHA256SUMS。
 - **开发**：`pip install -e ".[dev,gui]"`；`ruff check ucm_accept tests scripts && pytest -q`。
-- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.1。
+- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.2。

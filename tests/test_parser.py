@@ -332,6 +332,40 @@ def test_parse_tqdm_progress_formats():
     assert parse_tqdm_progress("unrelated text") is None
 
 
+def test_parse_tqdm_progress_aiperf_simple_ui_formats():
+    """AgentX 走 AIPerf --ui simple：进度条格式与 EvalScope tqdm 不同，也必须识别。"""
+    from ucm_accept.engine.parser import parse_tqdm_progress
+
+    pct_only = "\x1b[32mProfiling:  23% |███████          | [00:12<00:39]\x1b[0m"
+    parsed = parse_tqdm_progress(pct_only)
+    assert parsed is not None
+    assert abs(parsed[0] - 0.23) < 1e-9
+    assert parsed[1] == "Profiling"
+    assert parsed[2] is None and parsed[3] is None
+
+    with_total = (
+        "2026-12-21 23:00:00 - evalscope - INFO - "
+        "Profiling: 1,200/5,000 |████|  24% [00:30<01:30]"
+    )
+    parsed = parse_tqdm_progress(with_total)
+    assert parsed is not None
+    assert abs(parsed[0] - 0.24) < 1e-9
+    assert parsed[1] == "Profiling"
+    assert parsed[2] == 1200.0 and parsed[3] == 5000.0
+
+    records = "Processing Records: 12/34 |████| 35% [00:01<00:02]"
+    parsed = parse_tqdm_progress(records)
+    assert parsed is not None
+    assert abs(parsed[0] - 0.35) < 1e-9
+    assert parsed[1] == "Processing Records"
+    assert parsed[2] == 12.0 and parsed[3] == 34.0
+
+    grace = "Profiling Grace Period: 100% |████| [00:02<00:00]"
+    parsed = parse_tqdm_progress(grace)
+    assert parsed is not None
+    assert parsed[0] == 1.0 and parsed[1] == "Profiling Grace Period"
+
+
 def test_parse_agent_output_extracts_full_metric_blocks(tmp_path: Path):
     (tmp_path / "agentx_summary.json").write_text(
         json.dumps(

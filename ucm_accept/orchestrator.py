@@ -268,20 +268,25 @@ class Orchestrator:
         level: str = "info",
         fraction: float | None = None,
         step: str | None = None,
+        update_label: bool = True,
     ) -> None:
         # 日志编码兜底：制表符转 ASCII + GBK 兜底，避免现场终端/查看器乱码
         message = sanitize_log_line(message)
         if fraction is not None:
             self._fraction = max(0.0, min(1.0, fraction))
         if step is not None:
-            self._step_label = step
+            if update_label:
+                self._step_label = step
+            step_label = step
+        else:
+            step_label = self._step_label
         overall = self._overall_base + self._overall_span * self._fraction
         item_key = self._current.key if self._current else ""
         self._sync_progress(
             message=message,
             fraction=self._fraction,
             overall=overall,
-            step=self._step_label,
+            step=step_label,
         )
         emit(
             self.progress,
@@ -290,7 +295,7 @@ class Orchestrator:
             fraction=self._fraction,
             overall=overall,
             level=level,
-            step=self._step_label,
+            step=step_label,
         )
         self._append_log(f"[{item_key or 'run'}] {message}")
 
@@ -345,6 +350,68 @@ class Orchestrator:
             return 0.2 + pct * 0.8
         return pct
 
+    # AgentX 先重建 Weka 数据集，再由 AIPerf 依次输出 Warmup / Profiling /
+    # Processing Records 等进度条；每个阶段各自从 0% 开始。按阶段映射到单步内
+    # 区间，避免阶段切换回跳，也避免 Profiling 到 100% 时界面误显示整项已完成
+    # （后面还有记录汇总）。
+    _AGENT_REBUILD_END = 0.15
+    _AGENT_PHASE_RANGES: tuple[tuple[str, float, float, str], ...] = (
+        ("warmup grace period", 0.18, 0.20, "预热收尾"),
+        ("profiling grace period", 0.90, 0.94, "压测收尾"),
+        ("processing records", 0.94, 0.99, "汇总记录"),
+        ("warmup", 0.15, 0.18, "预热"),
+        ("profiling", 0.20, 0.90, "压测采样"),
+    )
+    _WEKA_COUNT_RE = re.compile(
+        r"WekaTraceLoader: reconstructed\s+(\d+)/(\d+)\s+\("
+    )
+    _WEKA_SPAWN_RE = re.compile(
+        r"WekaTraceLoader: spawning\s+(\d+)\s+worker process\(es\) for "
+        r"parallel reconstruction of\s+(\d+)\s+trace\(s\)"
+    )
+    _WEKA_PARSING_RE = re.compile(r"WekaTraceLoader: parsing\s+(\d+)\s+trace file\(s\)")
+    _WEKA_ASSEMBLE_RE = re.compile(
+        r"WekaTraceLoader: workers finished .*assembling Conversation objects"
+    )
+    _WEKA_READY_RE = re.compile(
+        r"WekaTraceLoader: reconstructed\s+\d+\s+conversation\(s\)"
+    )
+
+    def _agent_line_progress(self, line: str) -> tuple[float, str] | None:
+        """从 AgentX 数据集重建日志提取进度，映射到项内 0~15% 区间。"""
+        match = self._WEKA_COUNT_RE.search(line)
+        if match:
+            done, total = int(match.group(1)), max(1, int(match.group(2)))
+            pct = max(0.0, min(1.0, done / total))
+            return (
+                self._AGENT_REBUILD_END * pct,
+                f"重建数据集 {done}/{total}（{pct * 100:.0f}%）",
+            )
+        match = self._WEKA_SPAWN_RE.search(line)
+        if match:
+            workers, total = int(match.group(1)), int(match.group(2))
+            return (
+                0.0,
+                f"重建数据集 0/{total}（启动 {workers} 个 worker）",
+            )
+        match = self._WEKA_PARSING_RE.search(line)
+        if match:
+            return 0.0, f"读取 traces（{match.group(1)} 个文件）"
+        if self._WEKA_ASSEMBLE_RE.search(line):
+            return self._AGENT_REBUILD_END * 0.98, "重建数据集 · 汇总会话"
+        if self._WEKA_READY_RE.search(line):
+            return self._AGENT_REBUILD_END, "数据集重建完成"
+        return None
+
+    @classmethod
+    def _map_agent_progress(cls, desc: str, pct: float) -> tuple[float, str]:
+        """把 AIPerf 阶段进度映射为 AgentX 项内进度与中文步骤名。"""
+        lowered = (desc or "").strip().lower()
+        for phase, start, end, label in cls._AGENT_PHASE_RANGES:
+            if lowered == phase or lowered.startswith(phase):
+                return start + (end - start) * pct, label
+        return pct, desc
+
     def _log_fn(self):
         def log(message: str) -> None:
             clean = sanitize_log_line(str(message).rstrip()) if message else ""
@@ -364,19 +431,45 @@ class Orchestrator:
                     return
                 if parse_tqdm_progress(clean) is not None:
                     return
+            # AgentX 数据集重建：WekaTraceLoader 的 reconstructed X/Y 日志
+            if current_key == "agent":
+                rebuild = self._agent_line_progress(clean)
+                if rebuild is not None:
+                    mapped, detail = rebuild
+                    fraction = max(self._fraction, mapped)
+                    step_text = (
+                        f"{self._step_label} · {detail}"
+                        if self._step_label and detail not in self._step_label
+                        else (detail or self._step_label)
+                    )
+                    self._last_progress_emit = time.monotonic()
+                    self._last_progress_value = fraction
+                    self._emit(clean, fraction=fraction, step=step_text, update_label=False)
+                    return
             # EvalScope / AIPerf 的 tqdm 心跳行：更新进度，不逐条刷日志
             progress = parse_tqdm_progress(clean)
             if progress is not None:
                 pct, desc, n, total = progress
-                mapped = self._map_tqdm_fraction(desc, pct)
-                fraction = self._step_start + (self._step_end - self._step_start) * mapped
                 if current_key == "agent":
-                    # AgentX 多阶段（重建数据集 / profiling）可能各自重置进度条，保持单调
+                    mapped, phase_desc = self._map_agent_progress(desc, pct)
+                    fraction = self._step_start + (self._step_end - self._step_start) * mapped
+                    # AgentX 多阶段可能各自重置进度条，保持单调
                     fraction = max(fraction, self._fraction)
+                else:
+                    mapped = self._map_tqdm_fraction(desc, pct)
+                    fraction = self._step_start + (self._step_end - self._step_start) * mapped
+                    phase_desc = desc
                 fraction = max(0.0, min(1.0, fraction))
-                detail = desc
                 if n is not None and total:
-                    detail = f"{desc} {n:.0f}/{total:.0f}" if desc else f"{n:.0f}/{total:.0f}"
+                    detail = (
+                        f"{phase_desc} {n:.0f}/{total:.0f}"
+                        if phase_desc
+                        else f"{n:.0f}/{total:.0f}"
+                    )
+                elif phase_desc:
+                    detail = f"{phase_desc} {pct * 100:.0f}%"
+                else:
+                    detail = f"{pct * 100:.0f}%"
                 step_text = self._step_label or detail
                 if detail and self._step_label and detail not in self._step_label:
                     step_text = f"{self._step_label} · {detail}"
