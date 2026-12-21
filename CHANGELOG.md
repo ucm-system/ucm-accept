@@ -11,7 +11,10 @@
     每形态顶部增加「先看这里（最短路径）」；修正 Docker CLI 镜像 tag（`-amd64`）、Windows zip 文件名、
     容器内 `--report` 路径、资源包体积/文件数与 tokenizer 数量等文档错误；
   - Release 工作流新增资源包复用：资源清单/下载脚本/模板未变化时直接复用上一版本 `ucm-assets-*.tar.xz`
-    （校验 SHA256 后改名），纯 GUI/文档补丁版本无需重复 60 分钟下载压缩资源包。
+    （校验 SHA256 后改名），纯 GUI/文档补丁版本无需重复 60 分钟下载压缩资源包；
+  - **修复 wheel/Docker 安装包漏打 `resources/web/index.html`**：`pyproject.toml` package-data 补齐
+    `resources/web/*.html`，并在 CI/Release 的 wheel 安装校验与 Docker 镜像校验中增加静态页存在性检查，
+    避免 pip/容器形态下浏览器 GUI 启动报 500。
 
 ## 1.6.0 — 2026-12-21
 

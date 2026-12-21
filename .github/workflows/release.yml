@@ -93,6 +93,7 @@ jobs:
           /tmp/pkg-venv/bin/pip install dist/*.whl
           /tmp/pkg-venv/bin/pip check
           /tmp/pkg-venv/bin/ucm-accept --version
+          /tmp/pkg-venv/bin/python -c "import pathlib, ucm_accept; p = pathlib.Path(ucm_accept.__file__).parent / 'resources' / 'web' / 'index.html'; assert p.is_file(), p"
           /tmp/pkg-venv/bin/ucm-accept --mock --fast --item perf --outputs /tmp/wheel-smoke
           test -s /tmp/wheel-smoke/runs/*/report.html
 
@@ -410,6 +411,8 @@ jobs:
           IMAGE="${{ steps.img.outputs.image }}:${{ needs.prepare.outputs.version }}-${{ matrix.arch }}"
           docker push "${IMAGE}"
           docker run --rm "${IMAGE}" --version
+          # 确认容器内安装包带 GUI 静态页（缺 index.html 时容器 GUI 会 500）
+          docker run --rm --entrypoint python "${IMAGE}" -c "import pathlib, ucm_accept; p = pathlib.Path(ucm_accept.__file__).parent / 'resources' / 'web' / 'index.html'; assert p.is_file(), p"
           docker run --rm "${IMAGE}" --mock --fast --item perf --outputs /tmp/docker-smoke
           mkdir -p dist
           docker save "${IMAGE}" | gzip -1 > "dist/ucm-accept-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.tar.gz"

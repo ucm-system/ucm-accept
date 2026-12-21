@@ -43,7 +43,7 @@ include-package-data = true
 include = ["ucm_accept*"]
 
 [tool.setuptools.package-data]
-ucm_accept = ["resources/*.yaml", "resources/*.json", "resources/datasets/multiturn/*.jsonl", "resources/chat_templates/*.jinja"]
+ucm_accept = ["resources/*.yaml", "resources/*.json", "resources/web/*.html", "resources/datasets/multiturn/*.jsonl", "resources/chat_templates/*.jinja"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
