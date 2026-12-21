@@ -461,7 +461,7 @@ outputs/
 | 目标 | 做法 |
 |---|---|
 | 看报告 | 宿主机直接打开 `/data/ucm/outputs/runs/{run_id}/report.html`。自包含单文件：中文样式、内嵌 SVG 图表、不依赖外网，mock 跑出的报告带“模拟”标注。拷回办公机用浏览器打开 |
-| 非交互另存 | 命令行加 `--report /data/ucm/report-final.html`，路径必须落在挂载卷里 |
+| 非交互另存 | 容器命令加 `--report /data/report-final.html`（容器内路径，对应宿主机 `/data/ucm/report-final.html`） |
 | 交互另存 | 菜单 `[E]` → `[1]` HTML 另存，可输路径，不输有默认路径 |
 | 打包归档 | 菜单 `[E]` → `[3]` 打包 zip，固定生成 `outputs/{run_id}-bundle.zip`（报告 + 原始数据，不问路径）。非交互场景在宿主机对 run 目录 `tar czf` 等价 |
 | 历史对比 | 菜单 `[L]` → 选 2–5 份历史（如 `1,2,3`）→ 生成 `outputs/compare-{时间戳}.html`，用于调优前后对比 |
@@ -479,7 +479,7 @@ outputs/
 | `outputs/runs/{run_id}/run.log` | 本次执行完整日志，含每条引擎命令与输出 |
 | `outputs/runs/{run_id}/evalscope/**/evalscope.log` | 引擎级报错原文，排障先看 |
 | `outputs/runs/{run_id}/logs/{item}.traceback.txt` | 失败项的工具堆栈 |
-| `/data/ucm/console-{时间戳}.log` | tee 下来的控制台输出 |
+| `/data/ucm/accept-console.log` | 宿主机侧 tee 下来的控制台输出 |
 
 报告位置：`/data/ucm/outputs/runs/{run_id}/` 下的 `report.html`（自包含单文件）、`report.json`（逐项指标、明细、命令记录）、`summary.json`（汇总与进度，增量落盘，中断的 run 也能读出已完成项）、`items/{item}.json`（逐项明细）。用 `--report` 另存的一份落在指定路径。
 
