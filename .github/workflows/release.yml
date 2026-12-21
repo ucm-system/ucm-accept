@@ -261,23 +261,70 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Try reuse previous asset pack when asset inputs unchanged
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          reuse=false
+          PREV=$(gh release list --exclude-drafts --limit 30 --json tagName --jq '.[].tagName' \
+            | grep -v "^v${VERSION}$" | head -n 1 || true)
+          if [ -n "$PREV" ]; then
+            echo "previous release: $PREV"
+            git fetch --depth=1 origin "refs/tags/${PREV}:refs/tags/${PREV}" >/dev/null 2>&1 || true
+            # 只有资源包构建输入（清单/下载脚本/模板）都没变时才复用：
+            # 避免纯 GUI/报告/文档小版本重复下载 600MB+ 资源并压缩 60 分钟。
+            if git diff --quiet "${PREV}^{commit}" HEAD -- \
+                 packaging/assets-manifest.json scripts/fetch_datasets.py scripts/prepare_assets.py \
+                 scripts/build_multiturn_assets.py ucm_accept/tokenizer.py \
+                 ucm_accept/resources/chat_templates .github/workflows/assets.yml; then
+              mkdir -p reuse
+              if gh release download "$PREV" --pattern 'ucm-assets-*.tar.xz*' --dir reuse; then
+                TAR=$(find reuse -maxdepth 1 -name 'ucm-assets-*.tar.xz' -print -quit)
+                SHA=$(find reuse -maxdepth 1 -name 'ucm-assets-*.tar.xz.sha256' -print -quit)
+                if [ -n "$TAR" ] && [ -n "$SHA" ]; then
+                  EXPECTED=$(awk '{print $1}' "$SHA")
+                  ACTUAL=$(sha256sum "$TAR" | awk '{print $1}')
+                  if [ "$EXPECTED" != "$ACTUAL" ]; then
+                    echo "::warning::复用前校验失败：$TAR，回退为重新构建资源包"
+                    TAR=""
+                  fi
+                fi
+                if [ -n "$TAR" ]; then
+                  mv "$TAR" "ucm-assets-${VERSION}.tar.xz"
+                  sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
+                  tar -xJf "ucm-assets-${VERSION}.tar.xz" -O ./manifest.json > "ucm-assets-manifest-${VERSION}.json"
+                  reuse=true
+                  echo "复用 ${PREV} 的离线资源包（构建输入未变化）"
+                fi
+              fi
+            fi
+          fi
+          echo "reuse=${reuse}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
+        if: steps.reuse.outputs.reuse != 'true'
         with:
           python-version: "3.11"
           cache: pip
       - name: Free runner disk
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /usr/share/rust /usr/local/share/boost /usr/lib/jvm \
             /opt/hostedtoolcache/CodeQL /usr/local/.ghcup 2>/dev/null || true
           df -h /
       - name: Install
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[gui]" "evalscope[perf,eval,agentx]==1.15.0" "pyarrow==21.0.0" "httpx[socks]"
           pip cache purge || true
           df -h /
       - name: Download tokenizer / dataset / AgentX caches
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           python scripts/fetch_datasets.py \
             --assets-dir ucm-assets \
@@ -287,6 +334,7 @@ jobs:
             --include-agentx --move-caches
           df -h /
       - name: Build multiturn prebuilt datasets (swe_smith 预构建 + trie 三合一)
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           # 预构建要下 SWE-smith 轨迹 + R1 tokenizer，偶发被外部 SIGTERM 打断（v1.5.7 首跑）；
           # 失败重试一次，避免整个发版被这一下带走
@@ -298,6 +346,7 @@ jobs:
           done
           ls -lh ucm-assets/datasets/multiturn/
       - name: Manifest + verify
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           rm -rf ucm-assets/.fetch-work
           python scripts/prepare_assets.py --assets-dir ucm-assets --output ucm-assets/manifest.json
@@ -305,11 +354,12 @@ jobs:
       - name: Pack
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          XZ_OPT="-T0 -6" tar -cJf "ucm-assets-${VERSION}.tar.xz" -C ucm-assets .
-          ls -lh "ucm-assets-${VERSION}.tar.xz"
-          sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
-          # manifest 单独随 artifact 传出，供 release notes 生成真实内容速览
-          cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
+          if [ "${{ steps.reuse.outputs.reuse }}" != "true" ]; then
+            XZ_OPT="-T0 -6" tar -cJf "ucm-assets-${VERSION}.tar.xz" -C ucm-assets .
+            sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
+            # manifest 单独随 artifact 传出，供 release notes 生成真实内容速览
+            cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
+          fi
           ls -lh ucm-assets-*.tar.xz* ucm-assets-manifest-*.json
       - uses: actions/upload-artifact@v4
         with:
