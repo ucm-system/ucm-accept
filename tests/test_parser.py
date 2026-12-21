@@ -313,3 +313,62 @@ def test_builtin_multiturn_presets_are_openai_format():
             assert data, f"{path.name}:{line_no} 会话为空"
             roles = [m["role"] for m in data]
             assert "user" in roles and "assistant" in roles, f"{path.name}:{line_no} 缺少 user/assistant"
+
+
+def test_parse_tqdm_progress_formats():
+    from ucm_accept.engine.parser import parse_tqdm_progress
+
+    line = (
+        "2026-12-21 23:00:00 - evalscope - INFO - "
+        "Processing[parallel_8_number_64]  45%| 29/64 [Elapsed: 00:10 < Remaining: 00:12, 2.9it/s]"
+    )
+    parsed = parse_tqdm_progress(line)
+    assert parsed is not None
+    assert abs(parsed[0] - 0.45) < 1e-9
+    assert parsed[1] == "Processing[parallel_8_number_64]"
+    assert parsed[2] == 29.0 and parsed[3] == 64.0
+    assert parse_tqdm_progress("Evaluating[gsm8k]  50%| 5/10")[0] == 0.5
+    assert parse_tqdm_progress("plain log line 12% no bar") is None
+    assert parse_tqdm_progress("unrelated text") is None
+
+
+def test_parse_agent_output_extracts_full_metric_blocks(tmp_path: Path):
+    (tmp_path / "agentx_summary.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "concurrency": 4,
+                "duration": 900,
+                "aiperf_version": "0.12.0",
+                "submission_valid": True,
+                "scenario": {"name": "agentx", "variant": "256k", "mode": "benchmark"},
+                "dataset": {"source": "modelscope", "verified": True,
+                            "dataset_id": "evalscope/cc-traces-weka-062126-256k"},
+                "metrics": {
+                    "request_count": {"unit": "requests", "avg": 200.0},
+                    "error_request_count": {"unit": "requests", "avg": 4.0},
+                    "request_latency": {
+                        "unit": "s", "avg": 12.4, "p50": 11.8, "p90": 16.2, "p99": 21.5,
+                        "min": 5.1, "max": 24.0, "count": 200,
+                    },
+                    "time_to_first_token": {
+                        "unit": "s", "avg": 1.35, "p50": 1.1, "p90": 2.3, "p99": 3.4, "count": 200,
+                    },
+                    "output_token_throughput": {"unit": "tok/s", "avg": 1200.0, "p50": 1180.0},
+                    "usage_prompt_tokens": {"unit": "tokens", "avg": 128000.0},
+                },
+                "error_summary": [{"message": "timeout", "count": 4}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    metrics = parse_agent_output(tmp_path)
+    assert metrics["completion_rate"] == 0.98
+    blocks = metrics["metric_blocks"]
+    assert {"request_latency", "time_to_first_token", "output_token_throughput",
+            "usage_prompt_tokens"} <= set(blocks)
+    assert blocks["request_latency"]["p99"] == 21.5
+    assert metrics["error_summary"] == [{"message": "timeout", "count": 4}]
+    assert metrics["run_meta"]["scenario"]["variant"] == "256k"
+    assert metrics["run_meta"]["dataset"]["verified"] is True
+    assert metrics["run_meta"]["aiperf_version"] == "0.12.0"

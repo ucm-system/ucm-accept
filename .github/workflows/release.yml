@@ -305,16 +305,17 @@ jobs:
       - name: Pack
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          tar -czf "ucm-assets-${VERSION}.tar.gz" -C ucm-assets .
-          sha256sum "ucm-assets-${VERSION}.tar.gz" > "ucm-assets-${VERSION}.tar.gz.sha256"
+          XZ_OPT="-T0 -6" tar -cJf "ucm-assets-${VERSION}.tar.xz" -C ucm-assets .
+          ls -lh "ucm-assets-${VERSION}.tar.xz"
+          sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
           # manifest 单独随 artifact 传出，供 release notes 生成真实内容速览
           cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
-          ls -lh ucm-assets-*.tar.gz* ucm-assets-manifest-*.json
+          ls -lh ucm-assets-*.tar.xz* ucm-assets-manifest-*.json
       - uses: actions/upload-artifact@v4
         with:
           name: asset-pack
           path: |
-            ucm-assets-*.tar.gz*
+            ucm-assets-*.tar.xz*
             ucm-assets-manifest-*.json
           if-no-files-found: error
 
@@ -495,8 +496,8 @@ jobs:
           VERSION="${{ needs.prepare.outputs.version }}"
           MANIFEST="release-assets/asset-pack/ucm-assets-manifest-${VERSION}.json"
           [ -f "$MANIFEST" ] || MANIFEST=""
-          # 资源包 tar.gz 实际体积写进合计行；被分卷时（>2GiB）tar 已被删，改走 part-00 口径
-          TAR=$(find release-assets/asset-pack -maxdepth 1 -name 'ucm-assets-*.tar.gz' -print -quit 2>/dev/null || true)
+          # 资源包 tar.xz 实际体积写进合计行；被分卷时（>2GiB）tar 已被删，改走 part-00 口径
+          TAR=$(find release-assets/asset-pack -maxdepth 1 -name 'ucm-assets-*.tar.xz' -print -quit 2>/dev/null || true)
           if [ -n "$TAR" ]; then
             TAR_SIZE=$(stat -c %s "$TAR")
             PARTED=""
@@ -525,6 +526,8 @@ jobs:
             release-assets/**/*.whl
             release-assets/**/*.tar.gz
             release-assets/**/*.tar.gz.part-*
+            release-assets/**/*.tar.xz
+            release-assets/**/*.tar.xz.part-*
             release-assets/**/*.deb
             release-assets/**/*.rpm
             release-assets/**/*.zip

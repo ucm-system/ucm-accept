@@ -265,3 +265,97 @@ def coerce_float(value: Any) -> float | None:
 def coerce_int(value: Any) -> int | None:
     number = coerce_float(value)
     return int(number) if number is not None else None
+
+
+# ---------------------------------------------------------------- 内存与进度辅助
+def available_memory_bytes() -> int | None:
+    """当前执行机可用内存（字节）；跨 Linux / Windows / cgroup，无法探测返回 None。
+
+    AgentX 256K 在重建数据集阶段会一次性占用大量内存（7GB 机器实测 OOM，16GB 峰值
+    约 12.4GB），执行前据此做预检与 ``WEKA_PARALLEL_WORKERS`` 自动降档。
+    """
+    candidates: list[int] = []
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"MemAvailable:\s+(\d+)\s+kB", meminfo)
+        if match:
+            candidates.append(int(match.group(1)) * 1024)
+    except OSError:
+        pass
+    # cgroup v2 / v1 内存上限：容器内必须按 limit - usage 估算，不能只看宿主机 MemAvailable
+    for limit_path, usage_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    ):
+        try:
+            raw = Path(limit_path).read_text(encoding="utf-8").strip()
+            if not raw or raw == "max":
+                continue
+            limit = int(raw)
+            if limit >= 1 << 50:  # 未设上限的哨兵值
+                continue
+            usage = int(Path(usage_path).read_text(encoding="utf-8").strip())
+            candidates.append(max(0, limit - usage))
+        except (OSError, ValueError):
+            continue
+    if candidates:
+        return min(candidates)
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullAvailPhys)
+        except Exception:  # noqa: BLE001 - 探测失败按未知处理
+            return None
+    return None
+
+
+def memory_gb_text(num_bytes: int | None) -> str:
+    if num_bytes is None:
+        return "未知"
+    return f"{num_bytes / 2**30:.1f} GB"
+
+
+def auto_weka_workers(available_bytes: int | None) -> int:
+    """按可用内存给出 WEKA_PARALLEL_WORKERS 建议值（1 = 串行重建，最省内存）。"""
+    if not available_bytes or available_bytes <= 0:
+        return 2
+    gb = available_bytes / 2**30
+    if gb < 10:
+        return 1
+    if gb < 14:
+        return 2
+    if gb < 20:
+        return 4
+    cpu = os.cpu_count() or 4
+    return max(4, min(8, cpu - 1))
+
+
+def resolve_weka_workers(
+    configured: Any = "auto", available_bytes: int | None = None
+) -> tuple[int, str]:
+    """解析 WEKA_PARALLEL_WORKERS 配置，返回 (worker 数, 来源 auto|config)。"""
+    raw = str(configured if configured not in (None, "") else "auto").strip().lower()
+    avail = available_memory_bytes() if available_bytes is None else available_bytes
+    if raw in {"auto", "0", ""}:
+        return auto_weka_workers(avail), "auto"
+    try:
+        return max(1, min(64, int(raw))), "config"
+    except (TypeError, ValueError):
+        return auto_weka_workers(avail), "auto"

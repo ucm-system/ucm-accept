@@ -414,3 +414,63 @@ def test_chat_client_no_proxy_direct_connect(monkeypatch: pytest.MonkeyPatch):
     assert proxy_handlers and any(
         h.proxies.get("http") == "http://corporate-proxy:3128" for h in proxy_handlers
     ), "no_proxy=False 应回落系统代理"
+
+
+def test_env_auto_weka_workers_and_heartbeat(
+    engine: EvalScopeEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """AgentX 内存优化：按可用内存自动设置 WEKA_PARALLEL_WORKERS，并缩短 tqdm 心跳。"""
+    monkeypatch.delenv("WEKA_PARALLEL_WORKERS", raising=False)
+    monkeypatch.delenv("EVALSCOPE_HEARTBEAT_INTERVAL", raising=False)
+    import ucm_accept.utils as utils_mod
+
+    monkeypatch.setattr(utils_mod, "available_memory_bytes", lambda: 7 * 2**30)
+    env = engine._env()
+    assert env["WEKA_PARALLEL_WORKERS"] == "1"  # 低内存 → 串行重建
+    assert env["EVALSCOPE_HEARTBEAT_INTERVAL"] == "10"
+    # 配置显式指定时优先
+    engine.config.set("agent.weka_parallel_workers", 3)
+    assert engine._env()["WEKA_PARALLEL_WORKERS"] == "3"
+
+
+def test_oom_failure_has_readable_hint(
+    tmp_path: Path, config: Config, monkeypatch: pytest.MonkeyPatch
+):
+    """子进程 OOM（MemoryError / exit 137）失败时给出可读的 AgentX 内存提示。"""
+    from ucm_accept.engine import evalscope_engine as mod
+
+    class OomProcess:
+        def __init__(self) -> None:
+            self.stdout = iter([
+                "WekaTraceLoader: spawning 16 worker process(es) for parallel reconstruction of 393 trace(s)\n",
+                "MemoryError: Unable to allocate array\n",
+            ])
+            self.pid = 0
+
+        def poll(self) -> int:
+            return 137
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 137
+
+        def terminate(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            return None
+
+    config.set("evalscope.executable", _dummy_executable(tmp_path))
+    monkeypatch.setattr(mod, "probe_evalscope_version", lambda argv: "1.15.0")
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda argv, **kwargs: OomProcess())
+    eng = EvalScopeEngine(config)
+    params = PerfParams(
+        parallel=[4], number=4, min_prompt_length=1024, max_prompt_length=1024,
+        min_tokens=16, max_tokens=16, tokenizer_path="/models/tokenizer",
+    )
+    with pytest.raises(mod.EvalScopeError) as excinfo:
+        eng.run_perf(endpoint(), params, tmp_path / "perf")
+    message = str(excinfo.value)
+    assert "退出码 137" in message
+    assert "OOM" in message or "内存不足" in message
+    assert "WEKA_PARALLEL_WORKERS" in message
+    assert "12GB" in message

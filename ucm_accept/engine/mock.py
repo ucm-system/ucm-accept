@@ -319,6 +319,42 @@ class MockEngine(Engine):
             "mode": params.degraded_mode if degraded else "standard",
             "submission_valid": not degraded,
         }
+        # 模拟数据也给完整指标块，报告指标表与真实 AgentX 结构一致（便于演示/走查）
+        metric_blocks = {
+            "request_latency": {
+                "unit": "s", "avg": 12.4, "min": 5.1, "max": 24.0,
+                "p50": 11.8, "p90": 16.2, "p99": 21.5, "count": requests,
+            },
+            "time_to_first_token": {
+                "unit": "s", "avg": 1.35, "min": 0.42, "max": 3.8,
+                "p50": 1.10, "p90": 2.30, "p99": 3.40, "count": requests,
+            },
+            "inter_token_latency": {
+                "unit": "ms", "avg": 18.2, "min": 12.0, "max": 31.0,
+                "p50": 17.5, "p90": 22.0, "p99": 28.5, "count": requests,
+            },
+            "output_token_throughput": {
+                "unit": "tok/s", "avg": 1820.0, "min": 1100.0, "max": 2400.0,
+                "p50": 1800.0, "p90": 2100.0, "p99": 2300.0,
+            },
+            "request_throughput": {"unit": "req/s", "avg": 3.2, "p50": 3.1, "p90": 3.6, "p99": 3.8},
+            "usage_prompt_tokens": {"unit": "tokens", "avg": 128000.0, "p50": 128000.0, "p90": 128000.0, "p99": 128000.0},
+            "usage_completion_tokens": {"unit": "tokens", "avg": 512.0, "p50": 512.0, "p90": 512.0, "p99": 512.0},
+            "request_count": {"unit": "requests", "avg": float(requests), "sum": float(requests), "count": requests},
+            "error_request_count": {"unit": "requests", "avg": 0.0, "sum": 0.0, "count": requests},
+        }
+        run_meta = {
+            "status": "completed",
+            "concurrency": sessions,
+            "duration": params.duration_s,
+            "scenario": {
+                "name": params.scenario_name,
+                "variant": params.variant or "256k",
+                "mode": "smoke" if degraded else "benchmark",
+            },
+            "dataset": {"source": "mock", "verified": True},
+            "aiperf_version": "0.12.0（模拟）",
+        }
         output_dir.mkdir(parents=True, exist_ok=True)
         self._write_command(
             output_dir,
@@ -353,6 +389,9 @@ class MockEngine(Engine):
             submission_valid=not degraded,
             notes=notes,
             metrics=metrics,
+            metric_blocks=metric_blocks,
+            error_summary=[],
+            run_meta=run_meta,
             output_dir=str(output_dir),
         )
 

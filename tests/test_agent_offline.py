@@ -113,6 +113,7 @@ def _hub_with_tokenizer(root: Path, name: str) -> Path:
     (root / "manifest.json").write_text("{}", encoding="utf-8")
     (root / "tokenizers" / name).mkdir(parents=True, exist_ok=True)
     (root / "tokenizers" / name / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (root / "tokenizers" / name / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
     return root
 
 
@@ -133,6 +134,7 @@ def test_tokenizer_keeps_configured_path_when_it_exists(config: Config, tmp_path
     hub = _hub_with_tokenizer(tmp_path / "hub", "Qwen2.5-0.5B-Instruct")
     real = tmp_path / "custom-tokenizer"
     real.mkdir()
+    (real / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
     config.set("app.assets_dir", str(hub))
     config.set("endpoint.model", "Qwen2.5-0.5B-Instruct")
     config.set("perf.tokenizer_path", str(real))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import traceback
@@ -18,6 +19,7 @@ from .engine.base import (
     PerfParams,
     SlaNativeParams,
 )
+from .engine.parser import parse_tqdm_progress
 from .errors import AssetError, CancelledError, UCMAcceptError
 from .events import ProgressCallback, emit
 from .models import (
@@ -36,10 +38,14 @@ from .models import (
     percent,
 )
 from .report import render_report
+from .tokenizer import ensure_chat_template
 from .utils import (
+    available_memory_bytes,
     ensure_dir,
+    memory_gb_text,
     new_run_id,
     relative_artifact,
+    resolve_weka_workers,
     sanitize_log_line,
     set_latest_pointer,
     write_json_atomic,
@@ -79,6 +85,44 @@ class Orchestrator:
         self._overall_span = 1.0
         self._current: ItemResult | None = None
         endpoint = self._endpoint()
+        # 结构化进度状态（/api/state、/api/progress、前端进度条与逐项状态共用）
+        self._progress_lock = threading.Lock()
+        self._run_started = time.monotonic()
+        self._step_label = ""
+        self._step_start = 0.0
+        self._step_end = 1.0
+        self._last_progress_emit = 0.0
+        self._last_progress_value = -1.0
+        self._sla_checks = 0
+        self._selected_keys = list(ITEM_KEYS)
+        self._progress: dict[str, Any] = {
+            "run_id": self.run_id,
+            "running": False,
+            "selected": list(ITEM_KEYS),
+            "current_item": "",
+            "current_index": 0,
+            "total_items": 0,
+            "step": "",
+            "message": "",
+            "fraction": 0.0,
+            "overall": 0.0,
+            "started_at": iso_now(),
+            "updated_at": iso_now(),
+            "elapsed_s": 0.0,
+        }
+        self._progress_items: dict[str, dict[str, Any]] = {
+            key: {
+                "key": key,
+                "name": ITEM_BY_KEY[key].name,
+                "short": ITEM_BY_KEY[key].short,
+                "status": Status.PENDING.value,
+                "summary": "",
+                "fraction": 0.0,
+                "duration_s": None,
+                "selected": True,
+            }
+            for key in ITEM_KEYS
+        }
         self.report = AcceptanceReport(
             run_id=self.run_id,
             mode=engine.mode,
@@ -111,7 +155,7 @@ class Orchestrator:
             return ""
         candidate = self.config.resolve_asset(raw)
         if candidate.exists():
-            return str(candidate)
+            return self._ensure_tokenizer_template(candidate)
         # 配置的路径不存在（典型场景：离线模板写死 /opt/ucm-accept/assets，而资源包
         # 实际导到了应用同级 assets/ 或 ~/ucm-assets）时，回落到资产包内置 tokenizer，
         # 否则会把一个死路径交给 EvalScope，perf/multiturn/agent 全部起不来。
@@ -119,10 +163,22 @@ class Orchestrator:
         if fallback:
             self._emit(f"配置的 tokenizer 路径不存在（{candidate}），改用资产包内置：{fallback}",
                        level="warning")
-            return fallback
+            return self._ensure_tokenizer_template(Path(fallback))
         if raw.startswith(("/", "./", "../", "~")):
             return str(candidate)
         return raw
+
+    def _ensure_tokenizer_template(self, path: Path) -> str:
+        """本地 tokenizer 缺 chat_template 时生成运行目录覆盖（不修改只读资产包）。"""
+        try:
+            return ensure_chat_template(
+                path,
+                self.run_dir,
+                emit=lambda message: self._emit(message, level="info"),
+            )
+        except Exception as exc:  # noqa: BLE001 - 模板补全失败不阻断，由 EvalScope 报原始错误
+            self._emit(f"tokenizer chat_template 检查/补充失败：{exc}", level="warning")
+            return str(path)
 
     def _builtin_tokenizer(self) -> str:
         """按被测模型名在资产包 tokenizers/ 下找内置 tokenizer，找不到返回空串。"""
@@ -153,31 +209,253 @@ class Orchestrator:
         except OSError:
             pass
 
-    def _emit(self, message: str, *, level: str = "info", fraction: float | None = None) -> None:
+    def _sync_progress(
+        self,
+        *,
+        message: str | None = None,
+        fraction: float | None = None,
+        overall: float | None = None,
+        step: str | None = None,
+        item_key: str | None = None,
+    ) -> None:
+        """更新结构化进度状态（线程安全；不产生日志/事件）。"""
+        now_iso = iso_now()
+        with self._progress_lock:
+            if message is not None:
+                self._progress["message"] = message
+            if fraction is not None:
+                self._progress["fraction"] = fraction
+            if overall is not None:
+                self._progress["overall"] = overall
+            if step is not None:
+                self._progress["step"] = step
+            key = self._current.key if self._current is not None else ""
+            if item_key is not None:
+                key = item_key
+            self._progress["current_item"] = key
+            self._progress["updated_at"] = now_iso
+            self._progress["elapsed_s"] = round(time.monotonic() - self._run_started, 1)
+            if key and key in self._progress_items:
+                item_state = self._progress_items[key]
+                if fraction is not None:
+                    item_state["fraction"] = fraction
+                if self._current is not None:
+                    item_state["status"] = self._current.status.value
+                    if message is not None and self._current.status == Status.RUNNING:
+                        item_state["summary"] = message[:240]
+
+    def _progress_only(self, step_text: str, fraction: float) -> None:
+        """长任务子进程心跳：只更新进度（不写日志行，避免刷屏）。"""
+        fraction = max(0.0, min(1.0, fraction))
+        self._fraction = fraction
+        overall = self._overall_base + self._overall_span * self._fraction
+        key = self._current.key if self._current else ""
+        self._sync_progress(message=step_text, fraction=fraction, overall=overall, step=step_text)
+        emit(
+            self.progress,
+            key,
+            step_text,
+            fraction=fraction,
+            overall=overall,
+            level="progress",
+            step=step_text,
+        )
+
+    def _emit(
+        self,
+        message: str,
+        *,
+        level: str = "info",
+        fraction: float | None = None,
+        step: str | None = None,
+    ) -> None:
         # 日志编码兜底：制表符转 ASCII + GBK 兜底，避免现场终端/查看器乱码
         message = sanitize_log_line(message)
         if fraction is not None:
             self._fraction = max(0.0, min(1.0, fraction))
+        if step is not None:
+            self._step_label = step
         overall = self._overall_base + self._overall_span * self._fraction
+        item_key = self._current.key if self._current else ""
+        self._sync_progress(
+            message=message,
+            fraction=self._fraction,
+            overall=overall,
+            step=self._step_label,
+        )
         emit(
             self.progress,
-            self._current.key if self._current else "",
+            item_key,
             message,
             fraction=self._fraction,
             overall=overall,
             level=level,
+            step=self._step_label,
         )
-        self._append_log(f"[{self._current.key if self._current else 'run'}] {message}")
+        self._append_log(f"[{item_key or 'run'}] {message}")
+
+    def _begin_step(
+        self,
+        label: str,
+        start: float,
+        end: float,
+        *,
+        message: str | None = None,
+    ) -> None:
+        """进入一个子步骤：设置步骤文案与该步骤的进度区间 [start, end]（0~1 项内比例）。"""
+        self._step_label = label
+        self._step_start = max(0.0, min(1.0, float(start)))
+        self._step_end = max(self._step_start, min(1.0, float(end)))
+        self._last_progress_emit = 0.0
+        self._last_progress_value = -1.0
+        if label.upper().startswith("SLA"):
+            self._sla_checks = 0
+        self._emit(message or label, fraction=self._step_start, step=label)
+
+    def _sla_line_progress(self, line: str) -> tuple[float, str] | None:
+        """从 EvalScope SLA 自动调优日志行提取进度（该阶段 tqdm 按探针重置，不能直接用）。"""
+        if "Starting SLA Auto-tune" in line or "SLA Range:" in line:
+            return 0.02, line
+        match = re.search(r"Testing (upper|lower) bound:\s*(\d+)", line)
+        if match:
+            return (0.10 if match.group(1) == "upper" else 0.16), line
+        if "Binary search in [" in line:
+            return 0.30, line
+        if re.search(r"Binary search checking:\s*\d+", line):
+            self._sla_checks += 1
+            return min(0.95, 0.30 + 0.08 * self._sla_checks), line
+        if "SLA Auto-tune finished" in line:
+            return 0.98, line
+        return None
+
+    @staticmethod
+    def _map_tqdm_fraction(desc: str, pct: float) -> float:
+        """把 EvalScope 分阶段 tqdm 百分比映射到单步内进度，避免阶段切换时回跳。
+
+        perf / 多轮单步通常先 ``Generating[requests]`` / ``Loading[conversations]``
+        再到 ``Processing[...]``；直接拿后者的 0% 会覆盖前者的 100%。生成阶段占前
+        20%，处理阶段占后 80%；``Evaluating[...]``（精度）独占 0~100%。
+        """
+        lowered = (desc or "").lower()
+        if "evaluating" in lowered:
+            return pct
+        if "generating" in lowered or "loading" in lowered:
+            return pct * 0.2
+        if "processing" in lowered:
+            return 0.2 + pct * 0.8
+        return pct
 
     def _log_fn(self):
         def log(message: str) -> None:
+            clean = sanitize_log_line(str(message).rstrip()) if message else ""
+            if not clean:
+                return
+            current_key = self._current.key if self._current is not None else ""
+            # SLA 自动调优：按结构化日志（Testing / Binary search）推进，忽略内部 Processing 条
+            if current_key == "sla":
+                sla_progress = self._sla_line_progress(clean)
+                if sla_progress is not None:
+                    pct, text = sla_progress
+                    self._fraction = max(
+                        self._step_start,
+                        min(self._step_end, self._step_start + (self._step_end - self._step_start) * pct),
+                    )
+                    self._emit(clean, step=f"{self._step_label} · {text}" if self._step_label else text)
+                    return
+                if parse_tqdm_progress(clean) is not None:
+                    return
+            # EvalScope / AIPerf 的 tqdm 心跳行：更新进度，不逐条刷日志
+            progress = parse_tqdm_progress(clean)
+            if progress is not None:
+                pct, desc, n, total = progress
+                mapped = self._map_tqdm_fraction(desc, pct)
+                fraction = self._step_start + (self._step_end - self._step_start) * mapped
+                if current_key == "agent":
+                    # AgentX 多阶段（重建数据集 / profiling）可能各自重置进度条，保持单调
+                    fraction = max(fraction, self._fraction)
+                fraction = max(0.0, min(1.0, fraction))
+                detail = desc
+                if n is not None and total:
+                    detail = f"{desc} {n:.0f}/{total:.0f}" if desc else f"{n:.0f}/{total:.0f}"
+                step_text = self._step_label or detail
+                if detail and self._step_label and detail not in self._step_label:
+                    step_text = f"{self._step_label} · {detail}"
+                now = time.monotonic()
+                if (
+                    pct >= 1.0
+                    or now - self._last_progress_emit >= 1.0
+                    or abs(fraction - self._last_progress_value) >= 0.005
+                ):
+                    self._last_progress_emit = now
+                    self._last_progress_value = fraction
+                    self._progress_only(step_text, fraction)
+                return
             if self._current is not None:
-                self._current.logs.append(message)
+                self._current.logs.append(clean)
                 if len(self._current.logs) > 400:
                     del self._current.logs[:100]
-            self._emit(message, level="command" if message.startswith("[EvalScope]") else "info")
+            self._emit(clean, level="command" if clean.startswith("[EvalScope]") else "info")
 
         return log
+
+    def progress_snapshot(self) -> dict[str, Any]:
+        """返回当前结构化进度快照（GUI /api/state、/api/progress 使用）。"""
+        with self._progress_lock:
+            snapshot = dict(self._progress)
+            snapshot["items"] = [dict(self._progress_items[key]) for key in ITEM_KEYS]
+            snapshot["selected"] = list(self._selected_keys)
+            snapshot["running"] = bool(self._busy)
+            if self._busy:
+                snapshot["elapsed_s"] = round(time.monotonic() - self._run_started, 1)
+            return snapshot
+
+    def sync_progress_from_report(self) -> None:
+        """进程重启后从已加载的报告恢复进度面板（逐项状态/结论，避免显示空待执行）。"""
+        report = self.report
+        selected = report.selected_keys()
+        with self._progress_lock:
+            self._selected_keys = list(selected)
+            self._progress.update(
+                {
+                    "run_id": report.run_id,
+                    "running": False,
+                    "selected": list(selected),
+                    "current_item": "",
+                    "current_index": 0,
+                    "total_items": len(selected),
+                    "step": "任务结束",
+                    "message": "",
+                    "fraction": 1.0 if report.conclusion != "未完成" else 0.0,
+                    "overall": 1.0 if report.conclusion != "未完成" else 0.0,
+                    "started_at": report.started_at,
+                    "updated_at": report.finished_at or report.started_at,
+                    "elapsed_s": 0.0,
+                }
+            )
+            for key in ITEM_KEYS:
+                item = report.items.get(key)
+                state = self._progress_items[key]
+                if item is not None:
+                    state.update(
+                        {
+                            "selected": key in selected,
+                            "status": item.status.value,
+                            "summary": item.summary or item.error or "",
+                            "fraction": 1.0,
+                            "duration_s": item.duration_s,
+                        }
+                    )
+                else:
+                    chosen = key in selected
+                    state.update(
+                        {
+                            "selected": chosen,
+                            "status": Status.PENDING.value if chosen else Status.SKIPPED.value,
+                            "summary": "" if chosen else "未纳入本次范围",
+                            "fraction": 0.0,
+                            "duration_s": None,
+                        }
+                    )
 
     def _check_cancel(self) -> None:
         if self.cancel_event.is_set():
@@ -186,6 +464,54 @@ class Orchestrator:
     def cancel(self) -> None:
         self.cancel_event.set()
         self._append_log("收到取消请求")
+
+    def _start_progress(self, selected: list[str]) -> None:
+        self._selected_keys = list(selected)
+        self._run_started = time.monotonic()
+        with self._progress_lock:
+            self._progress.update(
+                {
+                    "run_id": self.run_id,
+                    "running": True,
+                    "selected": list(selected),
+                    "current_item": "",
+                    "current_index": 0,
+                    "total_items": len(selected),
+                    "step": "准备开始",
+                    "message": "",
+                    "fraction": 0.0,
+                    "overall": 0.0,
+                    "started_at": iso_now(),
+                    "updated_at": iso_now(),
+                    "elapsed_s": 0.0,
+                }
+            )
+            for key in ITEM_KEYS:
+                state = self._progress_items[key]
+                chosen = key in selected
+                state.update(
+                    {
+                        "selected": chosen,
+                        "status": Status.PENDING.value if chosen else Status.SKIPPED.value,
+                        "summary": "" if chosen else "未纳入本次范围",
+                        "fraction": 0.0,
+                        "duration_s": None,
+                    }
+                )
+
+    def _finish_progress(self) -> None:
+        with self._progress_lock:
+            self._progress.update(
+                {
+                    "running": False,
+                    "overall": 1.0,
+                    "fraction": 1.0,
+                    "step": "任务结束",
+                    "current_item": "",
+                    "updated_at": iso_now(),
+                    "elapsed_s": round(time.monotonic() - self._run_started, 1),
+                }
+            )
 
     # ------------------------------------------------------------ public runs
     def run_item(self, key: str, *, scenario: str | None = None) -> ItemResult:
@@ -198,13 +524,15 @@ class Orchestrator:
             self.cancel_event.clear()
             self._overall_base = 0.0
             self._overall_span = 1.0
+            self._start_progress([key])
             return self._execute_one(key, scenario=scenario)
         finally:
             # 任务结束（含失败/取消）：总体进度强制收口到 100%，避免停在中间值
             self._overall_base, self._overall_span = 1.0, 0.0
+            self._finish_progress()
             try:
-                emit(self.progress, self._current.key if self._current else "", "任务结束",
-                     fraction=1.0, overall=1.0, level="info")
+                emit(self.progress, "", "任务结束",
+                     fraction=1.0, overall=1.0, level="info", step="任务结束")
             except Exception:  # noqa: BLE001 - 收尾通知失败不影响结果落盘
                 pass
             self._busy = False
@@ -221,6 +549,7 @@ class Orchestrator:
             if not selected:
                 raise UCMAcceptError("未选择任何测试项，无法执行")
             self.report.selected = selected
+            self._start_progress(selected)
             # 显式指定范围时清理上次执行遗留、不在本次范围内的结果，避免旧数据混入
             if keys is not None:
                 for key in list(self.report.items):
@@ -242,9 +571,10 @@ class Orchestrator:
         finally:
             # 任务结束（含失败/取消）：总体进度强制收口到 100%，避免停在中间值
             self._overall_base, self._overall_span = 1.0, 0.0
+            self._finish_progress()
             try:
-                emit(self.progress, self._current.key if self._current else "", "任务结束",
-                     fraction=1.0, overall=1.0, level="info")
+                emit(self.progress, "", "任务结束",
+                     fraction=1.0, overall=1.0, level="info", step="任务结束")
             except Exception:  # noqa: BLE001 - 收尾通知失败不影响结果落盘
                 pass
             self._busy = False
@@ -261,7 +591,34 @@ class Orchestrator:
         self.report.items[key] = item
         self._current = item
         self._fraction = 0.0
+        self._step_label = f"开始 {meta.name}"
+        self._step_start, self._step_end = 0.0, 1.0
+        self._last_progress_emit = 0.0
+        self._last_progress_value = -1.0
         started = time.monotonic()
+        with self._progress_lock:
+            index = (
+                self._selected_keys.index(key) + 1
+                if key in self._selected_keys
+                else 1
+            )
+            self._progress.update(
+                {
+                    "current_item": key,
+                    "current_index": index,
+                    "step": self._step_label,
+                    "updated_at": iso_now(),
+                }
+            )
+            self._progress_items[key].update(
+                {
+                    "selected": True,
+                    "status": Status.RUNNING.value,
+                    "summary": "",
+                    "fraction": 0.0,
+                    "duration_s": None,
+                }
+            )
         self._emit(f"开始 {meta.name}", level="start")
         self._append_log(f"===== {meta.name} 开始 =====")
         handler = getattr(self, f"_run_{key}")
@@ -288,6 +645,24 @@ class Orchestrator:
             item.finished_at = iso_now()
             if len(item.logs) > 200:
                 item.logs = item.logs[-200:]
+            with self._progress_lock:
+                self._progress_items[key].update(
+                    {
+                        "status": item.status.value,
+                        "summary": item.summary or item.error or "",
+                        "fraction": 1.0,
+                        "duration_s": item.duration_s,
+                    }
+                )
+                self._progress.update(
+                    {
+                        "message": item.summary or item.error or "",
+                        "fraction": 1.0,
+                        "overall": self._overall_base + self._overall_span,
+                        "updated_at": iso_now(),
+                        "elapsed_s": round(time.monotonic() - self._run_started, 1),
+                    }
+                )
             write_json_atomic(self.item_dir / f"{key}.json", item.to_dict())
             self.report.finalize()
             self.write_outputs()
@@ -355,6 +730,20 @@ class Orchestrator:
                     f"并发配置非法：{group.get('parallel')!r}"
                 ) from None
             total_points += len(parallel)
+        # 低内存提示：高并发压测 + 本机子进程/缓存同样吃内存，Windows 上尤其明显
+        _avail = available_memory_bytes()
+        try:
+            _max_conc = max(
+                [int(v) for g in groups for v in (g.get("parallel") or [8])] or [0]
+            )
+        except (TypeError, ValueError):
+            _max_conc = 0
+        if _avail is not None and _avail / 2**30 < 8 and _max_conc >= 32:
+            self._emit(
+                f"可用内存仅 {memory_gb_text(_avail)}，高并发（{_max_conc}）压测可能内存不足；"
+                "建议降低并发梯度或先释放内存后再运行",
+                level="warning",
+            )
         done_points = 0
         for index, group in enumerate(groups):
             try:
@@ -378,11 +767,14 @@ class Orchestrator:
                 params.min_tokens = params.max_tokens = out
                 params.prefix_length = prefix_length
                 params.prefix_count = prefix_count
-                self._emit(
-                    f"第 {index + 1} 组：并发 {conc}，请求 {number}，输入 {inp}，输出 {out}，"
-                    f"命中率 {percent(ratio)}（前缀 {prefix_length} tokens）",
-                    level="info",
-                    fraction=(done_points + 0.05) / total_points,
+                self._begin_step(
+                    f"第 {index + 1}/{len(groups)} 组 · 并发 {conc}（{done_points + 1}/{total_points}）",
+                    done_points / total_points,
+                    (done_points + 1) / total_points,
+                    message=(
+                        f"第 {index + 1} 组：并发 {conc}，请求 {number}，输入 {inp}，输出 {out}，"
+                        f"命中率 {percent(ratio)}（前缀 {prefix_length} tokens）"
+                    ),
                 )
                 sub = self.engine.run_perf(
                     self._endpoint(), params,
@@ -452,13 +844,14 @@ class Orchestrator:
             worst_completion = 1.0
             cache_hits = []
             sub_outputs = []
-            fraction_span = 1.0 / len(keys)
+            # 保留外层 overall 区间，按场景数切分：多场景整体进度连续递增，不再回跳
+            outer_base, outer_span = self._overall_base, self._overall_span
             for index, key in enumerate(keys):
+                self._overall_base = outer_base + outer_span * index / len(keys)
+                self._overall_span = outer_span / len(keys)
                 self._fraction = 0.0
-                self._overall_base = 0.0
-                self._overall_span = 1.0
                 sub_item = ItemResult(key=item.key, name=item.name, status=Status.RUNNING, started_at=iso_now())
-                self._run_single_multiturn(sub_item, key, presets[key], fraction=0.05 + index * fraction_span * 0.9)
+                self._run_single_multiturn(sub_item, key, presets[key])
                 scenario_results.append({
                     "key": key,
                     "label": str(presets[key].get("label", key)),
@@ -504,6 +897,7 @@ class Orchestrator:
                 if cache_hits:
                     item.summary += f"，缓存命中 {percent(sum(cache_hits) / len(cache_hits))}"
             item.artifacts["原始输出目录"] = relative_artifact(ensure_dir(self.raw_root / "multiturn"), self.run_dir)
+            self._overall_base, self._overall_span = outer_base, outer_span
             write_json_atomic(self.item_dir / "multiturn.json", item.to_dict())
             self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
             return
@@ -511,7 +905,7 @@ class Orchestrator:
         preset = presets[key]
         self._run_single_multiturn(item, key, preset)
 
-    def _run_single_multiturn(self, item: ItemResult, key: str, preset: dict[str, Any], *, fraction: float | None = None) -> None:
+    def _run_single_multiturn(self, item: ItemResult, key: str, preset: dict[str, Any]) -> None:
         dataset_path = self.config.resolve_asset(preset.get("dataset_path", "")) if preset.get("dataset_path") else None
         if preset.get("dataset_path") and not dataset_path.exists():
             raise AssetError(
@@ -537,10 +931,14 @@ class Orchestrator:
             extra_args=extra_args,
         )
         output_dir = ensure_dir(self.raw_root / "multiturn" / key)
-        self._emit(
-            f"多轮场景「{params.scenario_label}」：{params.conversations} 组会话、"
-            f"{params.parallel} 并发",
-            fraction=0.05,
+        self._begin_step(
+            f"多轮场景「{params.scenario_label}」",
+            0.0,
+            1.0,
+            message=(
+                f"多轮场景「{params.scenario_label}」：{params.conversations} 组会话、"
+                f"{params.parallel} 并发"
+            ),
         )
         detail = self.engine.run_multiturn(self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event)
         self._set_detail(item, detail.to_dict())
@@ -611,7 +1009,12 @@ class Orchestrator:
                 variable=str(self.config.get("sla.auto_tune.variable", "parallel")),
                 extra_args=[str(arg) for arg in (self.config.get("sla.auto_tune.extra_args", []) or [])],
             )
-            self._emit("调用 EvalScope `perf --sla-auto-tune`（avg / p99 口径）…", fraction=0.05)
+            self._begin_step(
+                f"SLA 自动调优（搜索并发 {params.lower}–{params.upper}）",
+                0.0,
+                1.0,
+                message="调用 EvalScope `perf --sla-auto-tune`（avg / p99 口径）…",
+            )
             detail = self.engine.run_sla_native(
                 self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event
             )
@@ -724,9 +1127,11 @@ class Orchestrator:
                 dataset = dataset_objects[key]
                 self._check_cancel()
                 step += 1
-                self._emit(
-                    f"精度测试 第 {run_index}/{runs_per_dataset} 轮 · {dataset.label}",
-                    fraction=step / total_steps * 0.95,
+                self._begin_step(
+                    f"精度测试 第 {run_index}/{runs_per_dataset} 轮 · {dataset.label}（{step}/{total_steps}）",
+                    (step - 1) / total_steps,
+                    step / total_steps,
+                    message=f"精度测试 第 {run_index}/{runs_per_dataset} 轮 · {dataset.label}",
                 )
                 run_dir = ensure_dir(output_dir / key / f"run{run_index}")
                 # evalscope 子进程 cwd=output_dir，相对路径数据集布置在此处
@@ -864,6 +1269,41 @@ class Orchestrator:
                 f"可用上下文 {detected} < 目标 {target}，切换为 EvalScope AgentX smoke 模式",
                 level="warning",
             )
+        # 内存预检（issue #11）：AgentX 256K 重建数据集峰值约 12.4GB，7GB 实测 OOM；
+        # 执行前给出可读提示，内存不足时默认拒绝标准 256K 运行（可配置 enforce: false 仅告警）。
+        avail = available_memory_bytes()
+        required_gb = float(
+            self.config.get("agent.memory.smoke_min_available_gb", 4)
+            if degraded
+            else self.config.get("agent.memory.min_available_gb", 12)
+        )
+        enforce = bool(self.config.get("agent.memory.enforce", True))
+        workers, workers_source = resolve_weka_workers(
+            self.config.get("agent.weka_parallel_workers", "auto"), avail
+        )
+        if avail is not None:
+            avail_gb = avail / 2**30
+            self._emit(
+                f"执行机可用内存 {memory_gb_text(avail)}；WEKA 并行重建 worker={workers}"
+                f"（{workers_source}）",
+                level="info",
+            )
+            if avail_gb < required_gb:
+                message = (
+                    f"可用内存 {avail_gb:.1f} GB 低于 AgentX "
+                    f"{'smoke' if degraded else '256K'} 建议的 {required_gb:g} GB"
+                    "（256K 实测峰值约 12.4GB）。请关闭高并发/其他进程后重试，"
+                    "或设置 agent.force_smoke: true 跑 smoke、agent.weka_parallel_workers: 1 串行重建、"
+                    "降低 agent.parallel；内存不足时不要运行高并发与 AgentX 测试。"
+                )
+                if enforce and getattr(self.engine, "mode", "live") != "mock":
+                    raise UCMAcceptError(message)
+                self._emit(message, level="warning")
+        else:
+            self._emit(
+                "无法探测执行机可用内存；AgentX 256K 建议可用内存 ≥12GB（推荐 16GB）",
+                level="warning",
+            )
         duration_s = int(self.config.get("agent.duration_s", 900))
         if not degraded and duration_s < 900:
             self._emit(
@@ -890,9 +1330,11 @@ class Orchestrator:
             extra_args=[str(arg) for arg in (self.config.get("agent.extra_args", []) or [])],
         )
         output_dir = ensure_dir(self.raw_root / "agent")
-        self._emit(
-            f"Agent 长会话测试（{'降级 smoke' if degraded else '标准 256K'}）…",
-            fraction=0.08,
+        self._begin_step(
+            f"Agent 长会话测试（{'降级 smoke' if degraded else '标准 256K'}）",
+            0.0,
+            1.0,
+            message=f"Agent 长会话测试（{'降级 smoke' if degraded else '标准 256K'}）…",
         )
         detail = self.engine.run_agent(self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event)
         threshold = float(self.config.get("agent.success_threshold", 0.95))
@@ -935,6 +1377,9 @@ class Orchestrator:
             ("EvalScope 原生报告", ("**/report.html", "**/*_report.html")),
             ("EvalScope 性能摘要", ("**/performance_summary.txt",)),
             ("EvalScope 结果 JSON", ("**/results.json", "**/agentx_summary.json")),
+            ("AgentX 逐请求 CSV", ("**/profile_export_aiperf.csv",)),
+            ("AgentX 逐请求 JSONL", ("**/profile_export.jsonl",)),
+            ("AgentX 原始导出", ("**/profile_export_aiperf.json",)),
         ]
         if not output_dir.exists():
             return

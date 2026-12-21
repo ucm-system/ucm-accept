@@ -8,6 +8,7 @@
 |---|---|
 | 交付物 | `/data/ucm/outputs/runs/{run_id}/report.html`、`report.json`、`summary.json`，以及按需导出的 `outputs/{run_id}-bundle.zip` |
 | 前置条件 | 可 SSH 登录的 Linux 服务器，已装 Docker；被测服务地址与模型名；服务器能访问 GitHub，或有可用的中转手段 |
+| 内存要求 | **完整五项（尤其高并发压测与 AgentX 256K）建议可用内存 ≥12GB（推荐 16GB）**。AgentX 256K 实测峰值约 12.4GB，7GB 内存会 OOM。内存不足时不要跑高并发（并发 ≥32）与 AgentX，只跑低并发 perf / 多轮 / 精度小样本，或设置 `agent.force_smoke: true` 跑 smoke |
 | 预计耗时 | 装环境 + 自检 + 链路冒烟：10 分钟以内。全五项真实验收：2 小时以上，其中 SLA 一项超过 60 分钟。排期按半天计 |
 
 步骤一览：
@@ -40,14 +41,14 @@ deb 路线受 glibc 约束：早期版本的构建机 glibc 为 2.42，高于 Ub
 # 0) 下载与校验
 mkdir -p /data/ucm/pkg && cd /data/ucm/pkg
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz" SHA256SUMS | sha256sum -c -
 
 # 1) 装镜像 + 解资源包 + 授权
 docker load -i ucm-accept-{{VERSION}}-amd64.tar.gz
 mkdir -p /data/ucm/assets /data/ucm/outputs
-tar -xzf ucm-assets-{{VERSION}}.tar.gz -C /data/ucm/assets
+tar -xJf ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
 sudo chown -R 999:999 /data/ucm
 
 # 2) 自检（被测服务地址按现场替换；服务在宿主机上就加 --add-host）
@@ -84,8 +85,8 @@ docker run --rm \
 | 文件 | 直链 |
 |---|---|
 | Docker 镜像导出包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz` |
-| 离线资源包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz` |
-| 校验文件 | 同一目录下的 `ucm-assets-{{VERSION}}.tar.gz.sha256` 和 `SHA256SUMS` |
+| 离线资源包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz` |
+| 校验文件 | 同一目录下的 `ucm-assets-{{VERSION}}.tar.xz.sha256` 和 `SHA256SUMS` |
 
 ### 直连下载
 
@@ -94,7 +95,7 @@ mkdir -p /data/ucm/pkg && cd /data/ucm/pkg
 
 # wget 的 -c 是断点续传，大包断了重跑同一条命令就接着下
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 
 # curl：-L 跟着跳转走，中断后续传用 curl -C - -O {url}
@@ -108,18 +109,18 @@ curl -L -O https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION
 ```bash
 # 方式 A：GitHub 加速镜像（ghproxy 类站点，把完整直链拼在镜像前缀后面）
 # {GH镜像前缀} 以现场能用的为准，常见如 https://ghproxy.net
-wget "https://{GH镜像前缀}/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz"
+wget "https://{GH镜像前缀}/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz"
 
 # 方式 B：内网中转，找一台有外网的机器下好，再传回服务器
-scp ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.gz SHA256SUMS user@server:/data/ucm/pkg/
+scp ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.xz SHA256SUMS user@server:/data/ucm/pkg/
 ```
 
 ### 分卷先合并
 
-资源包约 7–8 GiB。超过 2 GiB 时 Release 自动分卷，文件名形如 `ucm-assets-{{VERSION}}.tar.gz.part-00`、`part-01`。先合并，再校验。
+资源包采用 xz 压缩（`tar.xz`），下载约 1 GiB，解压后约 7–8 GiB。资源包若超过 2 GiB，Release 会自动分卷，文件名形如 `ucm-assets-{{VERSION}}.tar.xz.part-00`、`part-01`。先合并，再校验。
 
 ```bash
-cat ucm-assets-{{VERSION}}.tar.gz.part-* > ucm-assets-{{VERSION}}.tar.gz
+cat ucm-assets-{{VERSION}}.tar.xz.part-* > ucm-assets-{{VERSION}}.tar.xz
 ```
 
 ### 校验 sha256
@@ -136,7 +137,7 @@ grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz" 
 只有一个文件时，用它自己的校验文件：
 
 ```bash
-sha256sum -c ucm-assets-{{VERSION}}.tar.gz.sha256
+sha256sum -c ucm-assets-{{VERSION}}.tar.xz.sha256
 ```
 
 校验失败即下载不完整或损坏，删除重下。大文件用 `wget -c` 续传。
@@ -221,14 +222,14 @@ docker run --rm \
 
 ## 第三步：把资源包挂进容器
 
-资源包内容为 tokenizers（17 个）、精度数据集缓存、多轮预设、ModelScope 缓存，合计约 6–8 GiB、600 个以上文件。
+资源包为 xz 压缩（下载约 1 GiB），解压后约 6–8 GiB，含 tokenizers（17 个）、精度数据集缓存、多轮预设、ModelScope 缓存，共 600 个以上文件。
 
 ### 方式 A：解压加挂载
 
 全程非交互。
 
 ```bash
-mkdir -p /data/ucm/assets && tar -xzf /data/ucm/pkg/ucm-assets-{{VERSION}}.tar.gz -C /data/ucm/assets
+mkdir -p /data/ucm/assets && tar -xJf /data/ucm/pkg/ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
 ```
 
 解出 875–892 个文件，耗时 1–2 分钟。
@@ -247,7 +248,7 @@ docker run --rm -v /data/ucm/assets:/assets:ro -e UCM_ASSETS_DIR=/assets … ghc
 
 ### 方式 B：菜单 `[P]` 导入
 
-tar.gz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包导入与校验 → `[1]` 输入资源包路径。这个路径必须是容器里可见的路径，即挂载进来的路径，如 `/data/pkg/ucm-assets-{{VERSION}}.tar.gz`。随后工具依次做三件事：合并分卷 → 解压 → 按 `manifest.json` 逐文件做 SHA256 校验。进度条实时可见，跑完打印内容摘要（tokenizer、数据集缓存、多轮预设各有多少文件、总大小），并提示 `持久化方式：export UCM_ASSETS_DIR={解压目录}`。
+tar.xz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包导入与校验 → `[1]` 输入资源包路径。这个路径必须是容器里可见的路径，即挂载进来的路径，如 `/data/pkg/ucm-assets-{{VERSION}}.tar.xz`。随后工具依次做三件事：合并分卷 → 解压 → 按 `manifest.json` 逐文件做 SHA256 校验。进度条实时可见，跑完打印内容摘要（tokenizer、数据集缓存、多轮预设各有多少文件、总大小），并提示 `持久化方式：export UCM_ASSETS_DIR={解压目录}`。
 
 <!--FIG:docker-import-->
 
@@ -392,7 +393,7 @@ docker run --rm -v /data/ucm:/data ghcr.io/ucm-system/ucm-accept:{{VERSION}} --c
 
 ## 第七步：执行验收并留存日志
 
-非交互执行时进度直接打到 stdout：`▶ {阶段}` 表示开始、`[xx.x%]` 是进度行、`✓/!/✗` 是单步结果，结束输出逐项结论和耗时。用 tee 留一份档：
+非交互执行时进度直接打到 stdout：`▶ {阶段}` 表示开始、`[xx.x%]` 是进度行（长压测期间会按 EvalScope 心跳日志持续刷新百分比，不再长时间停在同一数值）、`✓/!/✗` 是单步结果，结束输出逐项结论和耗时。用 tee 留一份档：
 
 ```bash
 docker run --rm -v /data/ucm:/data … ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent \
@@ -493,7 +494,7 @@ huggingface-cli download Qwen/Qwen2.5-0.5B-Instruct \
   --local-dir {assets}/tokenizers/Qwen2.5-0.5B-Instruct
 ```
 
-目录里应包含 `tokenizer.json`（或 `vocab.json` + `merges.txt` / `spiece.model`）、`tokenizer_config.json`、`config.json`、`special_tokens_map.json`。chat template 现在常拆成独立文件 `chat_template.jinja`，一并放入，缺了对话模板渲染会失败。
+目录里应包含 `tokenizer.json`（或 `vocab.json` + `merges.txt` / `spiece.model`）、`tokenizer_config.json`、`config.json`、`special_tokens_map.json`。chat template 现在常拆成独立文件 `chat_template.jinja`，建议一并放入；即使缺失，工具运行时也会自动补充同族官方模板（DeepSeek / GLM / Qwen / Kimi / MiniMax），不会因 apply_chat_template 失败。Kimi-K3 / K3.1-Pro / K2.7-Code 使用自定义 TikTokenTokenizer，还需一并拷贝 `tokenization_kimi.py`、`tiktoken.model`（K3 系加 `encoding_k3.py`，K2.7-Code 加 `tool_declaration_ts.py`）。
 
 重跑 `--doctor`，看到 `Tokenizer ✓ {解析后路径}` 即生效。资产包里没有被测模型的 tokenizer 时，可用语义最接近的同族模型顶替：Qwen2.5-0.5B 用包内的 Qwen3-0.6B 也能完成 token 计量。条件允许时放准确版本。
 

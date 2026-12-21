@@ -35,6 +35,43 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text or "")
 
 
+_TQDM_DESC_RE = re.compile(
+    r"(?P<desc>[A-Za-z][A-Za-z0-9_\-\[\]\. ]{0,60}?)\s+(?P<pct>\d{1,3})%\|\s*(?P<n>[\d.]+)/(?P<total>[\d.]+)"
+)
+_TQDM_PCT_RE = re.compile(r"(?P<pct>\d{1,3})%\|")
+
+
+def parse_tqdm_progress(line: str) -> tuple[float, str, float | None, float | None] | None:
+    """解析 EvalScope / AIPerf 的 tqdm 心跳日志，返回 (fraction, desc, n, total)。
+
+    EvalScope 1.15 的 ``TqdmLogging`` 在非 TTY 环境下按心跳间隔输出形如
+    ``Processing[parallel_8_number_64]  45%| 29/64 [Elapsed: ...]`` 的日志行；
+    解析它即可在长压测子进程运行期间持续更新 GUI/CLI 进度，而不是停在步骤起始值。
+    非进度行返回 None。
+    """
+    clean = strip_ansi(line).replace("\r", " ")
+    match = _TQDM_DESC_RE.search(clean)
+    if match:
+        pct = int(match.group("pct"))
+        if not 0 <= pct <= 100:
+            return None
+        desc = match.group("desc").strip(" |")
+        # 去掉 logging 前缀（如 "evalscope - INFO - Processing[...]"），只留进度条描述
+        desc = desc.rsplit(" - ", 1)[-1].strip()
+        return (
+            pct / 100.0,
+            desc,
+            coerce_float(match.group("n")),
+            coerce_float(match.group("total")),
+        )
+    match = _TQDM_PCT_RE.search(clean)
+    if match:
+        pct = int(match.group("pct"))
+        if 0 <= pct <= 100:
+            return pct / 100.0, "", None, None
+    return None
+
+
 def normalize_label(text: str) -> str:
     return re.sub(r"[\s_\-]+", " ", str(text).strip().lower())
 
@@ -667,6 +704,32 @@ def _metric_average(data: Any, names: tuple[str, ...]) -> float | None:
     return _numeric_by_keys(data, names)
 
 
+def _agent_metric_blocks(data: Any) -> dict[str, dict[str, Any]]:
+    """提取 agentx_summary.json 的全部指标块（unit/avg/p50/p90/p99/min/max…）。"""
+    if not isinstance(data, dict):
+        return {}
+    blocks: dict[str, dict[str, Any]] = {}
+    for container in ("metrics", "derived_metrics"):
+        node = data.get(container)
+        if not isinstance(node, dict):
+            continue
+        for key, value in node.items():
+            if isinstance(value, dict) and (
+                isinstance(value.get("unit"), str)
+                or any(field in value for field in ("avg", "p50", "p90", "p99", "sum"))
+            ):
+                blocks[key] = value
+    # 兼容 AIPerf 原始导出：指标块直接位于顶层
+    for key, value in data.items():
+        if key in {"metrics", "derived_metrics"}:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("unit"), str) and any(
+            field in value for field in ("avg", "p50", "p90", "p99")
+        ):
+            blocks.setdefault(key, value)
+    return blocks
+
+
 def parse_agent_output(root: str | Path, stdout: str = "") -> dict[str, Any]:
     result: dict[str, Any] = {}
     base = Path(root)
@@ -703,6 +766,35 @@ def parse_agent_output(root: str | Path, stdout: str = "") -> dict[str, Any]:
         data, ("output_token_throughput", "request_throughput")
     )
     latency = _metric_average(data, ("request_latency", "time_to_first_token"))
+    metric_blocks = _agent_metric_blocks(data)
+    error_summary = data.get("error_summary") if isinstance(data, dict) else None
+    if not isinstance(error_summary, list):
+        error_summary = []
+    scenario_meta = data.get("scenario") if isinstance(data, dict) else None
+    dataset_meta = data.get("dataset") if isinstance(data, dict) else None
+    run_meta: dict[str, Any] = {}
+    if isinstance(data, dict):
+        run_meta = {
+            "status": data.get("status"),
+            "concurrency": data.get("concurrency"),
+            "duration": data.get("duration"),
+            "seed": data.get("seed"),
+            "aiperf_version": data.get("aiperf_version"),
+            "aiperf_schema_version": data.get("aiperf_schema_version"),
+            "scenario": (
+                {k: scenario_meta.get(k) for k in ("name", "variant", "mode", "max_context_length") if k in scenario_meta}
+                if isinstance(scenario_meta, dict)
+                else {}
+            ),
+            "dataset": (
+                {k: dataset_meta.get(k) for k in ("source", "dataset_id", "revision", "verified", "sha256", "trace_file") if k in dataset_meta}
+                if isinstance(dataset_meta, dict)
+                else {}
+            ),
+            "raw_artifact_dir": data.get("raw_artifact_dir"),
+            "raw_summary_file": data.get("raw_summary_file"),
+            "command": data.get("command"),
+        }
     result.update(
         {
             "completion_rate": completion,
@@ -715,6 +807,9 @@ def parse_agent_output(root: str | Path, stdout: str = "") -> dict[str, Any]:
             "request_latency": latency,
             "request_count": request_count,
             "error_request_count": error_count,
+            "metric_blocks": metric_blocks,
+            "error_summary": error_summary,
+            "run_meta": run_meta,
         }
     )
     if completion is None and not data:

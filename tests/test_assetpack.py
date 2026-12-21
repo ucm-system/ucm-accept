@@ -59,8 +59,8 @@ def _build_pack(root: Path) -> Path:
     return root
 
 
-def _make_tar(source: Path, target: Path) -> Path:
-    with tarfile.open(target, "w:gz") as tar:
+def _make_tar(source: Path, target: Path, mode: str = "w:gz") -> Path:
+    with tarfile.open(target, mode) as tar:
         for path in sorted(source.rglob("*")):
             if path.is_file():
                 tar.add(path, arcname=path.relative_to(source).as_posix())
@@ -211,6 +211,17 @@ def test_import_from_tar_and_fast_reimport(
     assert result2["problems"] == []
     assert any("跳过合并/解压" in msg for _, msg in events2)
     assert any(stage == "verify" for stage, _ in events2)
+
+
+def test_import_from_tar_xz(config, tmp_path: Path, extract_root: Path):
+    """资源包默认改为 tar.xz（体积更小），导入端与旧 tar.gz 一样兼容。"""
+    pack = _build_pack(tmp_path / "pack")
+    tar_path = _make_tar(pack, tmp_path / "ucm-assets-test.tar.xz", mode="w:xz")
+    result = import_asset_pack(config, str(tar_path))
+    assert result["problems"] == []
+    assert result["hub"] == str(extract_root)
+    assert (extract_root / "manifest.json").exists()
+    assert (extract_root / "tokenizers" / "Qwen2.5-0.5B-Instruct" / "tokenizer.json").exists()
 
 
 def test_import_rejects_unsupported_type(config, tmp_path: Path):

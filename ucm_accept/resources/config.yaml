@@ -196,6 +196,17 @@ agent:
   degraded:
     mode: smoke
     parallel: 1
+  # 内存预检：AgentX 256K 重建数据集峰值约 12GB（7GB 实测 OOM）；可用内存低于阈值时
+  # 默认拒绝标准 256K 运行并给出可读提示（enforce: false 改为仅告警）。
+  # Windows 上完整测试建议 ≥12GB 可用内存；内存不足时不要跑高并发与 AgentX。
+  memory:
+    min_available_gb: 12
+    smoke_min_available_gb: 4
+    enforce: true
+  # 强制走 smoke 模式（不跑 256K benchmark，适合低内存机器/冒烟验证）
+  force_smoke: false
+  # WekaTraceLoader 并行重建 worker 数：auto 按可用内存自动降档（1=串行，最省内存）
+  weka_parallel_workers: auto
   extra_args: []
 
 evalscope:

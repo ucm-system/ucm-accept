@@ -134,6 +134,36 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
 .grid2{display:grid;grid-template-columns:1.2fr .8fr;gap:18px}
 @media (max-width:900px){.grid2{grid-template-columns:1fr}}
+/* ---------- 执行进度面板 ---------- */
+.progress-card{padding:18px 24px}
+.progress-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.progress-title{font-size:15px;font-weight:650;letter-spacing:-.01em}
+.progress-step{font-size:12.5px;color:var(--muted-2);margin-top:3px;line-height:1.5;word-break:break-word}
+.progress-percent{font-size:26px;font-weight:750;color:var(--blue);font-variant-numeric:tabular-nums;line-height:1}
+.progress-track{height:10px;background:#e9e9eb;border-radius:999px;overflow:hidden;margin-top:12px;position:relative}
+.progress-fill{height:100%;width:0;background:linear-gradient(90deg,#0071e3,#34aadc);border-radius:999px;transition:width .6s var(--ease)}
+.progress-fill.indeterminate{background:linear-gradient(90deg,#cfe3fb 0%,#0071e3 45%,#cfe3fb 90%);background-size:200% 100%;animation:shimmer 1.4s linear infinite}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.progress-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:7px}
+.item-status-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:14px}
+.item-status{border:1px solid var(--line);border-radius:12px;padding:9px 11px;background:#fafafa;transition:border-color .4s var(--ease),background .4s var(--ease)}
+.item-status.current{border-color:var(--blue);background:var(--blue-soft)}
+.item-status .st-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.item-status .st-name{font-size:12.5px;font-weight:600}
+.item-status .st-sum{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.item-status .st-bar{height:4px;background:#e9e9eb;border-radius:999px;margin-top:6px;overflow:hidden}
+.item-status .st-bar i{display:block;height:100%;width:0;background:var(--blue);border-radius:999px;transition:width .5s var(--ease)}
+/* ---------- 报告工具栏 / 历史 run ---------- */
+.report-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);background:#fff}
+.report-toolbar select{width:auto;min-width:260px;padding:6px 10px;font-size:12.5px}
+.report-toolbar .spacer{flex:1}
+/* ---------- 日志着色 ---------- */
+.log .log-item{display:inline-block;min-width:74px;font-weight:600}
+.log .log-pct{color:#8b949e}
+.log-item.perf{color:#79c0ff}.log-item.multiturn{color:#d2a8ff}.log-item.sla{color:#ffa657}
+.log-item.accuracy{color:#7ee787}.log-item.agent{color:#56d4dd}.log-item.run{color:#8b949e}
+.log .log-warn{color:#d29922}.log .log-err{color:#f85149}.log .log-success{color:#3fb950}
+.log .log-cmd{color:#a5d6ff}
 </style>
 </head>
 <body>
@@ -163,8 +193,8 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <span class="muted" style="font-size:12px;color:var(--muted)">　tokenizer / 数据集 / AgentX traces；导入后当前会话即时生效</span>
         <div id="assets-status" style="font-size:12.5px;color:var(--muted);margin:6px 0">加载中…</div>
         <div class="row">
-          <div style="flex:2"><label class="field">资源包路径（tar.gz / part-00 分卷 / 已解压目录）</label>
-            <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.2.0.tar.gz.part-00"></div>
+          <div style="flex:2"><label class="field">资源包路径（tar.xz / tar.gz / part-00 分卷 / 已解压目录）</label>
+            <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.6.0.tar.xz.part-00"></div>
           <div style="flex:0;display:flex;align-items:flex-end;padding-bottom:6px">
             <button class="ghost" id="assets-import-btn" onclick="importAssets()">导入并校验</button></div>
         </div>
@@ -200,10 +230,27 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
   <div class="actions">
     <button class="primary" id="btn-run" onclick="runSelected()">执行勾选的验收测试</button>
     <button class="ghost" id="btn-cancel" onclick="cancelRun()" style="display:none">停止当前任务</button>
-    <button class="ghost" onclick="window.open('/api/report/download')">导出 HTML</button>
+    <button class="ghost" onclick="downloadReport('html')">导出 HTML</button>
     <button class="ghost" onclick="exportPdf()">导出 PDF</button>
-    <button class="ghost" onclick="window.open('/api/report/json')">导出 JSON</button>
+    <button class="ghost" onclick="downloadReport('json')">导出 JSON</button>
     <button class="ghost" onclick="toggleCompare()">结果对比</button>
+  </div>
+
+  <div class="card progress-card" id="progress-card" style="display:none">
+    <div class="progress-head">
+      <div style="min-width:0">
+        <div class="progress-title" id="progress-title">等待执行</div>
+        <div class="progress-step" id="progress-step"></div>
+      </div>
+      <div class="progress-percent" id="progress-percent">0%</div>
+    </div>
+    <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="progress-meta">
+      <span id="progress-elapsed">已用时 0 秒</span>
+      <span id="progress-count"></span>
+      <span id="progress-hint"></span>
+    </div>
+    <div class="item-status-list" id="item-status-list"></div>
   </div>
 
   <div class="card" id="compare-panel" style="display:none;margin-top:16px">
@@ -234,7 +281,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <option value="solarized">Solarized Dark</option>
         <option value="paper">Paper（浅色）</option>
       </select>
-      <button class="link" onclick="location.href='/api/report/bundle'">打包下载（报告 + EvalScope 产物）</button>
+      <button class="link" onclick="downloadReport('bundle')">打包下载（报告 + EvalScope 产物）</button>
       <span class="pill pending" id="log-count" style="display:none">0 行</span>
     </div>
     <div class="log" id="log"></div>
@@ -250,7 +297,14 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
 
   <div class="section-title">验收报告 <small>报告内嵌图表与原始命令，可离线归档</small></div>
   <div id="report-wrap" class="card" style="padding:0;overflow:hidden">
-    <div class="empty-report" style="border:none;border-radius:0">执行测试后，这里会显示完整验收报告。</div>
+    <div class="report-toolbar">
+      <label class="field" style="margin:0">查看任务</label>
+      <select id="report-run-select" onchange="onReportRunChange()"></select>
+      <span id="report-run-meta" class="muted" style="font-size:12px"></span>
+      <span class="spacer"></span>
+      <button class="link" onclick="refreshReport(true)">刷新</button>
+    </div>
+    <div id="report-body"><div class="empty-report" style="border:none;border-radius:0">执行测试后，这里会显示完整验收报告。</div></div>
   </div>
 
   <footer>UCM Inference Acceleration Acceptance · v<span id="ver"></span> · 测试由 EvalScope 原生执行</footer>
@@ -302,16 +356,20 @@ async function initState() {
   document.getElementById('tok_custom').value = tok.custom || '';
   tokToggle();
   renderItems();
+  selectedRunId = (STATE.report && STATE.report.run_id) || '';
+  await loadRuns();
   await refreshStatus();   // 结论卡与报告同源初始化（不再显示静态“尚未执行”）
+  renderProgress(STATE.progress || {});
   refreshReport();
   setRunning(STATE.running);
   // 恢复日志现场（进程重启后显示最近一次执行的日志）
   try {
     const r = await fetch('/api/log?offset=0');
     const d = await r.json();
-    appendLogLines(d.lines || []);
+    appendLogLines(d.lines || [], d.entries || []);
     logOffset = d.total;
     updateLogBadge();
+    if (d.progress) renderProgress(d.progress);
   } catch (e) { /* 忽略 */ }
   if (STATE.running) pollLog();
 }
@@ -409,7 +467,8 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
         <input type="number" id="acc-limit" placeholder="全量"></label></div>
     </div>`;
   return `
-    <div class="hint">EvalScope AgentX 服务级压测；上下文低于模型上限时自动降级 smoke 并在报告中标注。</div>
+    <div class="hint">EvalScope AgentX 服务级压测；上下文低于模型上限时自动降级 smoke 并在报告中标注。
+      <strong>内存要求：</strong>标准 256K 建议执行机可用内存 ≥12GB（推荐 16GB，实测峰值约 12.4GB）；内存不足时请勿运行 AgentX 与高并发压测，或勾选降级 smoke。</div>
     <div class="row">
       <div><label class="field">目标上下文（tokens，决定 AgentX 变体：≥128K 用 256k，否则 full）</label><input type="number" id="agent-context" value="${agent.context}"></div>
       <div class="narrow"><label class="field">持续时长（分钟，benchmark ≥15）</label><input type="number" id="agent-duration" value="${agent.duration}" min="15"></div>
@@ -716,7 +775,8 @@ function applyLogTheme(name) {
 async function exportPdf() {
   toast('正在生成 PDF（约数秒）…');
   try {
-    const r = await fetch('/api/report/export/pdf');
+    const rid = currentReportRunId();
+    const r = await fetch('/api/report/export/pdf' + (rid ? '?run_id=' + encodeURIComponent(rid) : ''));
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       toast(d.detail || 'PDF 导出失败');
@@ -726,13 +786,25 @@ async function exportPdf() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ucm-accept-report-${(STATE.report && STATE.report.run_id) || 'latest'}.pdf`;
+    a.download = `ucm-accept-report-${rid || 'latest'}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
     toast('PDF 已生成并开始下载');
   } catch (e) { toast('PDF 导出失败'); }
+}
+
+function currentReportRunId() {
+  return selectedRunId || (STATE && STATE.report && STATE.report.run_id) || '';
+}
+
+function downloadReport(kind) {
+  const rid = currentReportRunId();
+  const query = rid ? '?run_id=' + encodeURIComponent(rid) : '';
+  if (kind === 'bundle') { location.href = '/api/report/bundle' + query; return; }
+  if (kind === 'json') { window.open('/api/report/json' + query); return; }
+  window.open('/api/report/download' + query);
 }
 
 function collectPayload(items) {
@@ -792,16 +864,40 @@ let logOffset = 0;  // 已接收的日志行数（增量拉取）
 
 let logTruncated = 0;  // DOM 截断掉的行数（完整内容始终在 /api/log）
 
-function appendLogLines(newLines) {
-  if (!newLines.length) return;
+function appendLogLines(newLines, entries) {
+  if (!newLines || !newLines.length) return;
   const log = document.getElementById('log');
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   const frag = document.createDocumentFragment();
-  for (const line of newLines) {
+  const useEntries = entries && entries.length === newLines.length;
+  newLines.forEach((line, idx) => {
     const div = document.createElement('div');
-    div.textContent = line;
+    const entry = useEntries ? entries[idx] : null;
+    if (!entry) {
+      div.textContent = line;
+    } else {
+      const pct = entry.overall != null ? `[${(entry.overall * 100).toFixed(1).padStart(5)}%] ` : '';
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'log-pct';
+      pctSpan.textContent = pct;
+      div.appendChild(pctSpan);
+      if (entry.item) {
+        const itemSpan = document.createElement('span');
+        itemSpan.className = 'log-item ' + entry.item;
+        itemSpan.textContent = `[${entry.item}] `;
+        div.appendChild(itemSpan);
+      }
+      const msgSpan = document.createElement('span');
+      const lvl = entry.level || 'info';
+      if (lvl === 'warning') msgSpan.className = 'log-warn';
+      else if (lvl === 'error') msgSpan.className = 'log-err';
+      else if (lvl === 'success') msgSpan.className = 'log-success';
+      else if (lvl === 'command') msgSpan.className = 'log-cmd';
+      msgSpan.textContent = entry.message || line;
+      div.appendChild(msgSpan);
+    }
     frag.appendChild(div);
-  }
+  });
   log.appendChild(frag);
   // DOM 上限 1000 行（完整日志始终可通过复制 / 下载全量日志获取）
   while (log.childElementCount > 1000) log.removeChild(log.firstElementChild);
@@ -837,11 +933,16 @@ function pollLog() {
         const d = await r.json();
         // total < offset 说明开始了新一轮执行：清屏重计
         if (d.total < logOffset) { logOffset = 0; document.getElementById('log').textContent = ''; }
-        appendLogLines(d.lines);
+        appendLogLines(d.lines, d.entries);
         logOffset = d.total;
+        if (d.progress) {
+          if (STATE) STATE.progress = d.progress;
+          renderProgress(d.progress);
+        }
         await refreshStatus();
         if (!d.running) {
           stopPolling();
+          await loadRuns();
           await refreshReport();
           setRunning(false);
         }
@@ -856,13 +957,18 @@ function resetRunView() {
   logTruncated = 0;
   stopPolling();
   lastReportRun = null;
-  document.getElementById('report-wrap').innerHTML =
+  selectedRunId = '';
+  const body = document.getElementById('report-body');
+  if (body) body.innerHTML =
     '<div class="empty-report" style="border:none;border-radius:0">正在执行，结束后这里会显示完整验收报告。</div>';
+  document.getElementById('report-run-meta').textContent = '执行中…';
   document.getElementById('verdict-value').textContent = '执行中…';
   document.getElementById('verdict-value').style.color = '#0062c4';
   document.getElementById('verdict-reasons').innerHTML = '';
   document.getElementById('verdict-meta').textContent = '';
   document.getElementById('report-path').textContent = '';
+  renderProgress({running: true, overall: 0, fraction: 0, step: '准备开始', message: '',
+    elapsed_s: 0, current_item: '', current_index: 0, total_items: 0, items: []});
 }
 
 async function startRun(items) {
@@ -882,29 +988,102 @@ async function cancelRun() {
   toast('已请求停止当前任务…');
 }
 
+const STATUS_CN = {pending: '待执行', running: '进行中', passed: '通过', warning: '关注',
+  failed: '未通过', skipped: '跳过', canceled: '已取消'};
+
+function fmtElapsed(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  if (s < 60) return s + ' 秒';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' 分 ' + (s % 60) + ' 秒';
+  return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+}
+
+function renderProgress(p) {
+  const card = document.getElementById('progress-card');
+  if (!card) return;
+  if (!p || (!p.run_id && !p.running && !(p.items && p.items.length))) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+  const running = !!p.running;
+  const overall = Math.max(0, Math.min(1, Number(p.overall) || 0));
+  const pct = Math.round(overall * 100);
+  document.getElementById('progress-percent').textContent = pct + '%';
+  const fill = document.getElementById('progress-fill');
+  fill.style.width = Math.max(2, pct) + '%';
+  // 子进程心跳间隔约 10s：超过 3s 没变化时用流动条提示仍在运行，避免“卡死”观感
+  const now = Date.now();
+  const sig = `${p.updated_at || ''}|${p.fraction || 0}|${p.current_item || ''}|${p.message || ''}`;
+  if (renderProgress._sig !== sig) { renderProgress._sig = sig; renderProgress._ts = now; }
+  const stale = running && now - (renderProgress._ts || now) > 3000;
+  fill.classList.toggle('indeterminate', stale);
+  const items = p.items || [];
+  const current = items.find(it => it.key === p.current_item);
+  const selectedCount = items.filter(it => it.selected !== false).length;
+  const title = running
+    ? (current
+        ? `正在执行：${current.name}（第 ${p.current_index || 1}/${p.total_items || selectedCount || 1} 项）`
+        : '正在执行…')
+    : (p.step === '任务结束' ? '本次验收已结束' : '验收进度');
+  document.getElementById('progress-title').textContent = title;
+  document.getElementById('progress-step').textContent = p.step || p.message || '';
+  document.getElementById('progress-elapsed').textContent = '已用时 ' + fmtElapsed(p.elapsed_s || 0);
+  const doneCount = items.filter(it =>
+    it.selected !== false && ['passed', 'warning', 'failed', 'skipped'].includes(it.status)).length;
+  document.getElementById('progress-count').textContent =
+    selectedCount ? `已完成 ${doneCount}/${selectedCount} 项` : '';
+  document.getElementById('progress-hint').textContent =
+    stale ? '子进程运行中，等待下一条进度心跳…' : '';
+  const ordered = ORDER.map(k => items.find(it => it.key === k)).filter(Boolean);
+  document.getElementById('item-status-list').innerHTML = ordered.map(it => {
+    const st = it.status || 'pending';
+    const isCurrent = running && it.key === p.current_item;
+    const frac = Math.round((Number(it.fraction) || 0) * 100);
+    const pillCls = ['pending', 'running', 'passed', 'warning', 'failed', 'skipped'].includes(st) ? st : 'skipped';
+    const done = it.selected !== false && ['passed', 'warning', 'failed', 'skipped'].includes(st);
+    const summary = it.summary || (it.selected === false ? '未纳入本次范围' : '');
+    return `<div class="item-status ${isCurrent ? 'current' : ''}" data-key="${it.key}">
+      <div class="st-top"><span class="st-name">${escapeHtml(it.name || it.key)}</span>
+      <span class="pill ${pillCls}">${STATUS_CN[st] || st}</span></div>
+      <div class="st-sum">${escapeHtml(summary)}</div>
+      <div class="st-bar"><i style="width:${done ? 100 : Math.min(100, frac)}%"></i></div>
+    </div>`;
+  }).join('');
+}
+
 function setRunning(running) {
   document.getElementById('btn-run').disabled = running;
   document.getElementById('btn-cancel').style.display = running ? '' : 'none';
-  if (running) ORDER.forEach(k => {
+  const cur = STATE && STATE.progress && STATE.progress.current_item;
+  ORDER.forEach(k => {
     const el = document.getElementById('item-' + k);
-    if (el) el.classList.add('running');
-  });
-  else ORDER.forEach(k => {
-    const el = document.getElementById('item-' + k);
-    if (el) el.classList.remove('running');
+    if (!el) return;
+    el.classList.toggle('running', !!running && cur === k);
   });
 }
 
 async function refreshStatus() {
   const r = await fetch('/api/state'); STATE = await r.json();
   const rep = STATE.report || {};
+  const prog = STATE.progress || {};
+  renderProgress(prog);
   if (STATE.running) {
-    // 执行中：结论区保持“执行中…”，避免上一次报告的结论提前覆盖
-    document.getElementById('verdict-label').textContent = '验收结论';
-    document.getElementById('verdict-value').textContent = '执行中…';
+    // 执行中：结论区显示当前项与进度，不再只有一句“执行中…”
+    const items = prog.items || [];
+    const current = items.find(it => it.key === prog.current_item);
+    const pct = Math.round((Number(prog.overall) || 0) * 100);
+    document.getElementById('verdict-label').textContent = '验收进度';
+    document.getElementById('verdict-value').textContent = `执行中 ${pct}%`;
     document.getElementById('verdict-value').style.color = '#0062c4';
-    document.getElementById('verdict-reasons').innerHTML = '<li>正在执行，完成后自动更新结论与报告。</li>';
-    document.getElementById('verdict-meta').textContent = '';
+    document.getElementById('verdict-reasons').innerHTML =
+      `<li>当前测试项：${escapeHtml(current ? current.name : '准备中')}（${prog.current_index || 0}/${prog.total_items || 0}）</li>` +
+      `<li>当前步骤：${escapeHtml(prog.step || prog.message || '启动中…')}</li>` +
+      '<li>逐项状态见上方进度面板；完成后自动更新结论与报告。</li>';
+    document.getElementById('verdict-meta').textContent =
+      prog.started_at ? `任务 ${prog.run_id || ''} · 开始 ${prog.started_at}` : '';
+    setRunning(STATE.running);
     return;
   }
   if (rep.conclusion) {
@@ -918,36 +1097,81 @@ async function refreshStatus() {
       (rep.reasons || []).map(x => `<li>${x}</li>`).join('') || '<li>暂无</li>';
     document.getElementById('verdict-meta').textContent =
       `任务 ${rep.run_id || ''} · 开始 ${rep.started_at || ''}`;
+    const meta = document.getElementById('report-path');
+    if (meta && rep.output_dir) meta.textContent = '报告目录：' + rep.output_dir;
     // 结论对应的报告变化时同步刷新 iframe（结论与报告永远同源）
-    if (rep.run_id !== lastReportRun) refreshReport();
+    if (rep.run_id !== lastReportRun) {
+      selectedRunId = rep.run_id || selectedRunId;
+      refreshReport();
+    }
   }
   setRunning(STATE.running);
 }
 
 let lastReportRun = null;
-function refreshReport(manual) {
-  const rep = (STATE && STATE.report) || {};
-  const wrap = document.getElementById('report-wrap');
-  const hasFrame = !!document.getElementById('report-frame');
-  const url = rep.run_id ? `/api/report?run_id=${encodeURIComponent(rep.run_id)}` : '/api/report';
+let selectedRunId = '';
+let runsList = [];
 
+async function loadRuns() {
+  try {
+    const r = await fetch('/api/runs');
+    runsList = await r.json();
+  } catch (e) { runsList = []; }
+  const sel = document.getElementById('report-run-select');
+  if (!sel) return;
+  const fallback = selectedRunId || (STATE && STATE.report && STATE.report.run_id) || '';
+  if (!runsList.length) {
+    sel.innerHTML = '<option value="">暂无历史任务</option>';
+    document.getElementById('report-run-meta').textContent = '';
+    return;
+  }
+  if (!selectedRunId || !runsList.some(run => run.run_id === selectedRunId)) {
+    selectedRunId = fallback && runsList.some(run => run.run_id === fallback)
+      ? fallback : runsList[0].run_id;
+  }
+  sel.innerHTML = runsList.map(run =>
+    `<option value="${escapeHtml(run.run_id)}">${escapeHtml(run.run_id)} · ${escapeHtml(run.conclusion || '未完成')} · ${escapeHtml(run.started_at || '')}</option>`
+  ).join('');
+  sel.value = selectedRunId;
+  updateReportRunMeta();
+}
+
+function updateReportRunMeta() {
+  const meta = document.getElementById('report-run-meta');
+  if (!meta) return;
+  const run = runsList.find(item => item.run_id === selectedRunId);
+  meta.textContent = run
+    ? `开始 ${run.started_at || '—'} · ${run.mode === 'live' ? '实机' : '模拟'}`
+    : '';
+}
+
+function onReportRunChange() {
+  selectedRunId = val('report-run-select');
+  updateReportRunMeta();
+  refreshReport(true);
+}
+
+function refreshReport(manual) {
+  const rid = currentReportRunId();
+  const body = document.getElementById('report-body');
+  if (!body) return;
+  const url = rid ? `/api/report?run_id=${encodeURIComponent(rid)}` : '/api/report';
   fetch(url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(html => {
-    if (!hasFrame) {
-      wrap.innerHTML = '<iframe class="report-frame" id="report-frame" title="验收报告"></iframe>';
+    let frame = document.getElementById('report-frame');
+    if (!frame) {
+      body.innerHTML = '<iframe class="report-frame" id="report-frame" title="验收报告"></iframe>';
+      frame = document.getElementById('report-frame');
     }
-    const frame = document.getElementById('report-frame');
     // 仅在报告对应任务变化时重载，避免状态轮询期间反复闪烁
-    const runChanged = rep.run_id && rep.run_id !== lastReportRun;
+    const runChanged = rid && rid !== lastReportRun;
     if (!frame.srcdoc || runChanged || manual === true) {
       frame.srcdoc = html;
-      lastReportRun = rep.run_id || null;
+      lastReportRun = rid || null;
     }
-    const meta = document.getElementById('report-path');
-    if (meta && rep.output_dir) meta.textContent = '报告目录：' + rep.output_dir;
   }).catch(() => {
     if (manual) toast('尚未生成报告');
-    if (!hasFrame && !wrap.querySelector('.empty-report'))
-      wrap.innerHTML = '<div class="empty-report" style="border:none;border-radius:0">执行测试后，这里会显示完整验收报告。</div>';
+    if (!body.querySelector('iframe'))
+      body.innerHTML = '<div class="empty-report" style="border:none;border-radius:0">执行测试后，这里会显示完整验收报告。</div>';
   });
 }
 
@@ -959,7 +1183,7 @@ async function saveConfig() {
     r.ok ? `✅ 已保存：${d.saved}（下次启动可用 --config 复用）` : `❌ ${d.detail || '保存失败'}`;
 }
 
-initState().then(refreshReport);
+initState();
 </script>
 </body>
 </html>

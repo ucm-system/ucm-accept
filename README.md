@@ -11,19 +11,39 @@
 
 ## 快速上手（三形态完整操作指南）
 
-> 步骤由三轮现场级盲测校准（下载→安装→导入资源包→检测配置→连通性→测试配置→运行日志→结果查看→FAQ），站点首页按部署形态分页展示：
+> 步骤由三轮现场级盲测校准（下载→安装→导入资源包→检测配置→连通性→测试配置→运行日志→结果查看→FAQ），站点首页按部署形态分页展示（**默认首屏为服务器容器部署 + 浏览器访问**）：
 
+- **服务器容器部署 + 浏览器访问（推荐）**：`docker load` → 挂载运行 → 工作台浏览器操作（见 1.1）
 - **Windows 纯界面**（exe 双击 + GUI）：解压 → 导入资源包 → 填端点即可
-- **服务器 Docker + 浏览器**（远程工作台）：`docker load` → 挂载运行 → 工作台浏览器操作
 - **服务器 Docker 纯 CLI**（非交互）：`docker run` + `--items` 全 5 项非交互执行
 
-FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScope / HuggingFace，含具体文件清单与放置目录）、连不通六步排查、资源包哈希不一致、SLA 实测耗时预算、PDF 后备方案等。
+> **内存要求（重要）**：完整跑完五项验收（尤其高并发压测、SLA 与 AgentX 256K）建议执行机可用内存 **≥12GB（推荐 16GB）**。AgentX 256K 重建数据集实测峰值约 12.4GB，7GB 内存会 OOM。**内存低于 12GB 时，不要运行高并发（并发 ≥32）以及 AgentX 测试**，只跑低并发 perf / 多轮 / 精度小样本，或设置 `agent.force_smoke: true` 跑 smoke 冒烟；工具会在 AgentX 执行前自动预检内存并给出可读提示，同时按可用内存自动调低 `WEKA_PARALLEL_WORKERS`。
+
+FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScope / HuggingFace，含具体文件清单与放置目录）、内置 tokenizer 的 chat_template 说明、连不通六步排查、资源包哈希不一致、SLA 实测耗时预算、AgentX 内存不足/OOM、PDF 后备方案等。
 
 ---
 
 ## 1. 安装
 
-### 1.1 Windows
+### 1.1 容器部署 + 浏览器访问（推荐）
+
+服务器（Linux x86_64，Docker 20.10+）上一条命令起 GUI，工作台浏览器访问，服务器无需桌面环境：
+
+```bash
+docker load -i ucm-accept-1.2.0-amd64.tar.gz
+docker run --rm -it -p 8080:8080 \
+  -v /data/ucm-assets:/opt/ucm-accept/assets \
+  -v /data/ucm-outputs:/data/outputs \
+  ucm-accept:1.2.0 --gui --host 0.0.0.0 --port 8080
+```
+
+在浏览器访问 `http://<服务器IP>:8080`。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
+
+> **代理环境注意**：宿主设置了 `HTTP_PROXY/HTTPS_PROXY` 时，容器内验收会继承代理导致
+> 连本机 mock/内网服务失败（502/超时）。运行容器时显式清除：
+> `docker run ... -e HTTP_PROXY= -e HTTPS_PROXY= -e http_proxy= -e https_proxy=`
+
+### 1.2 Windows
 
 1. 解压 `ucm-accept-windows-x64.zip` 至任意目录（需保留 `_internal` 目录与 exe 同级）；
 2. 打开命令提示符，进入解压目录：
@@ -33,9 +53,9 @@ cd /d D:\ucm-accept
 ucm-accept.exe --gui
 ```
 
-浏览器将自动打开工具页面。
+浏览器将自动打开工具页面。**Windows 完整五项验收建议可用内存 ≥12GB（推荐 16GB）；内存不足时不要跑高并发与 AgentX 测试。**
 
-### 1.2 Linux
+### 1.3 Linux
 
 ```bash
 # deb 包（麒麟 V10 / Ubuntu / Debian）
@@ -50,21 +70,6 @@ tar -xzf ucm-accept-linux-amd64.tar.gz
 ```
 
 deb/rpm 安装后会在桌面创建「UCM 验收工具」入口，亦可直接执行 `ucm-accept --gui`。
-
-### 1.3 容器
-
-```bash
-docker load -i ucm-accept-1.2.0-amd64.tar
-docker run --rm -it -p 8080:8080 \
-  -v /data/ucm:/data \
-  ucm-accept:1.2.0 --gui --host 0.0.0.0 --port 8080
-```
-
-在浏览器访问 `http://<服务器IP>:8080`。去除 `--gui` 相关参数则进入 CLI 菜单模式。
-
-> **代理环境注意**：宿主设置了 `HTTP_PROXY/HTTPS_PROXY` 时，容器内验收会继承代理导致
-> 连本机 mock/内网服务失败（502/超时）。运行容器时显式清除：
-> `docker run ... -e HTTP_PROXY= -e HTTPS_PROXY= -e http_proxy= -e https_proxy=`
 
 ### 1.4 离线工具包（含全部依赖）
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.6.0 — 2026-12-21
+
+### Fixed
+
+- **内置 tokenizer 缺 chat_template（issue #8）**：17 个内置 tokenizer 中 DeepSeek-V4-Flash / V4-Pro
+  上游本身不带模板，Kimi-K3 / K3.1-Pro / K2.7-Code 还缺 `tokenization_kimi.py`、`tiktoken.model`
+  等自定义 tokenizer 辅助文件。`scripts/fetch_datasets.py` 构建时自动补同族官方模板并下载 Kimi
+  辅助文件；运行时对自定义 tokenizer 缺模板也会在运行目录生成兜底覆盖（不修改只读资产包）。
+- **资源包改用 xz 压缩**：`ucm-assets-*.tar.xz`（`XZ_OPT="-T0 -6"`），体积较 gzip 进一步缩小
+  （v1.5.9 gzip 包 1.42GB 未超 2GB）；导入端自动识别 `.tar.xz` / `.tar.gz` 并单遍流式解压。
+- **GUI 验收进度可见（issue #9）**：新增结构化进度（`/api/progress`、`/api/state.progress`）、
+  前端进度面板（当前测试项/步骤/总进度条/逐项状态卡片）、日志测试项前缀与着色；解析
+  EvalScope tqdm 心跳日志持续更新百分比（心跳间隔降到 10s），修正多场景多轮 overall 回跳。
+- **Agent 报告完整指标与原始产物链接（issue #10）**：解析并展示 `agentx_summary.json` 全部指标块
+  （延迟分位、TTFT/ITL、吞吐、token 统计、错误摘要）；`/api/runs/{run_id}/files/...` 安全提供
+  原始产物，报告注入 `<base>` 后 GUI 内链接不再 404；报告区支持切换历史 run；上下文显示
+  `654,848 (640K)` 格式。
+- **AgentX 内存预检与 OOM 处理（issue #11）**：执行前检测可用内存（Linux/cgroup/Windows），
+  低于 12GB 默认拒绝标准 256K 并给出可读提示；按可用内存自动设置 `WEKA_PARALLEL_WORKERS`
+  （低内存串行重建）；检测到 OOM 迹象后主动终止挂起子进程并给出明确失败原因。
+- **文档**：三份操作指南显著标注 Windows/低内存执行机的 12GB 内存要求与低内存时的测试范围；
+  站点首屏调整为「服务器容器部署 + 浏览器访问」；新增进度面板、Agent 配置、历史任务截图。
+
 ## 1.5.9 — 2026-12-10
 
 ### Fixed

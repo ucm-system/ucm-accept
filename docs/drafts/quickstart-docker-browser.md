@@ -1,4 +1,4 @@
-# 服务器 Docker + 浏览器验收操作指南
+# 服务器容器部署 + 浏览器访问验收操作指南
 
 ## 总览
 
@@ -6,13 +6,16 @@
 
 | 项目 | 要求 |
 |---|---|
-| 交付物 | `ucm-accept-{{VERSION}}-amd64.tar.gz`（Docker 离线镜像，`docker save` 的产物，用 `docker load` 导进服务器）、`ucm-assets-{{VERSION}}.tar.gz`（离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单）、`SHA256SUMS`（全部交付物的 SHA256 清单） |
+| 交付物 | `ucm-accept-{{VERSION}}-amd64.tar.gz`（Docker 离线镜像，`docker save` 的产物，用 `docker load` 导进服务器）、`ucm-assets-{{VERSION}}.tar.xz`（离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单）、`SHA256SUMS`（全部交付物的 SHA256 清单） |
 | 服务器 | Linux x86_64，Docker Engine 20.10+。要在容器里用 `host.docker.internal` 就必须 20.10+，见第六步 |
-| 磁盘 | 至少留 12GB：镜像 tar 约 900MB、导入后的镜像约 876MB、资源包 tar 约 2GB、解压后约 7.2GB、agent 项还会往资源包里写约 600MB 派生缓存，再加上报告输出 |
+| 内存 | **完整五项（尤其高并发压测与 AgentX 256K）建议服务器可用内存 ≥12GB（推荐 16GB）**；AgentX 256K 重建数据集实测峰值约 12.4GB，7GB 内存会 OOM。内存不足时不要跑高并发（并发 ≥32）与 AgentX，只跑低并发 perf / 多轮 / 精度小样本，或启用 `agent.force_smoke: true` 跑 smoke |
+| 磁盘 | 至少留 12GB：镜像 tar 约 900MB、导入后的镜像约 876MB、资源包 tar.xz 约 1GB、解压后约 7.2GB、agent 项还会往资源包里写约 600MB 派生缓存，再加上报告输出 |
 | 网络 | 服务器能连到被测推理服务；能访问 GitHub Release，直连不稳就挂 ghfast.top 代理镜像 |
 | 工作台 | 任意浏览器，能访问服务器的 8080 端口 |
 | 挂载目录权限 | 容器里跑的不是 root，是 uid=999 的 ucm 用户。Linux 上挂进去的两个目录必须让 999 能读写，否则容器一启动就抛 PermissionError。用 Docker Desktop（Windows/macOS）时 bind mount 没有这个限制 |
 | 预计耗时 | 准备阶段是下载和解压两个大文件（资源包解压后约 7.2GB），起容器是一条命令。执行时长取决于勾了几项：SLA 那一项实测跑了 71 分钟，排期不按文档里写的 8 分钟算 |
+
+> **内存不足时的操作建议**：在低内存服务器或 Windows 工作机上，先只勾选低并发 perf（例如并发 8/16，不要选 32 以上）和精度小样本；**不要勾选 AgentX 与 SLA 高并发**。工具会在 AgentX 执行前自动检查可用内存，低于 12GB 时给出可读提示并拒绝标准 256K 运行；也可在配置里设置 `agent.force_smoke: true` 只跑 smoke 冒烟，并按可用内存自动调低 `WEKA_PARALLEL_WORKERS`。
 
 连接关系：
 
@@ -48,7 +51,7 @@
 | 文件 | 干什么用 |
 |---|---|
 | `ucm-accept-{{VERSION}}-amd64.tar.gz` | Docker 离线镜像（`docker save` 的产物，用 `docker load` 导进服务器） |
-| `ucm-assets-{{VERSION}}.tar.gz` | 离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单 |
+| `ucm-assets-{{VERSION}}.tar.xz` | 离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单 |
 | `SHA256SUMS` | 全部交付物的 SHA256 清单 |
 
 文件名以 Release 页上实际显示的为准。
@@ -59,7 +62,7 @@
 
 ```bash
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 ```
 
@@ -67,11 +70,11 @@ wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA
 
 ```bash
 wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 
 # 习惯 curl 的话，等价写法
-curl -L -O https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+curl -L -O https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 ```
 
 ghfast.top 是第三方公共加速代理，只帮你把下载提速。文件对不对一律看 SHA256，走代理下的文件也一样得过 1.3 的校验才能用。
@@ -87,7 +90,7 @@ grep -E 'ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.gz' 
 或者自己算一遍，再跟清单里那一行对：
 
 ```bash
-sha256sum ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.gz
+sha256sum ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.xz
 ```
 
 看到两行 `OK` 才往下走。只要有一行 `FAILED` 就先停手，多半是下载截断了，处理办法见 Q3。
@@ -127,7 +130,7 @@ docker run --rm ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --version
 sudo mkdir -p /data/ucm-assets /data/ucm-outputs
 
 # tar 包的顶层就是 assets 根（manifest.json / tokenizers/ / datasets/ ...），直接解进挂载目录，别多套一层
-sudo tar -xzf ucm-assets-{{VERSION}}.tar.gz -C /data/ucm-assets
+sudo tar -xJf ucm-assets-{{VERSION}}.tar.xz -C /data/ucm-assets
 
 # 容器里是 uid 999，Linux 上这一步不能省
 sudo chown -R 999:999 /data/ucm-assets /data/ucm-outputs
@@ -239,7 +242,7 @@ N 大概六百多，确切数字跟着包版本走，两行的具体内容也跟
 
 <!--FIG:assets-status-->
 
-同一个面板里还能直接填 tar.gz 的路径，让工具自己解压加校验。这套方案是挂载，所以这一步不用点，知道有这个入口就行。
+同一个面板里还能直接填 tar.xz / tar.gz 的路径，让工具自己解压加校验。这套方案是挂载，所以这一步不用点，知道有这个入口就行。
 
 <!--FIG:assets-import-->
 
@@ -324,7 +327,7 @@ GUI 顶部「验收范围」里是这五项，默认勾三个（对应配置 `ru
 | 多轮对话 multiturn | ✓ 已勾 | 4 个场景：ShareGPT 中文 + 英文、SWE-smith 预构建、Trie 轨迹回放 |
 | 精度测试 accuracy | ✓ 已勾 | 默认全量（不设 limit），4 个数据集各跑 2 遍验证一致性 |
 | SLA 自动调优 | ☐ 要手动勾 | EvalScope 原生的 `--sla-auto-tune`；阈值默认 avg_ttft ≤ 30s、avg_tpot ≤ 50ms。耗时可能远超预估（Q4），排好窗口再勾 |
-| Agent 场景（AgentX） | ☐ 要手动勾 | 256K 长会话压测，持续 15 分钟负载；要求服务 `max_model_len` ≥ 256K |
+| Agent 场景（AgentX） | ☐ 要手动勾 | 256K 长会话压测，持续 15 分钟负载；要求服务 `max_model_len` ≥ 256K。**需要执行机可用内存 ≥12GB（推荐 16GB）；内存不足时不要运行该项，或启用 `agent.force_smoke: true` 跑 smoke** |
 
 ### 7.2 「测试配置」面板
 
@@ -336,15 +339,20 @@ GUI 顶部「验收范围」里是这五项，默认勾三个（对应配置 `ru
 
 - 改完可以「保存到配置文件」，下次用 `--config` 直接复用；也能「导出 / 导入」把口径搬到另一套环境；
 - API Key 不落盘，填了只在这次会话里有效；
-- 时间实在紧张，可以临时停选某个精度数据集（比如只跑数学 + 工具调用），但正式验收的口径以全量为准，报告里也会照实标出来。
+- 时间实在紧张，可以临时停选某个精度数据集（比如只跑数学 + 工具调用），但正式验收的口径以全量为准，报告里也会照实标出来；
+- 内存有限时：降低并发梯度（不要超过 32），不要勾选 AgentX；Agent 面板内也会直接提示内存要求。
+
+<!--FIG:agent-config-->
 
 ## 第八步：开跑，盯 GUI 日志和 run.log
 
 点了执行之后有两个通道可以看进度，两个等价，可以一起开着。
 
+<!--FIG:progress-->
+
 <!--FIG:running-->
 
-1. GUI 日志面板：执行页上实时滚动 EvalScope 的日志摘要和进度条。页面关掉不影响执行，测试在容器里继续跑，结果照常落盘，重开页面会自动加载最新状态。
+1. GUI 进度面板与日志面板：执行页顶部显示当前测试项（第几项 / 共几项）、当前步骤（第几组 · 并发多少、精度第几轮 · 哪个数据集等）、总进度条与百分比、已用时，并用卡片逐项显示「待执行 / 进行中 / 通过 / 关注 / 未通过」；长压测子进程运行期间进度会按 EvalScope 心跳日志持续刷新。日志区实时滚动 EvalScope 的日志摘要，每行带 `[perf]` / `[multiturn]` / `[sla]` / `[accuracy]` / `[agent]` 前缀。页面关掉不影响执行，测试在容器里继续跑，结果照常落盘，重开页面会自动加载最新状态。
 2. 服务器上的 run.log：每次执行一个独立目录，路径规律是 `<输出目录>/runs/<任务号>/run.log`。
 
 ```bash
@@ -381,9 +389,13 @@ tail -f /data/ucm-outputs/runs/$(ls -t /data/ucm-outputs/runs | head -1)/run.log
 
 <!--FIG:result-->
 
-GUI 里预览。执行结束页的「验收报告」区域能实时预览，点「下载完整 HTML 报告」保存。
+GUI 里预览。执行结束页的「验收报告」区域会自动加载本次报告，点「导出 HTML」/「导出 JSON」保存；顶部「查看任务」下拉可切换到输出目录里的任意历史任务（例如之前单独跑过的 Agent），切换后预览与导出都对应所选任务。
+
+<!--FIG:report-history-->
 
 <!--FIG:report-->
+
+报告里的「原始数据与复核」链接（`ucm_agent.json`、`agentx_summary.json`、`profile_export_aiperf.csv` 等）在 GUI 内点击即可直接打开；Agent 报告会展示 `agentx_summary.json` 的完整指标表（延迟分位、TTFT/ITL、吞吐、token 统计与错误摘要），可用上下文同时显示原始数值与 K 格式。
 
 报告区还有个「打包下载」，把报告和 EvalScope 原始产物打成一个 zip 带走，比一个个 scp 省事。
 
@@ -432,8 +444,10 @@ tokenizer_config.json
 special_tokens_map.json
 vocab.json / merges.txt         # 慢速 tokenizer 的两个来源文件，有 tokenizer.json 时通常用不上
 generation_config.json
-chat_template.jinja             # 对话模板，新版模型常拆成独立文件，缺了会影响多轮场景
+chat_template.jinja             # 对话模板，新版模型常拆成独立文件；缺失时工具会自动补充同族官方模板
 ```
+
+> **chat_template 与 Kimi 辅助文件**：当前资源包已为内置 tokenizer 补齐 `chat_template`（部分模型上游本身不带模板，构建时已按同族官方模板补好；运行时若自定义 tokenizer 缺模板，工具也会在运行目录自动兜底，不修改只读资产包）。Kimi-K3 / K3.1-Pro / K2.7-Code 使用自定义 TikTokenTokenizer，除 `tokenizer_config.json` 外还需 `tokenization_kimi.py`、`tiktoken.model`；K3 系还需 `encoding_k3.py`，K2.7-Code 需 `tool_declaration_ts.py`，从模型仓库下载时请一并拷贝。
 
 来源一，从别的机器拷。任何跑过同款模型的机器都行：推理服务那台、vLLM 的缓存目录 `~/.cache/huggingface/hub/models--*--*/snapshots/*/`、ModelScope 缓存，把整个目录拷过来就完事，不用联网。
 
@@ -504,7 +518,7 @@ docker exec ucm-accept-gui python -c \
 
 处理：按这个顺序查。
 
-1. 下载截断（最常见）。先核对文件字节数跟 Release 页标的对不对得上；`sha256sum -c` 定位到不一致的文件后，整文件重新下载再校验，校验过了再解压。对 tar.gz 做断点续传（`wget -c`）时，如果中断发生在校验之前、源站又不支持 Range，产物可能静默损坏，大文件建议一次下完马上校验。
+1. 下载截断（最常见）。先核对文件字节数跟 Release 页标的对不对得上；`sha256sum -c` 定位到不一致的文件后，整文件重新下载再校验，校验过了再解压。对 tar.xz 做断点续传（`wget -c`）时，如果中断发生在校验之前、源站又不支持 Range，产物可能静默损坏，大文件建议一次下完马上校验。
 2. 就地改过包里的文件。任何对包内文件的修改（哪怕是手工编辑 `dataset_infos.json` 这种看起来像修复的操作）都会破坏 manifest 的 SHA256，doctor 会对每个被改的文件报 `✗ 哈希不一致`，这是预期行为。生产上的修复必须走构建链重新出包，别手工改包。
 3. 解压不完整或者磁盘满了。`du -sh /data/ucm-assets` 对一下 Release 页标注的解压后大小（约 7.2GB）。
 

@@ -340,18 +340,37 @@ class AgentDetail:
     submission_valid: bool | None = None
     notes: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    # EvalScope agentx_summary.json 的完整指标块（unit/avg/p50/p90/p99/min/max…）、
+    # 错误摘要与运行元信息（issue #10：报告展示完整指标，不再只留 5 个摘要字段）
+    metric_blocks: dict[str, Any] = field(default_factory=dict)
+    error_summary: list[Any] = field(default_factory=list)
+    run_meta: dict[str, Any] = field(default_factory=dict)
     output_dir: str = ""
 
     @property
     def context_label(self) -> str:
         if self.context_detected is None:
             return "未知"
-        if self.context_detected >= 1024:
-            return f"{self.context_detected / 1024:.0f}K"
-        return str(self.context_detected)
+        value = int(self.context_detected)
+        if value >= 1024 * 1024:
+            return f"{value / (1024 * 1024):.1f}M"
+        if value >= 1024:
+            return f"{value / 1024:.0f}K"
+        return str(value)
+
+    @property
+    def context_display(self) -> str:
+        """报告展示：原始值 + 可读格式，如 ``654,848 (640K)``。"""
+        if self.context_detected is None:
+            return "未知"
+        return f"{int(self.context_detected):,} ({self.context_label})"
 
     def to_dict(self) -> dict[str, Any]:
-        return to_jsonable(self)
+        data = to_jsonable(self)
+        # dataclass 的 property 不会自动进 asdict，这里显式补上，报告/前端才能拿到
+        data["context_label"] = self.context_label
+        data["context_display"] = self.context_display
+        return data
 
 
 @dataclass

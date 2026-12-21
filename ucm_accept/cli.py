@@ -168,6 +168,11 @@ def _progress_printer():
             print(RED(f"  ✗ {event.message}"))
         elif event.level == "command":
             print(DIM(f"  {prefix} {shorten(event.message, 180)}"))
+        elif event.level == "progress":
+            # 子进程心跳进度：按 5% 步进刷新，不刷屏
+            if event.fraction - last_shown["fraction"] >= 0.05 or event.fraction >= 1.0:
+                last_shown["fraction"] = event.fraction
+                print(DIM(f"  {prefix} {shorten(event.step or event.message, 160)}"))
         else:
             if event.fraction - last_shown["fraction"] >= 0.2 or event.fraction >= 1.0:
                 last_shown["fraction"] = event.fraction
@@ -656,7 +661,7 @@ def _print_pack_summary(summary: dict) -> None:
 
 
 def _import_asset_pack(service: AcceptanceService) -> None:
-    raw = _prompt("资源包路径（tar.gz / part-00 分卷 / 已解压目录）", "")
+    raw = _prompt("资源包路径（tar.xz / tar.gz / part-00 分卷 / 已解压目录）", "")
     if not raw:
         return
 
@@ -700,7 +705,7 @@ def _assets_menu(service: AcceptanceService) -> None:
             toks = builtin_tokenizers(hub)
             head = "、".join(toks[:4]) + ("…" if len(toks) > 4 else "")
             print(f" 内置 tokenizer：{len(toks)} 个" + (f"（{head}）" if toks else ""))
-        print(" [1] 导入资源包（tar.gz / part-00 分卷 / 目录）")
+        print(" [1] 导入资源包（tar.xz / tar.gz / part-00 分卷 / 目录）")
         print(" [2] 刷新状态与校验")
         print(" [3] 设置 Tokenizer（内置列表 / 自定义）")
         print(" [B] 返回")

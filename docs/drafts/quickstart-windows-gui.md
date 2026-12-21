@@ -6,9 +6,17 @@
 
 | 项目 | 内容 |
 |------|------|
-| 交付物 | 工具包 `ucm-accept-windows-x64-v{{VERSION}}.zip`；离线资源包 `ucm-assets-{{VERSION}}.tar.gz` |
+| 交付物 | 工具包 `ucm-accept-windows-x64-v{{VERSION}}.zip`；离线资源包 `ucm-assets-{{VERSION}}.tar.xz` |
 | 前置条件 | Windows 10/11 x64 工作机，不需要管理员权限；任意可写解压目录；被测服务地址 `http://<IP>:<端口>/v1`；被测模型名，与服务的 `--served-model-name` 逐字一致，区分大小写；服务开鉴权时的 API Key；工具包与资源包同为 v{{VERSION}} |
+| 内存要求 | **完整跑完五项验收（含高并发压测、SLA、AgentX 256K）建议可用内存 ≥12GB（推荐 16GB）**。AgentX 256K 实测峰值约 12.4GB，7GB 内存会 OOM。**内存低于 12GB 时不要运行高并发（并发 ≥32）以及 AgentX 测试**，只跑低并发 perf / 多轮 / 精度小样本，或启用 `agent.force_smoke: true` 跑 smoke |
 | 预计耗时 | 五项全跑 2~2.5 小时；含导包、排查连通性、写结论，排期约 3 小时 |
+
+> **内存不足怎么办（重要）**
+>
+> - 完整验收（尤其高并发 perf、SLA 与 AgentX）需要约 12GB 以上可用内存；Windows 本身和后台程序也占内存，建议 16GB 机器。
+> - 内存较低时：**不要勾选 AgentX，也不要把并发调到 32 以上**；只跑低并发 perf（并发 8/16）、多轮对话和精度小样本。
+> - 工具执行 AgentX 前会自动检查可用内存并给出明确提示，低于阈值会拒绝标准 256K 运行（可用 `agent.memory.enforce: false` 仅告警）；同时按可用内存自动调低 `WEKA_PARALLEL_WORKERS`（低内存时串行重建）。
+> - 只想验证 Agent 流程可设置 `agent.force_smoke: true` 跑 smoke 冒烟（指标不作为验收结论）。
 
 前置条件补充：
 
@@ -39,8 +47,8 @@
 | 文件 | 内容 | 是否必需 |
 |------|------|----------|
 | `ucm-accept-windows-x64-v{{VERSION}}.zip` | 验收工具本体，解压后是 exe 加一个 `_internal` 依赖目录 | 必需 |
-| `ucm-assets-{{VERSION}}.tar.gz` | 离线资源包，单文件整包，内含 tokenizer、精度数据集缓存、多轮预设、AgentX 轨迹，约 7 GiB | 必需，离线与内网验收必带 |
-| `ucm-assets-{{VERSION}}.tar.gz.sha256` | 资源包单独的校验文件，一行哈希 | 可选，有 `SHA256SUMS` 时不用下 |
+| `ucm-assets-{{VERSION}}.tar.xz` | 离线资源包（xz 压缩），单文件整包，内含 tokenizer、精度数据集缓存、多轮预设、AgentX 轨迹；下载约 1 GiB 左右，解压后约 7 GiB | 必需，离线与内网验收必带 |
+| `ucm-assets-{{VERSION}}.tar.xz.sha256` | 资源包单独的校验文件，一行哈希 | 可选，有 `SHA256SUMS` 时不用下 |
 | `SHA256SUMS` | 全部产物的 SHA256 清单，文本文件，约 17 个文件，含 Linux deb/rpm、Docker 镜像等其他平台产物 | 建议下，校验要用 |
 
 资源包是单文件整包。历史版本包体超过 2 GiB 阈值会分卷，当前版本不分卷。没有也不需要 `part-00` / `part-01`，不用 `copy /b` 合并。手上是历史分卷版本时，GUI 导入自动合并，不用手工处理。
@@ -54,9 +62,9 @@ GitHub 直连中断或只有几十 KB/s 时，按顺序处理：
 
 ```
 原始直链：
-https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 加速链接：
-https://ghfast.top/https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.gz
+https://ghfast.top/https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
 ```
 
 3. 内网有统一下载代理或网关时，走内部渠道取离线交付包，并索取对应校验值。
@@ -73,7 +81,7 @@ Get-Content .\SHA256SUMS
 
 # 本地文件哈希
 Get-FileHash .\ucm-accept-windows-x64-v{{VERSION}}.zip -Algorithm SHA256
-Get-FileHash .\ucm-assets-{{VERSION}}.tar.gz -Algorithm SHA256
+Get-FileHash .\ucm-assets-{{VERSION}}.tar.xz -Algorithm SHA256
 ```
 
 把输出的 `Hash` 与清单中对应文件名的哈希逐字符比对。PowerShell 输出大写，清单小写，忽略大小写比较。
@@ -95,8 +103,8 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 结果判读：
 
 - 全部 `MATCH`：校验通过，继续第三步。
-- 出现 `MISMATCH`：文件下载损坏，删掉重新下。7 GiB 大文件直连中断最常见。
-- 没下 `SHA256SUMS`：用 `ucm-assets-{{VERSION}}.tar.gz.sha256` 单独核对资源包。
+- 出现 `MISMATCH`：文件下载损坏，删掉重新下。约 1 GiB 的资源包直连中断最常见。
+- 没下 `SHA256SUMS`：用 `ucm-assets-{{VERSION}}.tar.xz.sha256` 单独核对资源包。
 
 ## 第三步：解压并启动浏览器 GUI
 
@@ -155,16 +163,16 @@ UCM 验收工具已启动：http://127.0.0.1:64167
 
 <!--FIG:assets-status-->
 
-2. 在路径输入框填资源包 tar.gz 的完整路径。从资源管理器把文件拖进输入框最省事，例如：
+2. 在路径输入框填资源包 tar.xz 的完整路径。从资源管理器把文件拖进输入框最省事，例如：
 
 ```
-D:\交付\ucm-assets-{{VERSION}}.tar.gz
+D:\交付\ucm-assets-{{VERSION}}.tar.xz
 ```
 
 3. 点「导入并校验」。导入是后台任务，可离开页面，回来再看进度。分两个阶段：
    - 阶段一解压：逐文件解压，约 890 项，进度可见。
    - 阶段二校验：按 manifest 逐文件算 SHA256，600 多项，随包版本 604 / 612 不等。
-   - 全程约 3 分钟：7 GiB 实测 2m50s~3m40s，机械硬盘更慢。
+   - 全程约 3 分钟：解压后约 7 GiB，实测 2m50s~3m40s，机械硬盘更慢。
 
 <!--FIG:assets-import-->
 
@@ -286,17 +294,21 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 - multiturn：默认勾「日常对话（中文）」，ShareGPT 中文，12 组会话，轮次随数据集。另有英文、Agentic 代码修复（256 条）、Trie 轨迹回放三个可选场景。
 - SLA：搜索区间 2→256 并发，输入 64K / 输出 512，命中率 90%；达标阈值 avg TTFT ≤ 30s 且 avg TPOT ≤ 50ms。结论形如「256 并发未达标；建议并发 95」。
 - accuracy：4 个数据集全选，基础问答 GPQA、数学推理 GSM8K、长文本 LongBench-v2、工具调用 General-FC，各跑 2 遍比对一致性。「每项样本数」留空为全量。
-- agent：数据集 AgentX-claudecode，目标上下文 262144，时长 15 分钟，并发 4。
+- agent：数据集 AgentX-claudecode，目标上下文 262144，时长 15 分钟，并发 4。**需要执行机可用内存 ≥12GB（推荐 16GB）；内存不足时不要运行该项，或启用 `agent.force_smoke: true` 跑 smoke。**
+
+<!--FIG:agent-config-->
 
 配置留存：点「保存到配置文件」持久化，API Key 不写入。下次启动用 `ucm-accept.exe --gui --config <路径>` 复用。
 
 ## 第八步：执行测试并查看日志
 
-在「验收执行」区勾好范围，点「执行所选测试项」，或点单项卡片上的「运行」。执行中页面顶部有总体百分比进度，每项测试有独立进度条。
+在「验收执行」区勾好范围，点「执行所选测试项」，或点单项卡片上的「运行」。执行中页面顶部出现**进度面板**：显示当前正在执行的测试项（第几项 / 共几项）、当前步骤（如第几组 · 并发多少、精度第几轮 · 哪个数据集、多轮哪个场景）、总体进度条与百分比、已用时；下面用卡片逐项展示「待执行 / 进行中 / 通过 / 关注 / 未通过」状态。长压测子进程运行期间，进度条会按 EvalScope 心跳日志持续更新，不会一直停在起始百分比。
+
+<!--FIG:progress-->
 
 <!--FIG:running-->
 
-日志区实时滚动，显示每个 EvalScope 原始命令行（可审计、可复现）、每档并发的探测结果、每个数据集的进度。
+日志区实时滚动，显示每个 EvalScope 原始命令行（可审计、可复现）、每档并发的探测结果、每个数据集的进度；每行日志带 `[perf]` / `[multiturn]` / `[sla]` / `[accuracy]` / `[agent]` 测试项前缀，方便区分当前输出属于哪一项。
 
 执行中的操作边界：
 
@@ -312,9 +324,13 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 
 ## 第九步：查看报告、打包与对比
 
-报告区点「查看最新报告」在页面内预览，点「导出 HTML」或「导出 JSON」存副本。
+执行完成后报告区自动加载本次报告，页面内直接预览；点「导出 HTML」或「导出 JSON」存副本。报告区顶部「查看任务」下拉可以切换到输出目录里的任意历史任务（例如之前单独跑过的 Agent 或 perf），切换后预览与导出都对应所选任务。
+
+<!--FIG:report-history-->
 
 <!--FIG:report-->
+
+报告里的「原始数据与复核」链接（`ucm_agent.json`、`agentx_summary.json`、`profile_export_aiperf.csv` 等）在 GUI 内点击即可直接打开，不需要先打包下载；Agent 报告会展示 `agentx_summary.json` 的完整指标表（延迟分位、TTFT/ITL、吞吐、token 统计与错误摘要），可用上下文同时显示原始数值与 K 格式。
 
 点「打包下载」，生成并下载 `ucm-accept-run-<任务号>.zip`，约 27 MB / 58 个文件，内含 report / summary / items / EvalScope 全部原始产物。归档这一个 zip 即完整留痕。旧版本该按钮点击无响应，当前版本已修复。
 
@@ -401,8 +417,11 @@ perf 两组口径：perf 默认跑两组压测口径，每组独立跑一遍 Eva
 | `tokenizer.json` | 必需 |
 | `tokenizer_config.json` | 必需 |
 | `special_tokens_map.json` | 必需 |
+| `chat_template.jinja` | 建议一并拷贝；缺失时工具会在运行目录自动补充同族官方模板（DeepSeek / GLM / Qwen / Kimi / MiniMax），不影响 perf / 多轮 / SLA 的 token 计数 |
 | `vocab.json` | Qwen 系（Qwen2.5 / Qwen3）需要 |
 | `merges.txt` | Qwen 系需要 |
+
+> **Kimi 系列特别说明**：Kimi-K3 / K3.1-Pro / K2.7-Code 使用自定义 TikTokenTokenizer，除 `tokenizer_config.json` 外还需要 `tokenization_kimi.py`、`tiktoken.model`；K3 系还需要 `encoding_k3.py`，K2.7-Code 需要 `tool_declaration_ts.py`。从模型仓库下载时请一并拷贝这些文件，否则 AutoTokenizer 无法加载。
 
 - 传回 Windows 工作机，放进 `<assets>\tokenizers\<被测模型名>\`。目录不存在就新建。
 
@@ -463,8 +482,8 @@ Windows 10/11 自带 `curl.exe`，直接在命令提示符里用。六步做完�
 
 | 现象 | 原因 | 处理 |
 |------|------|------|
-| 点导入提示 `路径不存在：<路径>` | 路径写错、用了中文引号、文件被挪走 | 从资源管理器把 tar.gz 拖进输入框再导入 |
-| 下载链接 404，提示去找 `part-00` 分卷 | 按旧文档找分卷文件 | 分卷已废弃，下载单文件整包 `ucm-assets-*.tar.gz` |
+| 点导入提示 `路径不存在：<路径>` | 路径写错、用了中文引号、文件被挪走 | 从资源管理器把 tar.xz 拖进输入框再导入 |
+| 下载链接 404，提示去找 `part-00` 分卷 | 按旧文档找分卷文件 | 当前资源包为单文件整包 `ucm-assets-*.tar.xz`；只有历史超大包才分卷，若看到 `part-00` 则先全部下齐放同一目录再导入 |
 | 解压阶段报错或 SHA256 校验不一致 | 下载不完整，大文件直连中断最常见 | 删掉重新下载，重做第二步哈希校验再导入，不跳过校验继续用 |
 | 校验提示个别文件哈希不符 | 资产包与工具版本不匹配，或包损坏 | 核对工具和资源包同为 v{{VERSION}}，换官方 Release 包 |
 | 提示「已有资源包导入任务正在进行」 | 上一次导入还在后台跑 | 等它完成，或刷新页面看进度 |
@@ -475,11 +494,21 @@ Windows 10/11 自带 `curl.exe`，直接在命令提示符里用。六步做完�
 原因：打包版已内置 aiperf，内嵌 0.12.0。出现该状态说明 exe 包不完整，文件缺失或解压时被砍掉。
 处理：重新完整解压官方 zip，确认 `_internal` 目录完整，再跑一次 doctor 确认。Agent 项失败不影响其他四项的执行和报告，批量总结论会如实判「不通过」。
 
-### Q7：AgentX 项 6 秒即失败
+### Q7：AgentX 项失败、OOM 或长时间卡住
 
-现象：Agent 项压测未开始，6 秒就失败，日志在 `runs\<任务号>\evalscope\agent\` 和 `agentx_summary.json`。
-原因：引擎场景名非法，15 分钟压测从未开始。
-处理：合同要求 Agent 项的现场，先单项试跑约 3 分钟确认当前包没问题，再排进正式验收。失败不影响其余四项，结论如实标注。
+现象：Agent 项在数据集重建阶段失败/卡住，日志出现 `WekaTraceLoader: spawning ... worker process(es)`、`MemoryError`、`out of memory` 或退出码 137；或工具直接提示「可用内存 X GB 低于 AgentX 256K 建议的 12 GB」。
+
+原因：AgentX 256K 会把全部 traces 读入内存再重建，实测峰值约 12.4GB；可用内存 7GB 的执行机会 OOM，worker 被杀后主进程可能挂起。
+
+处理：
+
+1. 确保执行机可用内存 **≥12GB（推荐 16GB）**，关闭浏览器/IDE/其他大内存程序后重试。
+2. 内存较低时**不要运行 AgentX 与高并发测试**，只跑低并发 perf / 多轮 / 精度小样本。
+3. 降低资源占用：设置 `agent.weka_parallel_workers: 1`（串行重建，最省内存；`auto` 也会按可用内存自动降档），并降低 `agent.parallel`。
+4. 只验证流程时设置 `agent.force_smoke: true` 跑 smoke 模式（不作为验收结论）。
+5. 当前版本在检测到 OOM 迹象后会主动终止挂起的子进程并给出可读失败原因，不会无限等待。
+
+另：旧包曾出现 AgentX 场景名非法导致 6 秒即失败，当前版本已修复；失败不影响其余四项，结论如实标注。
 
 ### Q8：导出 PDF 报错
 

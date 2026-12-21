@@ -2,8 +2,7 @@
 
 CLI（[P] 资产包）与 GUI（齿轮面板「离线资产包」）共用，Windows / Linux 行为一致。
 导入全程通过 progress 回调上报阶段与进度（GUI 后台任务轮询 / CLI 实时打印）；
-重复导入同一 tar.gz 自动跳过解压直接校验。
-"""
+重复导入同一压缩包自动跳过解压直接校验。支持 tar.xz（推荐，体积更小）与 tar.gz。"""
 
 from __future__ import annotations
 
@@ -19,6 +18,7 @@ from typing import Any
 from .assets import builtin_tokenizers, verify_manifest
 
 PART_SUFFIX = ".part-"
+PACK_SUFFIXES = (".tar.xz", ".txz", ".tar.gz", ".tgz")
 
 
 def default_extract_dir() -> Path:
@@ -137,17 +137,23 @@ def _verify_tar_member(member: tarfile.TarInfo, dest: Path) -> None:
 
 
 def safe_extract(tar_path: Path, dest: Path, progress: ProgressFn = _noop_progress) -> Path:
-    """解压 tar.gz 到 dest（拒绝压缩包内路径越界），返回解压根目录。"""
+    """解压压缩包（tar.xz / tar.gz / tgz）到 dest（拒绝压缩包内路径越界），返回解压根目录。
+
+    用流式模式 ``r|*`` 单遍解压：xz 二次扫描（getmembers + extract）会把 7GB 资源包
+    的解压时间翻倍，流式解压只需一遍；同时自动识别 xz / gzip / bz2。
+    """
     dest = dest.resolve()
-    with tarfile.open(tar_path, "r:gz") as tar:
-        members = tar.getmembers()
-        total = max(len(members), 1)
-        progress("extract", f"开始解压 {len(members)} 个文件到 {dest}")
-        for index, member in enumerate(members, 1):
+    dest.mkdir(parents=True, exist_ok=True)
+    progress("extract", f"开始解压到 {dest}")
+    count = 0
+    with tarfile.open(tar_path, "r|*") as tar:
+        for member in tar:
             _verify_tar_member(member, dest)
             tar.extract(member, dest)
-            if index % _EXTRACT_REPORT_STEP == 0 or index == len(members):
-                progress("extract", f"解压进度 {index}/{len(members)}（{index * 100 // total}%）")
+            count += 1
+            if count % _EXTRACT_REPORT_STEP == 0:
+                progress("extract", f"解压进度：已解压 {count} 个文件…")
+    progress("extract", f"解压进度 100%（共 {count} 个文件）")
     return dest
 
 
@@ -196,7 +202,8 @@ def import_asset_pack(
 ) -> dict[str, Any]:
     """按路径导入资产包并写入 ``app.assets_dir``（仅校验通过时生效）。
 
-    支持三种输入：已解压目录 / ``tar.gz`` / ``part-00`` 分卷（自动合并同目录分卷）。
+    支持三种输入：已解压目录 / 压缩包（``tar.xz`` / ``tar.gz`` / ``tgz``）/
+    ``part-00`` 分卷（自动合并同目录分卷）。
     返回 ``{"hub", "total", "problems", "summary", "reused"}``；problems 非空表示校验
     未通过。progress(stage, message) 依次上报 merge / extract / verify 阶段。
     """
@@ -209,10 +216,10 @@ def import_asset_pack(
         return _import_from_tar(config, merged, progress)
     if source.is_dir():
         hub = source
-    elif source.is_file() and source.name.endswith((".tar.gz", ".tgz")):
+    elif source.is_file() and source.name.endswith(PACK_SUFFIXES):
         return _import_from_tar(config, source, progress)
     else:
-        raise ValueError("不支持的类型：请提供 tar.gz / part-00 分卷 / 已解压目录")
+        raise ValueError("不支持的类型：请提供 tar.xz / tar.gz / part-00 分卷 / 已解压目录")
     total, problems = _verify_hub(hub, progress)
     if not problems:
         config.set("app.assets_dir", str(hub))
@@ -221,7 +228,7 @@ def import_asset_pack(
 
 
 def _import_from_tar(config: Any, tar_path: Path, progress: ProgressFn) -> dict[str, Any]:
-    """tar.gz / 合并产物的导入：已导入过则跳过解压（秒级复用），否则解压后校验。"""
+    """tar.xz / tar.gz / 合并产物的导入：已导入过则跳过解压（秒级复用），否则解压后校验。"""
     dest = default_extract_dir()
     marker = _import_marker(tar_path)
     hub = dest

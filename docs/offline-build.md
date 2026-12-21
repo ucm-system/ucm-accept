@@ -99,7 +99,8 @@ GUI 重启后生效。
 | 问题 | 处理 |
 |---|---|
 | llama.cpp 等推理二进制缺 `libgomp.so.1`，且 host 版本依赖 GLIBC 2.38 与目标环境不匹配 | 从**目标镜像/系统同版本**提取 libgomp1 随包携带（`dpkg -x libgomp1*.deb`），LD_LIBRARY_PATH 指向 |
-| 新模型 tokenizer 目录缺 chat template（transformers 新惯例拆分为独立 `chat_template.jinja`） | 下载模型时把 `chat_template.jinja` 一并放入 `tokenizers/<模型名>/` |
+| 新模型 tokenizer 目录缺 chat template（transformers 新惯例拆分为独立 `chat_template.jinja`；DeepSeek-V4-Flash/Pro 等 checkpoint 上游本身就不带） | `scripts/fetch_datasets.py` 下载后调用 `ucm_accept.tokenizer.supplement_chat_template` 自动补同族官方模板（模板随源码内置在 `ucm_accept/resources/chat_templates/`）；运行时若自定义 tokenizer 缺模板也会在运行目录生成兜底覆盖，不修改只读资产包（issue #8） |
+| Kimi 系列自定义 tokenizer（`tokenization_kimi.py` / `tiktoken.model` / `encoding_k3.py` 等）未随 tokenizer 下载 | `fetch_datasets.py` 的 `TOKENIZER_FILES` 已包含这些辅助文件，下载 tokenizer 时一并拉取；否则 AutoTokenizer 加载失败 |
 | ModelScope SDK 离线加载数据集仍先探测端点（即使缓存已存在），15s 预算耗尽抛 E1001（其提示的 `=0` 会被 `_env_int` 拒绝） | 见下方「已知限制」 |
 | 缓存/输出目录属主与容器运行用户不一致导致 Permission denied | 挂载目录预先 `chown -R 999:999`（容器 ucm 用户）或 `chmod -R a+rwX` |
 
@@ -221,6 +222,12 @@ mkdir -p /opt/ucm-build/assets/tokenizers
 modelscope download --model Qwen/Qwen2.5-0.5B-Instruct \
   --local_dir /opt/ucm-build/assets/tokenizers/Qwen2.5-0.5B-Instruct
 ```
+
+> 正式构建请使用 `python scripts/fetch_datasets.py --assets-dir ... --manifest packaging/assets-manifest.json`：它会按清单批量下载 17 个 tokenizer（含 Kimi 辅助文件），并为缺失 chat_template 的模型自动补齐同族官方模板。
+
+### 3.1 资源包压缩（xz）
+
+资产包默认以 **xz** 压缩为 `ucm-assets-<版本>.tar.xz`（CI：`XZ_OPT="-T0 -6" tar -cJf ...`）。相比 gzip，文本型 tokenizer / jsonl 占比高时体积可再降约 30–40%，v1.5.9 的 gzip 包为 1.42GB（未超 2GB），改用 xz 后更小且为单文件整包。导入端（`ucm_accept/assetpack.py`）自动识别 `.tar.xz` / `.tar.gz` 并单遍流式解压；历史 `.tar.gz` 资源包仍可正常导入。
 
 ### 4. 生成资产清单
 

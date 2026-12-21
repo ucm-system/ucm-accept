@@ -188,6 +188,7 @@ class AcceptanceService:
             return False
         orchestrator = self._ensure_orchestrator(None)
         orchestrator.report = report
+        orchestrator.sync_progress_from_report()
         return True
 
     def reset(self) -> None:
@@ -236,6 +237,15 @@ class AcceptanceService:
         if self._orchestrator is None:
             return None
         return self._orchestrator.current_report()
+
+    def progress_snapshot(self) -> dict[str, Any] | None:
+        """结构化进度快照（GUI /api/state、/api/progress 使用）。"""
+        if self._orchestrator is None:
+            return None
+        try:
+            return self._orchestrator.progress_snapshot()
+        except Exception:  # noqa: BLE001 - 进度读取失败不应影响状态接口
+            return None
 
     def current_report_html(self) -> str:
         if self._orchestrator is None:

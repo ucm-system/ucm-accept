@@ -56,9 +56,12 @@ SHOT_CAPTIONS = {
     "home": "双击 ucm-accept.exe 打开验收菜单，输入 G 启动浏览器 GUI",
     "probe": "检测连通 — 绿色状态行说明地址、模型名与上下文窗口都对得上",
     "assets-status": "资产包状态 — 齿轮面板里看校验结果与内置 tokenizer",
-    "assets-import": "导入资源包 — 填 tar.gz 路径，解压 + SHA256 校验一步完成",
+    "assets-import": "导入资源包 — 填 tar.xz 路径，解压 + SHA256 校验一步完成",
     "item-config": "每项配置 — 行内「配置」展开，改完即生效",
+    "agent-config": "Agent 配置 — 内存要求与降级 smoke 提示",
+    "progress": "执行进度 — 当前测试项、当前步骤、总进度条与逐项状态一目了然",
     "running": "执行验收 — 运行中：进度与日志实时滚动（mock 演示模式）",
+    "report-history": "历史任务 — 报告区顶部可切换查看任意历史 run，导出跟随所选任务",
     "result": "验收结论 — 结论、各项状态与耗时一览",
     "report": "完整报告 — 自包含 HTML，可导出 PDF，离线归档分发",
     "bundle": "打包下载 — 报告 + EvalScope 原始产物一个 zip 带走",
@@ -263,10 +266,10 @@ def prepare_guide_pack(out_dir: Path) -> tuple[Path, Path]:
          "--output", str(pack / "manifest.json")],
         cwd=str(ROOT), check=True, capture_output=True,
     )
-    tar_path = out_dir / "ucm-assets-guide.tar.gz"
+    tar_path = out_dir / "ucm-assets-guide.tar.xz"
     if tar_path.exists():
         tar_path.unlink()
-    with tarfile.open(tar_path, "w:gz") as tar:
+    with tarfile.open(tar_path, "w:xz") as tar:
         tar.add(pack, arcname=".")
     return pack, tar_path
 
@@ -311,7 +314,21 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         print(f"  截图 {name}", flush=True)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=["--no-sandbox"])
+        try:
+            browser = p.chromium.launch(args=["--no-sandbox"])
+        except Exception:
+            # 本机未安装 Playwright 自带 Chromium 时回退系统 Chrome / Edge（CI 仍走自带）
+            candidates = [
+                os.environ.get("UCM_BROWSER_EXE", ""),
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                "/usr/bin/google-chrome",
+                "/usr/bin/chromium",
+            ]
+            executable = next((path for path in candidates if path and Path(path).exists()), "")
+            if not executable:
+                raise
+            browser = p.chromium.launch(executable_path=executable, args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1440, "height": 1080}, device_scale_factor=1.5)
 
         # 1. Release 下载页（真实 GitHub 页面，失败则跳过不阻塞）
@@ -348,7 +365,7 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         page.wait_for_timeout(600)
         shot("assets-status")
 
-        # 5. 导入并校验（填 tar.gz 路径，真实走导入流程）
+        # 5. 导入并校验（填 tar.xz 路径，真实走导入流程）
         page.fill("#assets-path", str(tar_path))
         page.click("text=导入并校验")
         page.wait_for_timeout(4000)
@@ -361,9 +378,27 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         page.locator("#item-multiturn").scroll_into_view_if_needed()
         shot("item-config")
 
-        # 7. 执行验收：运行态
+        # 6b. Agent 配置（内存要求提示）——元素级截图，突出内存说明
+        page.locator("#item-agent button.link").first.click()
+        page.wait_for_timeout(700)
+        page.locator("#item-agent").scroll_into_view_if_needed()
+        page.wait_for_timeout(500)
+        page.locator("#item-agent").screenshot(path=str(shots_dir / "agent-config.png"))
+        pages.append({"file": "screenshots/agent-config.png", "caption": SHOT_CAPTIONS["agent-config"]})
+        print("  截图 agent-config", flush=True)
+
+        # 7. 执行验收：运行态（先截进度面板，再截整页）
         page.click("text=执行勾选的验收测试")
-        page.wait_for_timeout(2500)
+        page.wait_for_timeout(1200)
+        try:
+            page.locator("#progress-card").scroll_into_view_if_needed()
+            page.wait_for_timeout(400)
+            page.locator("#progress-card").screenshot(path=str(shots_dir / "progress.png"))
+            pages.append({"file": "screenshots/progress.png", "caption": SHOT_CAPTIONS["progress"]})
+            print("  截图 progress", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  progress 截图跳过：{exc}", flush=True)
+        page.wait_for_timeout(900)
         shot("running")
 
         # 8. 结论卡（等待 verdict 出现结论文本）
@@ -396,7 +431,18 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
             cwd=str(ROOT), check=True, capture_output=True, timeout=1800,
         )
         page.goto(BASE_URL, wait_until="domcontentloaded")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(1800)
+        # 历史任务切换：报告区「查看任务」下拉选择另一个 run
+        try:
+            options = page.locator("#report-run-select option").all()
+            if len(options) >= 2:
+                page.locator("#report-run-select").select_option(index=1)
+                page.wait_for_timeout(1500)
+                page.locator("#report-wrap").scroll_into_view_if_needed()
+                page.wait_for_timeout(600)
+                shot("report-history")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  report-history 截图跳过：{exc}", flush=True)
         page.click("text=结果对比")
         page.wait_for_timeout(800)
         page.click("text=+ 添加结果")
@@ -688,18 +734,18 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
 <header id="top">
   <div class="eyebrow">UCM Inference Acceleration · Acceptance Guide</div>
   <h1>照着做，把推理加速验收跑完</h1>
-  <p>三种现场形态各有一份完整指南：Windows 双击即用、服务器 Docker + 浏览器、服务器 Docker 纯命令行。
+  <p>三种现场形态各有一份完整指南：服务器容器部署 + 浏览器访问（推荐，首屏）、Windows 双击即用、服务器 Docker 纯命令行。
      每一步都配了真实界面截图和可以直接复制的命令；卡住了先翻 FAQ，那里写的都是现场踩过的坑。</p>
   <a class="cta" href="{release_href}">前往 Releases 下载</a>
 </header>
 <main id="steps">
 <div class="modes">
-  <button class="mode-btn active" data-mode="win">Windows 纯界面</button>
-  <button class="mode-btn" data-mode="browser">服务器 Docker + 浏览器</button>
+  <button class="mode-btn active" data-mode="browser">服务器容器部署 + 浏览器访问（推荐）</button>
+  <button class="mode-btn" data-mode="win">Windows 纯界面</button>
   <button class="mode-btn" data-mode="cli">服务器 Docker 纯 CLI</button>
 </div>
-<section id="mode-win" class="guide">{win}</section>
-<section id="mode-browser" class="guide" hidden>{browser}</section>
+<section id="mode-browser" class="guide">{browser}</section>
+<section id="mode-win" class="guide" hidden>{win}</section>
 <section id="mode-cli" class="guide" hidden>{cli}</section>
 <script>
 document.querySelectorAll(".mode-btn").forEach(function(btn){{

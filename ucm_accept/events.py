@@ -19,6 +19,7 @@ class ProgressEvent:
     overall: float = 0.0
     level: str = "info"
     command: str = ""
+    step: str = ""
 
 
 ProgressCallback = Callable[[ProgressEvent], None]
@@ -33,6 +34,7 @@ def emit(
     overall: float | None = None,
     level: str = "info",
     command: str = "",
+    step: str = "",
 ) -> None:
     if callback is None:
         return
@@ -45,5 +47,6 @@ def emit(
             overall=fraction if overall is None else max(0.0, min(1.0, float(overall))),
             level=level,
             command=command,
+            step=step,
         )
     )

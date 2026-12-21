@@ -440,7 +440,7 @@ def _artifact_link(report: AcceptanceReport, label: str, path: str) -> str:
 
     target = Path(report.output_dir) / path if report.output_dir and not Path(path).is_absolute() else Path(path)
     suffix = target.suffix.lower()
-    if target.is_file() and suffix in {".html", ".json", ".txt", ".log", ".md"}:
+    if target.is_file() and suffix in {".html", ".json", ".jsonl", ".txt", ".log", ".md", ".csv", ".yaml", ".yml", ".jinja"}:
         href = quote(path.replace(os.sep, "/"), safe="/._-")
         return f'<a href="{esc(href)}" target="_blank" rel="noopener">{esc(label)}</a>'
     return esc(label)
@@ -723,6 +723,110 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
 """
 
 
+_AGENT_METRIC_LABELS = {
+    "request_latency": "请求延迟（Request Latency）",
+    "time_to_first_token": "首字延迟（TTFT）",
+    "time_to_second_token": "第二 token 延迟",
+    "inter_token_latency": "逐字延迟（ITL / TPOT）",
+    "output_token_throughput": "输出吞吐",
+    "output_token_throughput_per_user": "每用户输出吞吐",
+    "request_throughput": "请求吞吐",
+    "usage_prompt_tokens": "输入 token 数",
+    "usage_completion_tokens": "输出 token 数",
+    "usage_total_tokens": "总 token 数",
+    "output_token_count": "输出 token 数",
+    "input_sequence_length": "输入序列长度",
+    "output_sequence_length": "输出序列长度",
+    "request_count": "请求数",
+    "error_request_count": "失败请求数",
+    "goodput": "有效吞吐（Goodput）",
+    "good_request_count": "有效请求数",
+    "benchmark_duration": "压测时长",
+    "total_output_tokens": "输出 token 总数",
+    "total_isl": "输入 token 总数",
+    "total_osl": "输出 token 总数",
+}
+_AGENT_METRIC_ORDER = tuple(_AGENT_METRIC_LABELS)
+
+
+def _fmt_metric_value(value: Any, unit: str = "") -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return esc(value) if value not in (None, "") else "—"
+    unit_l = str(unit or "").lower()
+    if unit_l in {"tokens", "requests", "count", "token"} or abs(number) >= 1000:
+        if abs(number - round(number)) < 1e-6:
+            return f"{int(round(number)):,}"
+        return f"{number:,.2f}"
+    if abs(number) >= 100:
+        return f"{number:.1f}"
+    if abs(number) >= 1:
+        return f"{number:.2f}"
+    return f"{number:.3f}"
+
+
+def _agent_metrics_html(detail: dict[str, Any]) -> str:
+    blocks = detail.get("metric_blocks")
+    if not isinstance(blocks, dict) or not blocks:
+        nested = detail.get("metrics")
+        if isinstance(nested, dict):
+            blocks = nested.get("metric_blocks") if isinstance(nested.get("metric_blocks"), dict) else {}
+    if not isinstance(blocks, dict) or not blocks:
+        return ""
+    def sort_key(name: str) -> tuple[int, str]:
+        return (_AGENT_METRIC_ORDER.index(name), name) if name in _AGENT_METRIC_ORDER else (len(_AGENT_METRIC_ORDER), name)
+    rows = []
+    for name in sorted(blocks, key=sort_key):
+        block = blocks[name]
+        if not isinstance(block, dict):
+            continue
+        label = _AGENT_METRIC_LABELS.get(name, name)
+        unit = str(block.get("unit") or "")
+        cells = [
+            f"<td><strong>{esc(label)}</strong><div class='small muted'>{esc(name)}</div></td>",
+            f"<td>{esc(unit) or '—'}</td>",
+            f"<td class='num'>{_fmt_metric_value(block.get('avg'), unit)}</td>",
+            f"<td class='num'>{_fmt_metric_value(block.get('p50'), unit)}</td>",
+            f"<td class='num'>{_fmt_metric_value(block.get('p90'), unit)}</td>",
+            f"<td class='num'>{_fmt_metric_value(block.get('p99'), unit)}</td>",
+            f"<td class='num'>{_fmt_metric_value(block.get('min'), unit)} / {_fmt_metric_value(block.get('max'), unit)}</td>",
+            f"<td class='num'>{_fmt_int(block.get('count'))}</td>",
+        ]
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    if not rows:
+        return ""
+    return f"""
+        <h3 style="font-size:15px;margin:20px 0 4px">完整指标（来自 agentx_summary.json）</h3>
+        <p class="small muted" style="margin:0 0 6px">延迟类指标单位以 EvalScope / AIPerf 原始输出为准；分位数缺失时显示「—」。</p>
+        <div class="table-wrap">
+        <table>
+          <thead><tr><th>指标</th><th>单位</th><th class="num">均值</th><th class="num">P50</th>
+          <th class="num">P90</th><th class="num">P99</th><th class="num">最小 / 最大</th><th class="num">样本数</th></tr></thead>
+          <tbody>{''.join(rows)}</tbody>
+        </table></div>
+        """
+
+
+def _agent_errors_html(detail: dict[str, Any]) -> str:
+    errors = detail.get("error_summary")
+    if not isinstance(errors, list) or not errors:
+        return ""
+    rows = []
+    for entry in errors[:20]:
+        if isinstance(entry, dict):
+            message = entry.get("message") or entry.get("error") or entry.get("detail") or entry
+            count = entry.get("count") or entry.get("value") or ""
+        else:
+            message, count = entry, ""
+        rows.append(f"<tr><td>{esc(message)}</td><td class='num'>{_fmt_int(count) if count not in ('', None) else '—'}</td></tr>")
+    return f"""
+        <h3 style="font-size:15px;margin:20px 0 4px">错误摘要（error_summary）</h3>
+        <div class="table-wrap"><table><thead><tr><th>错误</th><th class="num">次数</th></tr></thead>
+        <tbody>{''.join(rows)}</tbody></table></div>
+        """
+
+
 def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
     body = _empty_item(item)
     if item and item.detail:
@@ -738,15 +842,50 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         notes_html = "".join(f"<li>{esc(note)}</li>" for note in notes)
         valid = detail.get("submission_valid")
         valid_text = "有效" if valid is True else ("无效/降级" if valid is False else "未提供")
+        context_text = detail.get("context_display") or detail.get("context_label")
+        if not context_text:
+            detected_value = detail.get("context_detected")
+            if detected_value is not None:
+                try:
+                    number = int(detected_value)
+                    label = f"{number / 1024:.0f}K" if number >= 1024 else str(number)
+                    context_text = f"{number:,} ({label})"
+                except (TypeError, ValueError):
+                    context_text = str(detected_value)
+        context_text = context_text or "未知"
+        run_meta = detail.get("run_meta") if isinstance(detail.get("run_meta"), dict) else {}
+        scenario_meta = run_meta.get("scenario") if isinstance(run_meta.get("scenario"), dict) else {}
+        dataset_meta = run_meta.get("dataset") if isinstance(run_meta.get("dataset"), dict) else {}
+        meta_items = []
+        if scenario_meta.get("variant"):
+            meta_items.append(f"变体 {esc(scenario_meta.get('variant'))}")
+        if scenario_meta.get("mode"):
+            meta_items.append(f"模式 {esc(scenario_meta.get('mode'))}")
+        if run_meta.get("concurrency"):
+            meta_items.append(f"并发 {_fmt_int(run_meta.get('concurrency'))}")
+        if run_meta.get("duration"):
+            meta_items.append(f"时长 {_fmt_metric_value(run_meta.get('duration'), 's')}s")
+        if run_meta.get("aiperf_version"):
+            meta_items.append(f"AIPerf {esc(run_meta.get('aiperf_version'))}")
+        if dataset_meta.get("source"):
+            verified = "已校验" if dataset_meta.get("verified") is True else "未校验"
+            meta_items.append(f"数据集 {esc(dataset_meta.get('source'))}（{verified}）")
+        meta_html = (
+            f'<div class="small muted" style="margin:8px 0 2px">运行信息：{" · ".join(meta_items)}</div>'
+            if meta_items else ""
+        )
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">服务级成功率</div><div class="v">{percent(detail.get('completion_rate'))}</div><div class="s">AgentX 请求成功率</div></div>
           <div class="metric"><div class="k">每会话请求数</div><div class="v">{_fmt(detail.get('avg_steps'), 1)}</div><div class="s">不是任务步数</div></div>
           <div class="metric"><div class="k">会话数</div><div class="v">{_fmt_int(detail.get('sessions'))}</div><div class="s">{_fmt_int(detail.get('requests'))} 次请求</div></div>
-          <div class="metric"><div class="k">可用上下文</div><div class="v">{esc(detail.get('context_label') or (str(detail.get('context_detected') or '未知')))}</div><div class="s">目标 {_fmt_int((detail.get('context_required') or 0)/1024)}K</div></div>
+          <div class="metric"><div class="k">可用上下文</div><div class="v" style="font-size:18px">{esc(context_text)}</div><div class="s">目标 {_fmt_int((detail.get('context_required') or 0)/1024)}K</div></div>
           <div class="metric"><div class="k">提交有效性</div><div class="v" style="font-size:19px">{esc(valid_text)}</div><div class="s">EvalScope submission_valid</div></div>
         </div>
         {degraded_html}
+        {meta_html}
+        {_agent_metrics_html(detail)}
+        {_agent_errors_html(detail)}
         <div class="callout info"><strong>口径说明：</strong>EvalScope AgentX 是 256K 长会话的服务级压测，不是模型任务质量评测。本工具不自行计算任务完成率、平均步数或工具调用成功率；如需这些指标，请使用独立的 Agent 评测任务集。</div>
         <div class="details"><summary>执行说明与原始口径</summary><div class="body"><ul>{notes_html or '<li>无</li>'}</ul></div></details>
         {_command_block(item)}
@@ -810,8 +949,8 @@ def _raw_section(report: AcceptanceReport) -> str:
   <p class="lead">EvalScope 原始输出保留在验收输出目录，供交付复核与问题定位。</p>
   <div class="kv"><div class="k">本次输出目录</div><div class="v">{esc(report.output_dir)}</div></div>
   <ul class="raw-list">
-    <li><span>验收报告 JSON</span><span class="path">report.json</span></li>
-    <li><span>执行日志</span><span class="path">run.log</span></li>
+    <li><span><a href="report.json" target="_blank" rel="noopener">验收报告 JSON</a></span><span class="path">report.json</span></li>
+    <li><span><a href="run.log" target="_blank" rel="noopener">执行日志</a></span><span class="path">run.log</span></li>
     <li><span>逐项结果</span><span class="path">items/</span></li>
     <li><span>EvalScope 原始输出</span><span class="path">evalscope/</span></li>
   </ul>

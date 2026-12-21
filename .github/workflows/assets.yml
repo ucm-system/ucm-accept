@@ -30,6 +30,8 @@ on:
       - "packaging/assets-manifest.json"
       - "scripts/fetch_datasets.py"
       - "scripts/prepare_assets.py"
+      - "ucm_accept/tokenizer.py"
+      - "ucm_accept/resources/chat_templates/**"
       - ".github/workflows/assets.yml"
 
 permissions:
@@ -86,8 +88,11 @@ jobs:
         run: |
           VERSION="${{ github.event.release.tag_name || 'dev' }}"
           VERSION="${VERSION#v}"
-          FILE="ucm-assets-${VERSION:-dev}.tar.gz"
-          tar -czf "$FILE" -C ucm-assets .
+          FILE="ucm-assets-${VERSION:-dev}.tar.xz"
+          # xz 比 gzip 小约 30-40%（文本型 tokenizer / jsonl 占比高），显著压低资源包体积；
+          # 多线程分块压缩兼顾 CI 时长，解压由 Python 标准库 lzma 原生支持（Windows/Linux 一致）
+          XZ_OPT="-T0 -6" tar -cJf "$FILE" -C ucm-assets .
+          ls -lh "$FILE"
           sha256sum "$FILE" > "$FILE.sha256"
           echo "ASSET_FILE=$FILE" >> "$GITHUB_ENV"
           echo "ASSET_SHA=$FILE.sha256" >> "$GITHUB_ENV"

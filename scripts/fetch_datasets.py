@@ -20,14 +20,23 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 TOKENIZER_FILES = (
     "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt",
     "special_tokens_map.json", "added_tokens.json", "chat_template.jinja",
     "tokenizer.model", "preprocessor_config.json",
+    # Kimi 系列自定义 tokenizer（TikTokenTokenizer）：缺这些文件 AutoTokenizer 直接加载失败
+    "tokenization_kimi.py", "tiktoken.model", "encoding_k3.py", "media_utils.py",
+    "tool_declaration_ts.py", "kimi_k3_processor.py", "kimi_k25_processor.py",
+    "kimi_k3_vision_processing.py", "kimi_k25_vision_processing.py",
 )
 
 DEFAULT_MANIFEST = {
@@ -85,7 +94,16 @@ def download_tokenizer(repo: str, source: str, dest_root: Path) -> Path | None:
     if not picked:
         print("  警告：下载内容中未识别到 tokenizer 文件")
         return None
-    print(f"  tokenizer 就绪：{dest}（{picked} 个文件）", flush=True)
+    # 部分 checkpoint 不自带 chat_template（如 DeepSeek-V4-Flash/Pro）：构建期直接
+    # 补齐同族官方模板，避免现场 EvalScope apply_chat_template 抛 ValueError（issue #8）。
+    from ucm_accept.tokenizer import supplement_chat_template
+
+    status = supplement_chat_template(dest)
+    if status.startswith("added:"):
+        print(f"  已补充 chat_template：{status.split(':', 1)[1]}", flush=True)
+    elif status == "missing-template":
+        print("  警告：缺少内置 chat_template 模板文件，未能补齐", flush=True)
+    print(f"  tokenizer 就绪：{dest}（{picked} 个文件，模板 {status}）", flush=True)
     return dest
 
 

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Response
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -37,10 +37,25 @@ from .config import Config, ConfigError
 from .errors import UCMAcceptError
 from .events import ProgressEvent
 from .models import ITEM_BY_KEY, ITEM_KEYS, AcceptanceReport
+from .report import render_report
 from .service import AcceptanceService
 from .utils import find_latest_report
 
 _WEB_DIR = Path(__file__).resolve().parent / "resources" / "web"
+_ARTIFACT_MEDIA_TYPES = {
+    ".html": "text/html",
+    ".json": "application/json",
+    ".jsonl": "application/x-ndjson",
+    ".csv": "text/csv",
+    ".txt": "text/plain",
+    ".log": "text/plain",
+    ".md": "text/markdown",
+    ".yaml": "text/yaml",
+    ".yml": "text/yaml",
+    ".jinja": "text/plain",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+}
 
 
 class ProbeBody(BaseModel):
@@ -178,7 +193,10 @@ def create_app(service: AcceptanceService) -> FastAPI:
         "thread": None,
         "events": None,  # 当前运行的 SSE 队列
         "log_lines": [],  # 当前执行的日志（轮询通道用）
+        "log_entries": [],  # 与 log_lines 对齐的结构化日志（item/level/overall）
+        "last_progress": {},  # 最近一次结构化进度快照（页面重开/进程重启后恢复）
         "error": None,
+        "lock": threading.Lock(),
         "import_job": {  # 资源包导入后台任务（轮询 /api/assets/import/status）
             "running": False,
             "stage": "",
@@ -197,7 +215,13 @@ def create_app(service: AcceptanceService) -> FastAPI:
         if _run_log.exists():
             try:
                 _lines = _run_log.read_text(encoding="utf-8").splitlines()
-                state["log_lines"] = [f"[恢复] {line}" for line in _lines[-2000:]]
+                restored = [f"[恢复] {line}" for line in _lines[-2000:]]
+                state["log_lines"] = restored
+                state["log_entries"] = [
+                    {"text": line, "item": "", "item_name": "", "level": "info",
+                     "overall": None, "fraction": None, "step": "", "message": line}
+                    for line in restored
+                ]
             except OSError:
                 pass
 
@@ -216,6 +240,51 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 key: {"status": item.status.value, "summary": item.summary or ""}
                 for key, item in report.items.items()
             },
+        }
+
+    def _progress_snapshot() -> dict[str, Any]:
+        """当前结构化进度：优先取编排器实时状态，其次最近一次事件快照/当前报告。"""
+        snapshot = service.progress_snapshot()
+        if snapshot:
+            return snapshot
+        with state["lock"]:
+            cached = state.get("last_progress") or {}
+        if cached:
+            return cached
+        report = service.current_report()
+        if report is None:
+            return {}
+        items = []
+        for key in ITEM_KEYS:
+            item = report.items.get(key)
+            meta = ITEM_BY_KEY[key]
+            items.append(
+                {
+                    "key": key,
+                    "name": meta.name,
+                    "short": meta.short,
+                    "status": item.status.value if item else "pending",
+                    "summary": (item.summary or item.error or "") if item else "",
+                    "fraction": 1.0 if item else 0.0,
+                    "duration_s": item.duration_s if item else None,
+                    "selected": key in report.selected_keys(),
+                }
+            )
+        return {
+            "run_id": report.run_id,
+            "running": False,
+            "selected": report.selected_keys(),
+            "current_item": "",
+            "current_index": 0,
+            "total_items": len(report.selected_keys()),
+            "step": "任务结束",
+            "message": "",
+            "fraction": 1.0 if report.conclusion != "未完成" else 0.0,
+            "overall": 1.0 if report.conclusion != "未完成" else 0.0,
+            "started_at": report.started_at,
+            "updated_at": report.finished_at or report.started_at,
+            "elapsed_s": 0.0,
+            "items": items,
         }
 
     def _state_payload() -> dict[str, Any]:
@@ -319,6 +388,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 "dataset_name": str(config.get("agent.dataset_name", "AgentX-claudecode")),
             },
             "running": service.running,
+            "progress": _progress_snapshot(),
             "report": _report_snapshot(),
         }
 
@@ -429,14 +499,40 @@ def create_app(service: AcceptanceService) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         events: queue.Queue = queue.Queue()
-        state["events"] = events
-        state["error"] = None
-        state["log_lines"] = []
+        with state["lock"]:
+            state["events"] = events
+            state["error"] = None
+            state["log_lines"] = []
+            state["log_entries"] = []
+            state["last_progress"] = {}
 
         def on_progress(event: ProgressEvent) -> None:
-            line = f"[{event.overall * 100:5.1f}%] {event.message}"
-            state["log_lines"].append(line)
-            events.put({"type": "log", "line": line})
+            snapshot = service.progress_snapshot() or {}
+            if snapshot:
+                with state["lock"]:
+                    state["last_progress"] = snapshot
+            if event.level == "progress":
+                # 子进程心跳进度：只刷新进度，不产生日志行
+                events.put({"type": "progress", "progress": snapshot})
+                return
+            meta = ITEM_BY_KEY.get(event.item)
+            item_label = meta.short if meta else event.item
+            prefix = f"[{event.item}] " if event.item else ""
+            line = f"[{event.overall * 100:5.1f}%] {prefix}{event.message}"
+            entry = {
+                "text": line,
+                "item": event.item,
+                "item_name": item_label,
+                "level": event.level,
+                "overall": round(event.overall, 4),
+                "fraction": round(event.fraction, 4),
+                "step": event.step,
+                "message": event.message,
+            }
+            with state["lock"]:
+                state["log_lines"].append(line)
+                state["log_entries"].append(entry)
+            events.put({"type": "log", "line": line, "entry": entry})
             events.put({"type": "status"})
 
         def runner() -> None:
@@ -444,8 +540,14 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 report: AcceptanceReport = service.run_all(keys=items, progress=on_progress)
                 events.put({"type": "done", "conclusion": report.conclusion, "run_id": report.run_id})
             except Exception as exc:  # noqa: BLE001 - 执行异常转为 SSE 事件
-                state["error"] = str(exc)
-                state["log_lines"].append(f"✗ 执行失败：{exc}")
+                with state["lock"]:
+                    state["error"] = str(exc)
+                    state["log_lines"].append(f"✗ 执行失败：{exc}")
+                    state["log_entries"].append(
+                        {"text": f"✗ 执行失败：{exc}", "item": "", "item_name": "",
+                         "level": "error", "overall": None, "fraction": None,
+                         "step": "", "message": str(exc)}
+                    )
                 events.put({"type": "error", "message": str(exc)})
 
         thread = threading.Thread(target=runner, name="ucm-run", daemon=True)
@@ -496,9 +598,24 @@ def create_app(service: AcceptanceService) -> FastAPI:
     @app.get("/api/log")
     def run_log(offset: int = 0) -> dict[str, Any]:
         """增量日志：offset 为前端已接收行数，返回之后的行；供前端 1s 轮询（公网代理可能缓冲 SSE）。"""
-        lines = state.get("log_lines", [])
-        new_lines = lines[offset:] if 0 <= offset < len(lines) else []
-        return {"total": len(lines), "lines": new_lines, "running": service.running}
+        with state["lock"]:
+            lines = list(state.get("log_lines", []))
+            entries = list(state.get("log_entries", []))
+        start = offset if 0 <= offset < len(lines) else 0
+        new_lines = lines[start:]
+        new_entries = entries[start:] if len(entries) == len(lines) else []
+        return {
+            "total": len(lines),
+            "lines": new_lines,
+            "entries": new_entries,
+            "running": service.running,
+            "progress": _progress_snapshot(),
+        }
+
+    @app.get("/api/progress")
+    def progress_api() -> dict[str, Any]:
+        """结构化进度：当前测试项、步骤、进度比例与逐项状态。"""
+        return _progress_snapshot()
 
     @app.get("/api/state")
     def state_api() -> dict[str, Any]:
@@ -578,16 +695,52 @@ def create_app(service: AcceptanceService) -> FastAPI:
         from .compare import build_compare_html
         return HTMLResponse(build_compare_html(entries))
 
+    @app.get("/api/runs/{run_id}/files/{file_path:path}")
+    def run_artifact(run_id: str, file_path: str) -> FileResponse:
+        """安全读取某次 run 目录内的原始产物（报告内相对链接经 <base> 解析到这里）。
+
+        路径限制在 ``<outputs>/runs/<run_id>/`` 内并拒绝 ``..``/符号链接逃逸；
+        报告在 GUI 内点击原始 JSON/CSV/TXT 不再 404（issue #10）。
+        """
+        if not run_id or any(token in run_id for token in ("/", "\\", "..")):
+            raise HTTPException(status_code=404, detail="无效的任务编号")
+        runs_root = (service.outputs_root / "runs").resolve()
+        run_dir = (runs_root / run_id).resolve()
+        if not run_dir.is_relative_to(runs_root) or not run_dir.is_dir():
+            raise HTTPException(status_code=404, detail="任务目录不存在")
+        target = (run_dir / file_path).resolve()
+        if not target.is_relative_to(run_dir) or not target.is_file():
+            raise HTTPException(status_code=404, detail="原始产物不存在")
+        media_type = _ARTIFACT_MEDIA_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        return FileResponse(str(target), media_type=media_type)
+
     @app.get("/api/report", response_class=HTMLResponse)
     def report_html(run_id: str = "") -> HTMLResponse:
-        _json_path, html_path = _report_paths(run_id)
+        json_path, html_path = _report_paths(run_id)
+        # 历史 run 只有 report.json 时现场渲染报告（不依赖预先落盘的 report.html）
+        if (not html_path or not html_path.exists()) and json_path and json_path.exists():
+            try:
+                report = AcceptanceReport.load_json(json_path)
+                html_path = json_path.with_name("report.html")
+                html_path.write_text(render_report(report, report_dir=json_path.parent), encoding="utf-8")
+            except Exception:  # noqa: BLE001 - 渲染失败回退占位页
+                html_path = None
         if not html_path or not html_path.exists():
             # 尚无报告：返回 200 占位页（404 会成为浏览器 console 常驻报错噪音）
             return HTMLResponse(
                 '<div style="font:13px sans-serif;color:#888;padding:24px">'
                 "执行测试后，这里会显示完整验收报告。</div>"
             )
-        return HTMLResponse(html_path.read_text(encoding="utf-8"))
+        html_text = html_path.read_text(encoding="utf-8")
+        # 报告内原始产物链接是相对路径；嵌入 iframe srcdoc 时按页面源解析会 404。
+        # 注入 <base> 让相对链接落到 /api/runs/<run_id>/files/...（落盘 HTML 本身不变）。
+        base_tag = f'<base href="/api/runs/{html_path.parent.name}/files/">'
+        if "<base " not in html_text:
+            if "<head>" in html_text:
+                html_text = html_text.replace("<head>", f"<head>\n{base_tag}", 1)
+            else:
+                html_text = base_tag + html_text
+        return HTMLResponse(html_text)
 
     @app.get("/api/report/download")
     def report_download(run_id: str = "") -> Response:
@@ -625,7 +778,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
         text = "\n".join(state.get("log_lines", []))
         return Response(
             content=text,
-            media_type="text/plain; charset=utf-8",
+            media_type="text/plain",
             headers={"Content-Disposition": 'attachment; filename="ucm-run.log"'},
         )
 

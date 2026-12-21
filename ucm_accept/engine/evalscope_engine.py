@@ -28,7 +28,12 @@ from ..models import (
     SlaDetail,
     SlaTarget,
 )
-from ..utils import coerce_float, redact_secret, shell_join
+from ..utils import (
+    coerce_float,
+    redact_secret,
+    resolve_weka_workers,
+    shell_join,
+)
 from .base import (
     AccuracyParams,
     AgentParams,
@@ -87,6 +92,24 @@ BUNDLED_CLI_FLAG = "--run-evalscope-cli"
 _VERSION_RE = re.compile(r"evalscope[^\d]*(\d+(?:\.\d+)+)", re.IGNORECASE)
 _BARE_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 _UNRECOGNIZED_RE = re.compile(r"unrecognized arguments:\s*(.+)", re.IGNORECASE)
+# 子进程 OOM 迹象：cgroup OOM kill / MemoryError / worker 被杀 / 被 SIGKILL（137）
+_OOM_RE = re.compile(
+    r"(out of memory|oom[-_ ]?kill|memoryerror|cannot allocate memory|"
+    r"killed process|exit code 137|return code 137|worker.{0,40}(?:killed|exited)|"
+    r"signal 9|SIGKILL)",
+    re.IGNORECASE,
+)
+_OOM_GRACE_S = 20.0
+
+
+def memory_oom_hint() -> str:
+    return (
+        "疑似内存不足（OOM）：EvalScope / AIPerf 子进程或重建 worker 被系统终止。"
+        "AgentX 256K 数据集重建阶段峰值可达约 12GB，建议执行机可用内存 ≥12GB（推荐 16GB）；"
+        "可降低 agent.parallel、设置 agent.weka_parallel_workers: 1（环境变量 WEKA_PARALLEL_WORKERS=1，串行重建）"
+        "或启用 agent.force_smoke: true 跑 smoke 模式；"
+        "Windows 上内存不足时请勿运行高并发与 AgentX 测试。"
+    )
 
 
 def bundled_evalscope_available() -> bool:
@@ -113,6 +136,10 @@ def resolve_evalscope_command(config: Config) -> tuple[list[str], str, bool]:
     if executable.startswith('"') and executable.endswith('"'):
         executable = executable[1:-1]
     if executable and Path(executable).exists():
+        # 开发/测试环境允许把 evalscope.executable 指向 Python 脚本（如测试桩）：
+        # Windows 不能直接 CreateProcess 执行 .py，统一用当前解释器拉起
+        if Path(executable).suffix.lower() == ".py":
+            return [sys.executable, executable], f"外部环境:{executable}", False
         return [executable], f"外部环境:{executable}", False
     base = shlex.split(executable, posix=os.name != "nt") if executable else ["evalscope"]
     return base, f"外部环境:{base[0] if base else 'evalscope'}", False
@@ -246,6 +273,19 @@ class EvalScopeEngine(Engine):
         env.setdefault("CUDA_VISIBLE_DEVICES", "")
         env.setdefault("EVALSCOPE_LANGUAGE", "zh")
         env.setdefault("TERM", "dumb")
+        # EvalScope TqdmLogging 心跳日志间隔（默认 60s）：压到 10s，GUI 进度条在长压测
+        # 子进程期间也能持续刷新百分比（issue #9）
+        env.setdefault("EVALSCOPE_HEARTBEAT_INTERVAL", "10")
+        # AgentX WekaTraceLoader 并行重建 worker 数：按可用内存自动降档（issue #11：
+        # 默认 min(cpu-1,16,traces) 在 7GB 机器上直接 OOM；1 = 串行重建最省内存）。
+        if (
+            "WEKA_PARALLEL_WORKERS" not in self.env_extra
+            and "WEKA_PARALLEL_WORKERS" not in os.environ
+        ):
+            workers, _source = resolve_weka_workers(
+                self.config.get("agent.weka_parallel_workers", "auto")
+            )
+            env["WEKA_PARALLEL_WORKERS"] = str(workers)
         return env
 
     # ------------------------------------------------------------------ probe
@@ -370,6 +410,8 @@ class EvalScopeEngine(Engine):
             collected: list[str] = []
             deadline = time.monotonic() + timeout_s if timeout_s and timeout_s > 0 else None
             timed_out = False
+            oom_seen_at: float | None = None
+            oom_hang = False
             try:
                 while True:
                     try:
@@ -385,6 +427,8 @@ class EvalScopeEngine(Engine):
                         if len(collected) < 800_000:
                             collected.append(clean)
                         stripped = clean.rstrip()
+                        if _OOM_RE.search(clean):
+                            oom_seen_at = oom_seen_at or time.monotonic()
                         if log and stripped:
                             log(stripped[:1200])
                     if cancel is not None and cancel.is_set():
@@ -392,6 +436,16 @@ class EvalScopeEngine(Engine):
                         raise CancelledError("用户已取消，已终止 EvalScope 进程")
                     if deadline is not None and time.monotonic() > deadline:
                         timed_out = True
+                        self._terminate(process)
+                        break
+                    # 子进程已出现 OOM 迹象却迟迟不退出（worker 被杀后主进程卡住）：
+                    # 宽限 20s 后主动终止并给出可读的 OOM 失败原因（issue #11）
+                    if (
+                        oom_seen_at is not None
+                        and time.monotonic() - oom_seen_at > _OOM_GRACE_S
+                        and process.poll() is None
+                    ):
+                        oom_hang = True
                         self._terminate(process)
                         break
 
@@ -412,13 +466,24 @@ class EvalScopeEngine(Engine):
                 if process.poll() is None:
                     self._terminate(process)
             text = "".join(collected)
+            if oom_hang:
+                raise EvalScopeError(
+                    f"EvalScope 子进程疑似内存不足（OOM）后卡住，已自动终止。日志：{log_path}\n"
+                    + memory_oom_hint()
+                )
             if timed_out:
-                raise EvalScopeError(f"EvalScope 执行超时（{int(timeout_s)}s），详见 {log_path}")
+                raise EvalScopeError(
+                    f"EvalScope 执行超时（{int(timeout_s)}s），详见 {log_path}"
+                    + (f"\n{memory_oom_hint()}" if oom_seen_at is not None else "")
+                )
             if cancel is not None and cancel.is_set():
                 raise CancelledError("用户已取消")
             if returncode != 0:
                 tail = "\n".join(text.strip().splitlines()[-30:])
-                hint = unrecognized_arguments_hint(text, self.version, self.source_label)
+                hints = [unrecognized_arguments_hint(text, self.version, self.source_label)]
+                if oom_seen_at is not None or returncode in (137, -9):
+                    hints.append(memory_oom_hint())
+                hint = "\n".join(item for item in hints if item)
                 raise EvalScopeError(
                     f"EvalScope 执行失败（退出码 {returncode}）。日志：{log_path}\n{tail}"
                     + (f"\n{hint}" if hint else "")
@@ -919,6 +984,9 @@ class EvalScopeEngine(Engine):
             submission_valid=metrics.get("submission_valid"),
             notes=notes,
             metrics={key: value for key, value in metrics.items() if key != "raw"},
+            metric_blocks=dict(metrics.get("metric_blocks") or {}),
+            error_summary=list(metrics.get("error_summary") or []),
+            run_meta=dict(metrics.get("run_meta") or {}),
             output_dir=str(output_dir),
         )
         (output_dir / "ucm_agent.json").write_text(

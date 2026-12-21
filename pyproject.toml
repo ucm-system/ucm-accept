@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ucm-accept"
-version = "1.5.9"
+version = "1.6.0"
 description = "UCM 推理加速产品 · 客户现网验收工具（GUI + CLI，统一由 EvalScope 承载）"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,7 +42,7 @@ include-package-data = true
 include = ["ucm_accept*"]
 
 [tool.setuptools.package-data]
-ucm_accept = ["resources/*.yaml", "resources/*.json", "resources/datasets/multiturn/*.jsonl"]
+ucm_accept = ["resources/*.yaml", "resources/*.json", "resources/datasets/multiturn/*.jsonl", "resources/chat_templates/*.jinja"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

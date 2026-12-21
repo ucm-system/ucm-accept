@@ -88,11 +88,11 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
     add("### 离线资源包（Offline Asset Pack）")
     add("")
     if parted:
-        pack_label, pack_target = f"{version} part-00+ 合并", f"ucm-assets-{version}.tar.gz.part-00"
-        sha_label, sha_target = "merged checksum", f"ucm-assets-{version}.tar.gz.sha256"
+        pack_label, pack_target = f"{version} part-00+ 合并", f"ucm-assets-{version}.tar.xz.part-00"
+        sha_label, sha_target = "merged checksum", f"ucm-assets-{version}.tar.xz.sha256"
     else:
-        pack_label, pack_target = "直接下载", f"ucm-assets-{version}.tar.gz"
-        sha_label, sha_target = "SHA256", f"ucm-assets-{version}.tar.gz.sha256"
+        pack_label, pack_target = "直接下载", f"ucm-assets-{version}.tar.xz"
+        sha_label, sha_target = "SHA256", f"ucm-assets-{version}.tar.xz.sha256"
     add(f"{badge('Offline Asset Pack', pack_label, 'assets', f'{base}/{pack_target}')} "
         f"{badge('SHA256', sha_label, 'grey', f'{base}/{sha_target}')}")
     add("")
@@ -129,30 +129,30 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
     add("")
     add("- **GUI（全平台，推荐）**：启动工具（Windows 双击 `ucm-accept.exe`；Linux / macOS 运行"
         " `ucm-accept` 后按 `G` 打开浏览器界面）→ 右上 ⚙ 齿轮 → 「离线资产包」→ 填入 "
-        + ("`part-00`" if parted else "资源包 tar.gz") + " 文件路径 → 「导入并校验」。自动完成合并、解压、SHA256 校验，界面实时显示进度；"
+        + ("`part-00`" if parted else "资源包 tar.xz") + " 文件路径 → 「导入并校验」。自动完成合并、解压、SHA256 校验，界面实时显示进度；"
         "重复导入同一包会跳过解压秒级复用。")
     add("- **Linux / macOS 命令行**：")
     add("")
     add("```bash")
     if parted:
-        add(f"cat ucm-assets-{version}.tar.gz.part-* > ucm-assets-{version}.tar.gz")
-        add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256   # 校验失败 = 分卷缺失或下载损坏")
+        add(f"cat ucm-assets-{version}.tar.xz.part-* > ucm-assets-{version}.tar.xz")
+        add(f"sha256sum -c ucm-assets-{version}.tar.xz.sha256   # 校验失败 = 分卷缺失或下载损坏")
     else:
-        add(f"sha256sum -c ucm-assets-{version}.tar.gz.sha256")
-    add(f"mkdir -p ~/ucm-assets && tar -xzf ucm-assets-{version}.tar.gz -C ~/ucm-assets")
+        add(f"sha256sum -c ucm-assets-{version}.tar.xz.sha256")
+    add(f"mkdir -p ~/ucm-assets && tar -xJf ucm-assets-{version}.tar.xz -C ~/ucm-assets")
     add("UCM_ASSETS_DIR=~/ucm-assets ucm-accept --doctor   # 校验资产包与就绪状态")
     add("```")
     add("- **Windows PowerShell**（Windows 10+ 自带 tar）：")
     add("")
     add("```powershell")
     if parted:
-        add("$out = [IO.File]::Create(\"ucm-assets-" + version + ".tar.gz\")")
-        add("Get-ChildItem \"ucm-assets-" + version + ".tar.gz.part-*\" | Sort-Object Name | ForEach-Object {")
+        add("$out = [IO.File]::Create(\"ucm-assets-" + version + ".tar.xz\")")
+        add("Get-ChildItem \"ucm-assets-" + version + ".tar.xz.part-*\" | Sort-Object Name | ForEach-Object {")
         add("  $s = [IO.File]::OpenRead($_.FullName); $s.CopyTo($out); $s.Dispose()")
         add("}")
         add("$out.Dispose()")
-    add(f"Get-FileHash ucm-assets-{version}.tar.gz -Algorithm SHA256   # 与 .sha256 文件对照")
-    add("tar -xzf ucm-assets-" + version + ".tar.gz -C C:\\ucm-assets")
+    add(f"Get-FileHash ucm-assets-{version}.tar.xz -Algorithm SHA256   # 与 .sha256 文件对照")
+    add("tar -xJf ucm-assets-" + version + ".tar.xz -C C:\\ucm-assets")
     add('$env:UCM_ASSETS_DIR = "C:\\ucm-assets"')
     add("ucm-accept --doctor")
     add("```")
@@ -160,7 +160,7 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
     add("**常见问题**：")
     add("")
     if parted:
-        add("- `sha256sum -c` / `Get-FileHash` 不一致：先 `ls ucm-assets-*.tar.gz.part-*` 核对分卷编号连续"
+        add("- `sha256sum -c` / `Get-FileHash` 不一致：先 `ls ucm-assets-*.tar.xz.part-*` 核对分卷编号连续"
             "（part-00、01、02…），补齐缺失分卷重新合并；单卷损坏请重新下载该卷。")
         add("- GUI 导入报「分卷不完整」：缺少 part-XX，把全部分卷放同一目录后重导。")
     else:
@@ -186,11 +186,11 @@ def build_notes(
     add("| 平台 | 架构 | 下载 |")
     add("|---|---|---|")
     if assets_parted:
-        os_pack = badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.gz.part-00')
-        os_sha = badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')
+        os_pack = badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.xz.part-00')
+        os_sha = badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.xz.sha256')
     else:
-        os_pack = badge('Offline Asset Pack', 'tar.gz 直接下载', 'assets', f'{base}/ucm-assets-{version}.tar.gz')
-        os_sha = badge('SHA256', '', 'grey', f'{base}/ucm-assets-{version}.tar.gz.sha256')
+        os_pack = badge('Offline Asset Pack', 'tar.xz 直接下载', 'assets', f'{base}/ucm-assets-{version}.tar.xz')
+        os_sha = badge('SHA256', '', 'grey', f'{base}/ucm-assets-{version}.tar.xz.sha256')
     add(f"| 离线资源包 | 全平台通用 | {os_pack} {os_sha} |")
     add(f"| Windows | x64 | {badge('Windows x64', 'zip', 'windows', f'{base}/ucm-accept-windows-x64.zip')} |")
     add(f"| Windows | ARM64 | {badge('Windows ARM64', 'zip mock', 'windows', f'{base}/ucm-accept-windows-arm64.zip')} |")
@@ -269,7 +269,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--assets-tar-size", type=int, default=0,
-        help="资源包 tar.gz 实际字节数（CI 用 stat 取）；用于在合计行写真实下载体积",
+        help="资源包 tar.xz 实际字节数（CI 用 stat 取）；用于在合计行写真实下载体积",
     )
     parser.add_argument(
         "--assets-parted", action="store_true",

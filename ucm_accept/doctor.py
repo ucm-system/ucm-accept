@@ -14,6 +14,7 @@ from .config import Config
 from .engine.base import Endpoint
 from .engine.chat import ChatClient
 from .engine.evalscope_engine import probe_evalscope_version, resolve_evalscope_command
+from .tokenizer import has_chat_template
 from .utils import compare_versions
 
 
@@ -185,16 +186,24 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
     results.extend(_asset_hub_checks(config))
 
     tokenizer = str(config.get("perf.tokenizer_path", "") or "")
+    hub = assets_hub.find_assets_root(str(config.get("app.assets_dir", "") or "") or None)
     if tokenizer and tokenizer.startswith(("/", "./", "../", "~")):
         path = config.resolve_asset(tokenizer)
         if path.exists():
             results.append(_ok("Tokenizer", str(path)))
+            if not has_chat_template(path):
+                results.append(
+                    _warn(
+                        "Tokenizer 模板",
+                        f"{path.name} 缺少 chat_template",
+                        "运行时会在运行目录自动补充同族模板；重新构建资源包可固化补齐",
+                    )
+                )
         else:
             results.append(_warn("Tokenizer", f"路径不存在：{path}", "离线包内应预置 tokenizer"))
     elif tokenizer:
         # 模型 ID 风格（如 Qwen/Qwen2.5-0.5B-Instruct）：先尝试从资产包按名称解析
         resolved = None
-        hub = assets_hub.find_assets_root(str(config.get("app.assets_dir", "") or "") or None)
         if hub is not None:
             for name in (tokenizer.split("/")[-1], str(config.get("endpoint.model", "") or "")):
                 if not name:
@@ -205,8 +214,33 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
                     break
         if resolved is not None:
             results.append(_ok("Tokenizer", f"{resolved}（资产包自动解析：{tokenizer}）"))
+            if not has_chat_template(resolved):
+                results.append(
+                    _warn(
+                        "Tokenizer 模板",
+                        f"{resolved.name} 缺少 chat_template",
+                        "运行时会在运行目录自动补充同族模板；重新构建资源包可固化补齐",
+                    )
+                )
         else:
             results.append(_warn("Tokenizer", f"使用模型 ID：{tokenizer}", "离线环境需提前缓存或放入资产包 tokenizers/<模型名>/"))
+    if hub is not None:
+        missing_tpl = [
+            name
+            for name in assets_hub.builtin_tokenizers(hub)
+            if not has_chat_template(hub / "tokenizers" / name)
+        ]
+        if missing_tpl:
+            results.append(
+                _warn(
+                    "内置 tokenizer 模板",
+                    f"{len(missing_tpl)} 个内置 tokenizer 缺少 chat_template：{'、'.join(missing_tpl[:5])}"
+                    + ("…" if len(missing_tpl) > 5 else ""),
+                    "运行时按同族模板自动兜底；建议用最新 scripts/fetch_datasets.py 重建资源包",
+                )
+            )
+        elif assets_hub.builtin_tokenizers(hub):
+            results.append(_ok("内置 tokenizer 模板", f"{len(assets_hub.builtin_tokenizers(hub))} 个均有 chat_template"))
 
     missing_prebuilt = []
     builtin_count = 0

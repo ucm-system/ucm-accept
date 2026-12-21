@@ -47,3 +47,20 @@ def test_report_partial_marks_pending(config: Config):
     html = render_report(orchestrator.report)
     assert "待执行" in html
     assert "未完成" in html
+
+
+def test_agent_report_shows_full_metrics_and_context_display(config: Config):
+    config.set("run.items", ["agent"])
+    orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
+    orchestrator.run_all()
+    html = (orchestrator.run_dir / "report.html").read_text(encoding="utf-8")
+    # 完整指标表（来自 agentx_summary.json 指标块）
+    assert "完整指标（来自 agentx_summary.json）" in html
+    assert "请求延迟（Request Latency）" in html
+    assert "首字延迟（TTFT）" in html
+    assert "P99" in html
+    assert "request_latency" in html
+    # 可用上下文同时展示原始数字与 K 格式
+    assert "262,144 (256K)" in html
+    # 运行信息（场景/数据集/版本）
+    assert "运行信息" in html
