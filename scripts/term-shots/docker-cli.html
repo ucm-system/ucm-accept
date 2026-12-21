@@ -1,12 +1,12 @@
-<pre class="term"><span class="dim">$ </span><span class="cmd">docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \
+<span style="color:#8b949e">$ </span><span style="color:#79c0ff">docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \
   -v /data/ucm/outputs:/data/outputs \
-  ghcr.io/ucm-system/ucm-accept:latest</span>
+  ghcr.io/ucm-system/ucm-accept:1.6.0</span>
 ==============================================================
- UCM 推理加速验收工具 (CLI)  v1.5.5
+ UCM 推理加速验收工具 (CLI)  v1.6.0
 ==============================================================
- 引擎: 模拟演示（不产生真实请求）    范围: 性能、多轮对话、精度
+ 引擎: 实机验收（调用 EvalScope）    范围: 性能、多轮对话、精度
  服务: http://127.0.0.1:8801/v1    模型: Qwen2.5-0.5B-Instruct
- 资产包: /opt/ucm-accept/assets
+ 资产包: /opt/ucm-accept/assets（内置 tokenizer 17 个）
  输出: /data/outputs（历史报告 2 份）
 --------------------------------------------------------------
  [1] 基础性能测试        约 5 分钟
@@ -20,4 +20,4 @@
  结果  [R] 最近报告  [L] 历史对比  [E] 导出 HTML/PDF/打包
  工具  [D] 环境自检  [G] 打开 GUI（浏览器版）  [Q] 退出
 --------------------------------------------------------------
-请选择:</pre>
+请选择:

@@ -3,6 +3,8 @@ name: pages
 on:
   push:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -30,20 +32,28 @@ jobs:
           pip install -e ".[gui]"
           pip install playwright
           playwright install chromium --with-deps
-      - name: Resolve latest release URL
-        id: release
+      - name: Resolve version
+        id: version
         run: |
-          URL=$(gh api repos/${{ github.repository }}/releases/latest --jq '.html_url' 2>/dev/null || true)
-          TAG=$(gh api repos/${{ github.repository }}/releases/latest --jq '.tag_name' 2>/dev/null || true)
-          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          # 指南里的 {{VERSION}} / Docker 截图镜像标签以仓库 pyproject 版本为准；
+          # release 页截图优先用同版本 tag（未发布时退回 releases 列表页）。
+          VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          TAG="v${VERSION}"
+          URL="https://github.com/${{ github.repository }}/releases"
+          if gh api "repos/${{ github.repository }}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "文档版本：${VERSION}（${URL}）"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Capture GUI screenshots
         run: >-
           python scripts/capture_gui.py --out site
-          --release-url "${{ steps.release.outputs.url }}"
-          --release-tag "${{ steps.release.outputs.tag }}"
+          --release-url "${{ steps.version.outputs.url }}"
+          --release-tag "${{ steps.version.outputs.tag }}"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

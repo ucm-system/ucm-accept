@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import json
 import os
 import re
 import shlex
@@ -60,7 +61,7 @@ SHOT_CAPTIONS = {
     "item-config": "每项配置 — 行内「配置」展开，改完即生效",
     "agent-config": "Agent 配置 — 内存要求与降级 smoke 提示",
     "progress": "执行进度 — 当前测试项、当前步骤、总进度条与逐项状态一目了然",
-    "running": "执行验收 — 运行中：进度与日志实时滚动（mock 演示模式）",
+    "running": "运行日志 — 每行带 [perf] / [multiturn] 等测试项前缀与进度百分比（mock 演示）",
     "report-history": "历史任务 — 报告区顶部可切换查看任意历史 run，导出跟随所选任务",
     "result": "验收结论 — 结论、各项状态与耗时一览",
     "report": "完整报告 — 自包含 HTML，可导出 PDF，离线归档分发",
@@ -115,17 +116,22 @@ def _pty_capture(inner: str, timeout: int = 180, feed: str = "") -> str:
     return (res.stdout or b"").decode("utf-8", "replace")
 
 
+def _guide_pack_env() -> str:
+    pack = os.environ.get("UCM_GUIDE_PACK", "")
+    return f'UCM_ASSETS_DIR="{pack}" ' if pack else "UCM_ASSETS_DIR= "
+
+
 def capture_cli_menu_html() -> str:
     """pty 跑一次交互菜单（立即 Q 退出），ANSI 输出转终端风格 HTML。"""
     out_dir = tempfile.mkdtemp(prefix="ucm-cli-")
-    inner = (f'cd "{ROOT}" && CUDA_VISIBLE_DEVICES="" UCM_ASSETS_DIR= '
+    inner = (f'cd "{ROOT}" && CUDA_VISIBLE_DEVICES="" {_guide_pack_env()}'
              f'"{sys.executable}" -m ucm_accept --mock --outputs "{out_dir}"')
     return _ansi_to_html(_pty_capture(inner, 120, feed='printf "Q\\n"'))
 
 
 def capture_doctor_html() -> str:
     """真实跑一次 --doctor（mock 引擎），ANSI 输出转终端风格 HTML。"""
-    inner = (f'cd "{ROOT}" && CUDA_VISIBLE_DEVICES="" UCM_ASSETS_DIR= '
+    inner = (f'cd "{ROOT}" && CUDA_VISIBLE_DEVICES="" {_guide_pack_env()}'
              f'"{sys.executable}" -m ucm_accept --doctor --mock')
     return _ansi_to_html(_pty_capture(inner, 180))
 
@@ -162,7 +168,7 @@ def _pty_run(engine: str, image: str, mounts: list[str], feed: str,
     """script -qec 外层 pty 跑交互容器，按键序列喂给 script 的 stdin。"""
     mount_args = " ".join(f"-v {m}" for m in mounts)
     inner = (f'{engine} run --rm -it {mount_args} {image} '
-             f'--mock --fast --outputs /data/outputs --config /dev/null')
+             f'--outputs /data/outputs --config /dev/null')
     cmd = f"script -qec {shlex.quote(inner)} /dev/null"
     if feed:
         cmd = f"({feed}) | {cmd}"
@@ -171,89 +177,120 @@ def _pty_run(engine: str, image: str, mounts: list[str], feed: str,
     out = (res.stdout or b"").decode("utf-8", "replace") + \
         (res.stderr or b"").decode("utf-8", "replace")
     out = out.replace("\r", "")
-    out = re.sub(r"\x1b\[K|\x1b\[\?2004[hl]|\x1b\[\d*[A-Za-z]", "", out)
+    out = re.sub(r"\x1b\[K|\x1b\[\?2004[hl]", "", out)
+    # 保留 ANSI 颜色（SGR），与 doctor / 验收菜单截图统一配色；只剥离光标控制序列
+    out = re.sub(r"\x1b\[(?![0-9;]*m)[0-9;?]*[A-Za-z]", "", out)
     return out
 
 
-def capture_docker_shots(pack: Path, version: str = "") -> dict[str, str]:
-    """真实拉取官方镜像并采集容器内 CLI 交互；不可用时回退仓库内置片段。"""
-    def term_html(cmd: str, output: str) -> str:
-        out = re.sub(r"\x1b\[K|\x1b\[\?2004[hl]|\x1b\[\d*[A-Za-z]", "", output)
-        out = _strip_tails(out.replace("\r", ""))
-        out = out.replace("&", "&amp;").replace("<", "&lt;")
-        return (
-            '<pre class="term"><span class="dim">$ </span>'
-            f'<span class="cmd">{cmd}</span>\n{out}</pre>'
-        )
+def _term_body(cmd: str, output: str) -> str:
+    """把一条命令 + 输出转成统一的终端窗口正文（含 ANSI 着色）。"""
+    body = _ansi_to_html(_strip_tails(output))
+    return (
+        '<span style="color:#8b949e">$ </span>'
+        f'<span style="color:#79c0ff">{_esc(cmd)}</span>\n{body}'
+    )
 
+
+def _load_static_term_shots() -> dict[str, tuple[str, str]]:
+    """无容器引擎/镜像拉取失败时的回退：仓库内置片段改为 (窗口标题, 正文 HTML)。"""
+    titles = {
+        "docker-cli": "docker run — 验收菜单",
+        "docker-import": "docker run — 导入资源包",
+        "docker-run": "docker run — 执行验收",
+        "docker-report": "docker run — 查看报告",
+    }
+    static_dir = ROOT / "scripts" / "term-shots"
+    shots: dict[str, tuple[str, str]] = {}
+    for path in sorted(static_dir.glob("*.html")):
+        shots[path.stem] = (titles.get(path.stem, path.stem), path.read_text(encoding="utf-8"))
+    return shots
+
+
+def capture_docker_shots(pack: Path, version: str = "") -> dict[str, tuple[str, str]]:
+    """真实拉取官方镜像并采集容器内 CLI 交互；返回 {name: (窗口标题, 正文 HTML)}。
+
+    统一输出为终端窗口正文，由 ``capture_terminal_shots`` 用同一套 macOS 窗口
+    样式截成 PNG，避免与 doctor / 验收菜单 截图风格割裂。
+    """
     def run(cmd: list[str], timeout: int) -> str:
         res = subprocess.run(cmd, capture_output=True, timeout=timeout)
         return ((res.stdout or b"") + (res.stderr or b"")).decode("utf-8", "replace")
 
-    shots: dict[str, str] = {}
     engine = shutil.which("podman") or shutil.which("docker")
-    static_dir = ROOT / "scripts" / "term-shots"
-
-    def load_static() -> dict[str, str]:
-        """无容器引擎/拉取失败时的回退：仓库内置的真实采集片段。"""
-        return {f.stem: f.read_text(encoding="utf-8")
-                for f in sorted(static_dir.glob("*.html"))}
-
     if not engine:
         print("  无容器引擎，Docker 终端图使用仓库内置片段", flush=True)
-        return load_static()
+        return _load_static_term_shots()
 
     image = f"ghcr.io/ucm-system/ucm-accept:{version or 'latest'}"
     print(f"  {engine} pull {image}（首次约几百 MB）…", flush=True)
     pull_out = run([engine, "pull", image], 900).lower()
     if "error" in pull_out or "denied" in pull_out or "not found" in pull_out:
         print("  镜像拉取失败，Docker 终端图使用仓库内置片段", flush=True)
-        return load_static()
+        return _load_static_term_shots()
 
+    shots: dict[str, tuple[str, str]] = {}
     mount = f"{pack}:/opt/ucm-accept/assets"
     out_dir = Path(tempfile.mkdtemp(prefix="ucm-docker-run-"))
     os.chmod(out_dir, 0o777)  # 容器内以 uid 999 运行
     outs = f"{out_dir}:/data/outputs"
+    run_cmd = f"docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \\\n  {image}"
 
     # ① 容器内菜单首屏（isatty：外层 pty）
     menu_out = _pty_run(engine, image, [mount, outs], 'sleep 3; printf "Q\n"', 120)
-    shots["docker-cli"] = term_html(
-        f"docker run --rm -it -v /data/ucm/assets:/opt/ucm-accept/assets \\\n  {image}",
-        _strip_tails(_clip(menu_out, "=" * 20, "请选择:")))
+    shots["docker-cli"] = (
+        image,
+        _term_body(run_cmd, _strip_tails(_clip(menu_out, "=" * 20, "请选择:"))),
+    )
 
     # ② P → [1] 导入资产包（容器内路径）；按键没对上就重试，别把「无效选择」截进图里
     import_feed = ('sleep 4; printf "P\n"; sleep 3; printf "1\n"; sleep 3; '
                    'printf "/opt/ucm-accept/assets\n"; sleep 8; printf "\n"; sleep 2; '
                    'printf "B\n"; sleep 2; printf "Q\n"')
+    p_out = ""
     for attempt in range(3):
         p_out = _pty_run(engine, image, [mount, outs], import_feed, 300)
         if "资源包路径" in p_out and "无效选择，请输入 1-3" not in p_out:
             break
         print(f"  导入截图第 {attempt + 1} 次没对上按键，重试", flush=True)
-    shots["docker-import"] = term_html(
-        "菜单 [P] → [1] 导入资源包（容器内挂载点 /opt/ucm-accept/assets）",
-        _strip_tails(_trim_main_menu(_clip(p_out, "── 资产包 ──"))))
+    shots["docker-import"] = (
+        image,
+        _term_body(
+            "菜单 [P] → [1] 导入资源包（容器内挂载点 /opt/ucm-accept/assets）",
+            _strip_tails(_trim_main_menu(_clip(p_out, "── 资产包 ──"))),
+        ),
+    )
 
     # ③ 真实跑一次（非交互），拿验收结论
     a_out = _clip(run([engine, "run", "--rm", "-v", mount, "-v", outs, image,
                        "--mock", "--fast", "--all", "--outputs", "/data/outputs"], 1800),
                   "验收结论：")
-    shots["docker-run"] = term_html(
-        f"docker run --rm … {image} --mock --fast --all",
-        _strip_tails(a_out))
+    shots["docker-run"] = (
+        image,
+        _term_body(f"docker run --rm … {image} --mock --fast --all", _strip_tails(a_out)),
+    )
 
     # ④ 菜单 [R] 读同一份输出目录里的报告
     r_out = _pty_run(engine, image, [mount, outs],
                      'sleep 4; printf "R\n"; sleep 3; printf "Q\n"', 300)
-    shots["docker-report"] = term_html(
-        "菜单 [R] 查看最近报告",
-        _strip_tails(_trim_main_menu(_clip(r_out, "验收结论："))))
+    shots["docker-report"] = (
+        image,
+        _term_body(
+            "菜单 [R] 查看最近报告",
+            _strip_tails(_trim_main_menu(_clip(r_out, "验收结论："))),
+        ),
+    )
 
     return shots
 
 
 def prepare_guide_pack(out_dir: Path) -> tuple[Path, Path]:
-    """生成演示用真实资产包（含 manifest）及其 tar.gz，返回 (pack_root, tar_path)。"""
+    """生成演示用真实资产包（含 manifest）及其 tar.xz，返回 (pack_root, tar_path)。
+
+    演示包按真实清单补齐 17 个 tokenizer 目录与两个多轮预构建文件，截图里的
+    「内置 tokenizer 17 个 / manifest 全部完整」才与现场资源包观感一致；文件
+    都是占位小文件，导入校验仍然秒级。
+    """
     pack = out_dir / "guide-pack"
     pack.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -261,6 +298,26 @@ def prepare_guide_pack(out_dir: Path) -> tuple[Path, Path]:
          "--init", "--seed-bundled"],
         cwd=str(ROOT), check=True, capture_output=True,
     )
+    manifest_path = ROOT / "packaging" / "assets-manifest.json"
+    try:
+        tokenizer_repos = json.loads(manifest_path.read_text(encoding="utf-8")).get("tokenizers", [])
+    except (OSError, json.JSONDecodeError):
+        tokenizer_repos = []
+    for repo in tokenizer_repos:
+        name = str(repo).rsplit("/", 1)[-1]
+        tok_dir = pack / "tokenizers" / name
+        tok_dir.mkdir(parents=True, exist_ok=True)
+        (tok_dir / "tokenizer.json").write_text('{"version": "1.0"}', encoding="utf-8")
+        (tok_dir / "tokenizer_config.json").write_text(
+            json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (tok_dir / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
+    # 多轮预构建占位文件：让 doctor / 导入摘要显示 4 个场景均可用
+    mt_dir = pack / "datasets" / "multiturn"
+    mt_dir.mkdir(parents=True, exist_ok=True)
+    (mt_dir / "swe_smith_agentic.json").write_text("[]\n", encoding="utf-8")
+    (mt_dir / "trie_merged_8k.jsonl").write_text("[]\n", encoding="utf-8")
     subprocess.run(
         [sys.executable, "scripts/prepare_assets.py", "--assets-dir", str(pack),
          "--output", str(pack / "manifest.json")],
@@ -289,6 +346,56 @@ def _term_window_html(title: str, body_html: str) -> str:
 </div></body></html>"""
 
 
+def _launch_chromium(p):
+    """启动 Chromium：优先 Playwright 自带，缺失时回退系统 Chrome/Edge。"""
+    try:
+        return p.chromium.launch(args=["--no-sandbox"])
+    except Exception:
+        candidates = [
+            os.environ.get("UCM_BROWSER_EXE", ""),
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+        ]
+        executable = next((path for path in candidates if path and Path(path).exists()), "")
+        if not executable:
+            raise
+        return p.chromium.launch(executable_path=executable, args=["--no-sandbox"])
+
+
+def capture_terminal_shots(
+    out_dir: Path,
+    docker_shots: dict[str, tuple[str, str]],
+    pages: list[dict],
+) -> None:
+    """把容器 CLI 交互输出用统一的 macOS 终端窗口样式截成 PNG（与 doctor/cli-menu 同风格）。"""
+    if not docker_shots:
+        return
+    from playwright.sync_api import sync_playwright
+
+    shots_dir = out_dir / "screenshots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    existing = {item["file"] for item in pages}
+    with sync_playwright() as p:
+        browser = _launch_chromium(p)
+        page = browser.new_page(viewport={"width": 1440, "height": 1080}, device_scale_factor=1.5)
+        for name, (title, body_html) in docker_shots.items():
+            if not body_html:
+                print(f"  Docker 终端截图 {name} 跳过（无输出）", flush=True)
+                continue
+            page.set_content(_term_window_html(title, body_html))
+            page.wait_for_timeout(400)
+            path = shots_dir / f"{name}.png"
+            page.locator("#term-window").screenshot(path=str(path))
+            file = f"screenshots/{name}.png"
+            if file not in existing:
+                pages.append({"file": file, "caption": DOCKER_CAPTIONS.get(name, name)})
+                existing.add(file)
+            print(f"  截图 {name}", flush=True)
+        browser.close()
+
+
 def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
     from playwright.sync_api import sync_playwright
 
@@ -314,21 +421,7 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         print(f"  截图 {name}", flush=True)
 
     with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(args=["--no-sandbox"])
-        except Exception:
-            # 本机未安装 Playwright 自带 Chromium 时回退系统 Chrome / Edge（CI 仍走自带）
-            candidates = [
-                os.environ.get("UCM_BROWSER_EXE", ""),
-                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                "/usr/bin/google-chrome",
-                "/usr/bin/chromium",
-            ]
-            executable = next((path for path in candidates if path and Path(path).exists()), "")
-            if not executable:
-                raise
-            browser = p.chromium.launch(executable_path=executable, args=["--no-sandbox"])
+        browser = _launch_chromium(p)
         page = browser.new_page(viewport={"width": 1440, "height": 1080}, device_scale_factor=1.5)
 
         # 1. Release 下载页（真实 GitHub 页面，失败则跳过不阻塞）
@@ -386,10 +479,14 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         page.locator("#item-agent").screenshot(path=str(shots_dir / "agent-config.png"))
         pages.append({"file": "screenshots/agent-config.png", "caption": SHOT_CAPTIONS["agent-config"]})
         print("  截图 agent-config", flush=True)
+        # 收起配置面板，避免后面运行态截图残留展开的输入框
+        page.locator("#item-multiturn button.link").first.click()
+        page.locator("#item-agent button.link").first.click()
+        page.wait_for_timeout(500)
 
-        # 7. 执行验收：运行态（先截进度面板，再截整页）
+        # 7. 执行验收：运行态（先截进度面板，再截日志区）
         page.click("text=执行勾选的验收测试")
-        page.wait_for_timeout(1200)
+        page.wait_for_timeout(1500)
         try:
             page.locator("#progress-card").scroll_into_view_if_needed()
             page.wait_for_timeout(400)
@@ -398,7 +495,8 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
             print("  截图 progress", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"  progress 截图跳过：{exc}", flush=True)
-        page.wait_for_timeout(900)
+        page.locator(".log-toolbar").scroll_into_view_if_needed()
+        page.wait_for_timeout(250)
         shot("running")
 
         # 8. 结论卡（等待 verdict 出现结论文本）
@@ -510,12 +608,14 @@ def _md_table_html(rows: list[str]) -> str:
             + "".join(body) + "</tbody></table>")
 
 
-def md_to_html(md_text: str, resolve_fig=None) -> str:
+def md_to_html(md_text: str, resolve_fig=None, heading_sink: list[dict] | None = None,
+               id_prefix: str = "guide") -> str:
     """极简 Markdown → HTML（站点文档用）：标题/代码块/表格/列表/图片/分隔线。
 
     - `<!--FIG:name-->` 交给 resolve_fig 换成真实截图；解析不到就整段丢弃，
       绝不留下「截图：…」这类占位文字。
     - 其他 HTML 注释一律丢弃。
+    - 标题自动分配稳定 id 并写入 heading_sink（供侧边目录锚点与滚动高亮使用）。
     """
     out: list[str] = []
     lines = md_text.splitlines()
@@ -570,9 +670,20 @@ def md_to_html(md_text: str, resolve_fig=None) -> str:
             continue
         if stripped.startswith("#"):
             level = len(stripped) - len(stripped.lstrip("#"))
-            text = _md_inline(stripped.lstrip("#").strip())
+            raw_text = stripped.lstrip("#").strip()
+            text = _md_inline(raw_text)
             tag = {1: "h2", 2: "h2", 3: "h3"}.get(level, "h4")
-            out.append(f"<{tag}>{text}</{tag}>")
+            heading_id = ""
+            if level in (1, 2, 3):
+                heading_id = f"{id_prefix}-sec-{len(heading_sink or []) + 1}"
+                if heading_sink is not None:
+                    plain = re.sub(r"`([^`]+)`", r"\1", raw_text)
+                    plain = re.sub(r"\*\*([^*]+)\*\*", r"\1", plain)
+                    heading_sink.append({"level": level, "text": plain, "id": heading_id})
+            attr = f' id="{heading_id}"' if heading_id else ""
+            if level == 1:
+                attr += ' class="doc-title"'
+            out.append(f"<{tag}{attr}>{text}</{tag}>")
             i += 1
             continue
         if stripped.startswith(">"):
@@ -605,15 +716,23 @@ def md_to_html(md_text: str, resolve_fig=None) -> str:
     return "\n".join(x for x in out if x)
 
 
-def _load_draft(name: str, version: str = "", resolve_fig=None) -> str:
-    """读取 docs/drafts 下的指南并渲染成 HTML；{{VERSION}} 换成当前发布版本。"""
+def _load_draft(name: str, version: str = "", resolve_fig=None,
+                id_prefix: str = "guide") -> tuple[str, list[dict]]:
+    """读取 docs/drafts 下的指南并渲染成 HTML；返回 (HTML, 标题列表)。"""
     draft = ROOT / "docs" / "drafts" / name
     if not draft.exists():
         raise SystemExit(f"指南缺失：docs/drafts/{name}")
     text = draft.read_text(encoding="utf-8")
     if not version:
         raise SystemExit("无法解析当前发布版本号（指南里的 {{VERSION}} 没法替换）")
-    return md_to_html(text.replace("{{VERSION}}", version), resolve_fig=resolve_fig)
+    headings: list[dict] = []
+    html = md_to_html(
+        text.replace("{{VERSION}}", version),
+        resolve_fig=resolve_fig,
+        heading_sink=headings,
+        id_prefix=id_prefix,
+    )
+    return html, headings
 
 
 def _self_check(html: str, out_dir: Path) -> None:
@@ -631,10 +750,26 @@ def _self_check(html: str, out_dir: Path) -> None:
         raise SystemExit("站点自检失败：\n  - " + "\n  - ".join(problems))
 
 
+def _toc_html(headings: list[dict], prefix: str) -> str:
+    """侧边栏目录：跳过指南标题（level 1），step 标题列为一层，FAQ 问题列为子项。"""
+    items = ['<div class="toc-title">本页目录</div>']
+    for heading in headings:
+        if heading["level"] == 1:
+            continue
+        cls = "sub" if heading["level"] == 3 else ""
+        text = heading["text"]
+        items.append(
+            f'<a class="{cls}" href="#{heading["id"]}" data-target="{heading["id"]}">{_esc(text)}</a>'
+        )
+    items.append(
+        '<a class="toc-top" href="#top">↑ 回到顶部</a>'
+    )
+    return "\n".join(items)
+
+
 def write_index(out_dir: Path, pages: list[dict], release_url: str,
-                docker_shots: dict[str, str] | None = None, version: str = "") -> None:
+                docker_shots: dict | None = None, version: str = "") -> None:
     by_file = {p["file"]: p["caption"] for p in pages}
-    docker_shots = docker_shots or {}
 
     def fig(name: str, alt: str | None = None) -> str:
         key = next((k for k in by_file if k.endswith(f"/{name}.png")), "")
@@ -644,23 +779,16 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
         return (f'<figure><img src="{key}" alt="{_esc(cap)}" loading="lazy">'
                 f"<figcaption>{_esc(cap)}</figcaption></figure>")
 
-    def term_fig(name: str, alt: str | None = None) -> str:
-        if name not in docker_shots:
-            return ""
-        cap = alt or DOCKER_CAPTIONS.get(name, name)
-        return (f'<figure><div class="termwrap">{docker_shots[name]}</div>'
-                f"<figcaption>{_esc(cap)}</figcaption></figure>")
-
     def resolve(name: str, alt: str | None = None) -> str:
-        html = term_fig(name, alt) if name.startswith("docker") else fig(name, alt)
+        html = fig(name, alt)
         if not html:
             print(f"  警告：指南引用的图 {name} 没有采集到，本处留空", flush=True)
         return html
 
     release_href = release_url or "https://github.com/ucm-system/ucm-accept/releases"
-    win = _load_draft("quickstart-windows-gui.md", version, resolve)
-    browser = _load_draft("quickstart-docker-browser.md", version, resolve)
-    cli = _load_draft("quickstart-docker-cli.md", version, resolve)
+    win_html, win_toc = _load_draft("quickstart-windows-gui.md", version, resolve, "win")
+    browser_html, browser_toc = _load_draft("quickstart-docker-browser.md", version, resolve, "browser")
+    cli_html, cli_toc = _load_draft("quickstart-docker-cli.md", version, resolve, "cli")
 
     html = f"""<!DOCTYPE html>
 <html lang="zh_CN">
@@ -675,19 +803,36 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
          -webkit-font-smoothing:antialiased; }}
   nav {{ position:sticky; top:0; background:rgba(255,255,255,.85); backdrop-filter:blur(14px);
         border-bottom:1px solid var(--line); z-index:10; }}
-  nav div {{ max-width:1080px; margin:0 auto; padding:14px 16px; display:flex; gap:22px;
+  nav div {{ max-width:1280px; margin:0 auto; padding:14px 18px; display:flex; gap:22px;
              font-size:13px; font-weight:600; }}
   nav a {{ color:var(--ink); text-decoration:none; opacity:.85 }}
   nav a:hover {{ color:var(--blue); opacity:1 }}
-  header {{ max-width:1080px; margin:0 auto; padding:64px 16px 8px; }}
+  header {{ max-width:1280px; margin:0 auto; padding:64px 18px 8px; }}
   header .eyebrow {{ font-size:12px; letter-spacing:.18em; color:var(--muted); font-weight:600;
                      text-transform:uppercase; }}
   header h1 {{ margin:10px 0 6px; font-size:44px; font-weight:700; letter-spacing:-.02em; }}
   header p {{ margin:0; color:var(--muted); font-size:16px; line-height:1.7; max-width:760px }}
   header .cta {{ display:inline-block; margin-top:18px; background:var(--blue); color:#fff;
                  padding:12px 26px; border-radius:999px; text-decoration:none; font-size:15px }}
-  main {{ max-width:1080px; margin:12px auto 0; padding:0 16px 40px }}
+  main {{ max-width:1280px; margin:12px auto 0; padding:0 18px 40px }}
+  .layout {{ display:grid; grid-template-columns:236px minmax(0,1fr); gap:28px; align-items:start }}
+  .content {{ min-width:0 }}
+  aside.toc {{ position:sticky; top:68px; max-height:calc(100vh - 90px); overflow:auto;
+               background:#fff; border:1px solid var(--line); border-radius:16px;
+               padding:14px 10px 10px; box-shadow:0 4px 14px rgba(0,0,0,.04); font-size:13px }}
+  aside.toc[hidden] {{ display:none }}
+  .toc-title {{ font-size:11.5px; letter-spacing:.1em; color:var(--muted); font-weight:700;
+                padding:2px 10px 8px; }}
+  aside.toc a {{ display:block; padding:6px 10px; border-radius:8px; color:#424245;
+                 text-decoration:none; line-height:1.45; margin:1px 0 }}
+  aside.toc a:hover {{ background:#f5f5f7; color:var(--blue) }}
+  aside.toc a.active {{ background:rgba(0,113,227,.1); color:var(--blue); font-weight:650 }}
+  aside.toc a.sub {{ padding-left:24px; font-size:12px; color:var(--muted) }}
+  aside.toc a.toc-top {{ margin-top:8px; border-top:1px solid var(--line); padding-top:9px;
+                         color:var(--muted); font-size:12px }}
+  .guide h1, .guide h2, .guide h3 {{ scroll-margin-top:80px }}
   .guide h2 {{ margin:48px 0 12px; font-size:24px; letter-spacing:-.01em }}
+  .guide h2.doc-title {{ margin-top:10px; font-size:30px }}
   .guide h3 {{ margin:28px 0 8px; font-size:17px }}
   .guide h4 {{ margin:20px 0 6px; font-size:15px }}
   .guide p {{ margin:0 0 12px; color:#424245; font-size:15px; line-height:1.75 }}
@@ -710,8 +855,8 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
             box-shadow:0 4px 12px rgba(0,0,0,.05) }}
   figure img {{ width:100%; display:block }}
   figcaption {{ padding:11px 18px; font-size:12.5px; color:var(--muted); border-top:1px solid var(--line) }}
-  .modes {{ display:flex; background:#e8e8ed; border-radius:12px; padding:3px;
-            width:fit-content; margin:36px auto 8px }}
+  .modes {{ display:flex; flex-wrap:wrap; background:#e8e8ed; border-radius:12px; padding:3px;
+            width:fit-content; margin:26px 0 2px; grid-column:1 / -1 }}
   .mode-btn {{ border:0; background:transparent; padding:9px 22px; border-radius:10px;
               font-size:13.5px; font-weight:600; color:var(--muted); cursor:pointer }}
   .mode-btn.active {{ background:#fff; color:var(--ink); box-shadow:0 1px 4px rgba(0,0,0,.12) }}
@@ -723,6 +868,14 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
               font-size:12px; line-height:1.5; white-space:pre-wrap }}
   pre.term .dim {{ color:#8b949e }}
   pre.term .cmd {{ color:#79c0ff }}
+  @media (max-width: 920px) {{
+    .layout {{ grid-template-columns:1fr; gap:14px }}
+    aside.toc {{ position:static; max-height:230px }}
+    aside.toc a.sub {{ display:none }}
+    .modes {{ margin-top:18px }}
+    header {{ padding-top:38px }}
+    header h1 {{ font-size:32px }}
+  }}
   footer {{ text-align:center; color:var(--muted); font-size:12px; padding:26px 16px 40px }}
 </style>
 </head>
@@ -739,22 +892,66 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
   <a class="cta" href="{release_href}">前往 Releases 下载</a>
 </header>
 <main id="steps">
-<div class="modes">
-  <button class="mode-btn active" data-mode="browser">服务器容器部署 + 浏览器访问（推荐）</button>
-  <button class="mode-btn" data-mode="win">Windows 纯界面</button>
-  <button class="mode-btn" data-mode="cli">服务器 Docker 纯 CLI</button>
+<div class="layout">
+  <div class="modes">
+    <button class="mode-btn active" data-mode="browser">服务器容器部署 + 浏览器访问（推荐）</button>
+    <button class="mode-btn" data-mode="win">Windows 纯界面</button>
+    <button class="mode-btn" data-mode="cli">服务器 Docker 纯 CLI</button>
+  </div>
+  <aside class="toc" data-mode="browser">{_toc_html(browser_toc, "browser")}</aside>
+  <aside class="toc" data-mode="win" hidden>{_toc_html(win_toc, "win")}</aside>
+  <aside class="toc" data-mode="cli" hidden>{_toc_html(cli_toc, "cli")}</aside>
+  <div class="content">
+    <section id="mode-browser" class="guide">{browser_html}</section>
+    <section id="mode-win" class="guide" hidden>{win_html}</section>
+    <section id="mode-cli" class="guide" hidden>{cli_html}</section>
+  </div>
 </div>
-<section id="mode-browser" class="guide">{browser}</section>
-<section id="mode-win" class="guide" hidden>{win}</section>
-<section id="mode-cli" class="guide" hidden>{cli}</section>
 <script>
-document.querySelectorAll(".mode-btn").forEach(function(btn){{
-  btn.addEventListener("click", function(){{
-    document.querySelectorAll(".mode-btn").forEach(function(b){{b.classList.remove("active")}});
-    btn.classList.add("active");
-    document.querySelectorAll("[id^=mode-]").forEach(function(s){{s.hidden = s.id !== "mode-" + btn.dataset.mode}});
+(function(){{
+  var currentMode = "browser";
+  function tocLinks(mode) {{
+    return Array.prototype.slice.call(
+      document.querySelectorAll('aside.toc[data-mode="' + mode + '"] a[data-target]')
+    );
+  }}
+  function updateToc() {{
+    var links = tocLinks(currentMode);
+    if (!links.length) return;
+    var active = links[0];
+    for (var i = 0; i < links.length; i++) {{
+      var el = document.getElementById(links[i].dataset.target);
+      if (el && el.getBoundingClientRect().top <= 110) active = links[i];
+    }}
+    links.forEach(function(a){{ a.classList.toggle("active", a === active); }});
+  }}
+  function setMode(mode) {{
+    currentMode = mode;
+    document.querySelectorAll(".mode-btn").forEach(function(b){{
+      b.classList.toggle("active", b.dataset.mode === mode);
+    }});
+    document.querySelectorAll("[id^=mode-]").forEach(function(s){{
+      s.hidden = s.id !== "mode-" + mode;
+    }});
+    document.querySelectorAll("aside.toc").forEach(function(a){{
+      a.hidden = a.dataset.mode !== mode;
+    }});
+    updateToc();
+  }}
+  document.querySelectorAll(".mode-btn").forEach(function(btn){{
+    btn.addEventListener("click", function(){{
+      setMode(btn.dataset.mode);
+      window.scrollTo({{top: document.getElementById("steps").offsetTop - 60, behavior: "smooth"}});
+    }});
   }});
-}});
+  var ticking = false;
+  window.addEventListener("scroll", function(){{
+    if (ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(function(){{ updateToc(); ticking = false; }});
+  }}, {{passive: true}});
+  updateToc();
+}})();
 </script>
 </main>
 <footer>ucm-accept · GitHub Pages 自动发布 · 所有测试由 EvalScope 原生引擎执行</footer>
@@ -800,11 +997,11 @@ def main() -> int:
         for png in src.glob("*.png"):
             if png.resolve().parent != shots:
                 shutil.copy2(png, shots / png.name)
-        pages = [{"file": f"screenshots/{p.name}", "caption": SHOT_CAPTIONS.get(p.stem, p.stem)}
-                 for p in sorted(shots.glob("*.png"))]
-        docker_shots = {f.stem: f.read_text(encoding="utf-8")
-                        for f in sorted((ROOT / "scripts" / "term-shots").glob("*.html"))}
-        write_index(out_dir, pages, args.release_url, docker_shots, version)
+        pages = []
+        for png in sorted(shots.glob("*.png")):
+            caption = SHOT_CAPTIONS.get(png.stem) or DOCKER_CAPTIONS.get(png.stem) or png.stem
+            pages.append({"file": f"screenshots/{png.name}", "caption": caption})
+        write_index(out_dir, pages, args.release_url, None, version)
         print(f"站点已生成（复用截图）：{out_dir}")
         return 0
 
@@ -812,11 +1009,12 @@ def main() -> int:
     pack, tar_path = prepare_guide_pack(out_dir)
     os.environ["UCM_GUIDE_PACK"] = str(pack)
 
+    gui_env = {k: v for k, v in os.environ.items() if k != "UCM_ASSETS_DIR"}
     gui = subprocess.Popen(
         [sys.executable, "-m", "ucm_accept", "--gui", "--mock", "--no-browser",
          "--port", str(PORT), "--outputs", str(out_dir / "outputs")],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT),
-        env={**os.environ, "UCM_ASSETS_DIR": str(pack)},
+        env=gui_env,
     )
     try:
         if not wait_ready():
@@ -825,13 +1023,14 @@ def main() -> int:
         try:
             pages = capture(out_dir, tar_path, args.release_url)
             docker_shots = capture_docker_shots(pack, version)
+            capture_terminal_shots(out_dir, docker_shots, pages)
         finally:
             subprocess.run(["taskkill", "/F", "/PID", str(gui.pid)] if sys.platform == "win32"
                            else ["kill", str(gui.pid)], capture_output=True)
     finally:
         if gui.poll() is None:
             gui.terminate()
-    write_index(out_dir, pages, args.release_url, docker_shots, version)
+    write_index(out_dir, pages, args.release_url, None, version)
     print(f"站点已生成：{out_dir}")
     return 0
 
