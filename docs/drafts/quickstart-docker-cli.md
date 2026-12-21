@@ -68,13 +68,15 @@ docker run --rm -v /data/ucm:/data \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
   ghcr.io/ucm-system/ucm-accept:{{VERSION}} --mock --fast --items perf,multiturn
 
-# 4) 全五项真实验收
+# 4) 全五项真实验收（把 <模型目录名> 换成推理服务实际模型目录）
 docker run --rm \
   -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm:/data \
+  -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   --add-host=host.docker.internal:host-gateway \
   -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
   -e UCM_MODEL=Qwen2.5-0.5B-Instruct \
+  -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
   ghcr.io/ucm-system/ucm-accept:{{VERSION}} --items perf,multiturn,sla,accuracy,agent \
   --report /data/report-final.html 2>&1 | tee /data/ucm/accept-console.log
 
