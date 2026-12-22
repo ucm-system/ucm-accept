@@ -245,6 +245,86 @@ def test_agentx_aiperf_progress_maps_phases_monotonically(config: Config):
     )
 
 
+def test_agentx_warmup_processing_records_does_not_jump_to_final(config: Config):
+    """回归：Warmup 结束时的 Processing Records 0/N 不能把进度提前抬到最终 94%–99%。"""
+    from ucm_accept.models import ItemResult, Status
+
+    orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
+    orchestrator._current = ItemResult(key="agent", name="Agent 场景测试", status=Status.RUNNING)
+    orchestrator._begin_step("Agent 长会话测试（标准 256K）", 0.0, 1.0)
+    events = []
+    orchestrator.progress = events.append
+    log = orchestrator._log_fn()
+
+    log("Warmup: 4/4 |██████| 100% [00:02<00:00]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.18) < 0.01
+
+    # 实测 Warmup 结束会紧跟一条 Processing Records 0/4（属于预热收尾）
+    log("Processing Records: 0/4 |          | 0% [00:00<00:01]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.18) < 0.01
+    assert "预热收尾" in snap["step"]
+
+    # 进入 Profiling 后不能因全局单调取大锁死在 94%
+    log("Profiling:  1% |█         | [00:05<08:55]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.207) < 0.01
+    assert "压测采样" in snap["step"] and "1%" in snap["step"]
+
+    # 即使 Warmup 的 Processing Records 心跳晚到，也不应抢占最终汇总阶段
+    log("Processing Records: 0/4 |          | 0% [00:00<00:01]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.207) < 0.01
+    assert "压测采样" in snap["step"]
+
+    log("Profiling: 97% |█████████ | [08:15<00:15]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.879) < 0.01
+
+    # 压测采样接近结束后才进入最终汇总阶段
+    log("Processing Records: 0/488 |          | 0% [00:00<00:03]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.94) < 0.01
+    assert "汇总记录" in snap["step"] and "0/488" in snap["step"]
+
+    log("Processing Records: 488/488 |██████| 100% [00:03<00:00]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.99) < 0.01
+    assert "汇总记录" in snap["step"]
+
+    fractions = [e.fraction for e in events]
+    assert all(b >= a - 1e-9 for a, b in zip(fractions, fractions[1:], strict=False))
+
+
+def test_agentx_profiling_grace_period_after_profiling(config: Config):
+    """Profiling 完成后的 Grace Period 才能进入 90%–94% 区间。"""
+    from ucm_accept.models import ItemResult, Status
+
+    orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
+    orchestrator._current = ItemResult(key="agent", name="Agent 场景测试", status=Status.RUNNING)
+    orchestrator._begin_step("Agent 长会话测试（标准 256K）", 0.0, 1.0)
+    log = orchestrator._log_fn()
+
+    # Profiling 还没怎么跑时，Grace Period 行属于异常早到，忽略
+    log("Profiling:  1% |█         | [00:05<08:55]")
+    log("Profiling Grace Period: 0% |          | [00:00<00:05]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.207) < 0.01
+    assert "压测采样" in snap["step"]
+
+    log("Profiling: 100% |██████████| [08:30<00:00]")
+    log("Profiling Grace Period: 50% |█████     | [00:02<00:02]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.92) < 0.01
+    assert "压测收尾" in snap["step"]
+
+    log("Processing Records: 0/488 |          | 0% [00:00<00:03]")
+    snap = orchestrator.progress_snapshot()
+    assert abs(snap["fraction"] - 0.94) < 0.01
+    assert "汇总记录" in snap["step"]
+
+
 def test_multiturn_multi_scenario_overall_is_monotonic(config: Config):
     config.set("run.items", ["multiturn"])
     events = []

@@ -94,6 +94,9 @@ class Orchestrator:
         self._last_progress_emit = 0.0
         self._last_progress_value = -1.0
         self._sla_checks = 0
+        self._agent_stage = ""
+        self._agent_profiling_pct = 0.0
+        self._agent_phase_desc = ""
         self._selected_keys = list(ITEM_KEYS)
         self._progress: dict[str, Any] = {
             "run_id": self.run_id,
@@ -351,17 +354,11 @@ class Orchestrator:
         return pct
 
     # AgentX 先重建 Weka 数据集，再由 AIPerf 依次输出 Warmup / Profiling /
-    # Processing Records 等进度条；每个阶段各自从 0% 开始。按阶段映射到单步内
-    # 区间，避免阶段切换回跳，也避免 Profiling 到 100% 时界面误显示整项已完成
-    # （后面还有记录汇总）。
+    # Processing Records 等进度条；每个阶段各自从 0% 开始。按阶段状态机映射到
+    # 单步内区间，避免阶段切换回跳，也避免 Profiling 到 100% 时界面误显示整项
+    # 已完成（后面还有记录汇总）；Warmup 结束时的 Processing Records 0/N 只算
+    # 预热收尾，不占用最终汇总的 94%–99% 区间。
     _AGENT_REBUILD_END = 0.15
-    _AGENT_PHASE_RANGES: tuple[tuple[str, float, float, str], ...] = (
-        ("warmup grace period", 0.18, 0.20, "预热收尾"),
-        ("profiling grace period", 0.90, 0.94, "压测收尾"),
-        ("processing records", 0.94, 0.99, "汇总记录"),
-        ("warmup", 0.15, 0.18, "预热"),
-        ("profiling", 0.20, 0.90, "压测采样"),
-    )
     _WEKA_COUNT_RE = re.compile(
         r"WekaTraceLoader: reconstructed\s+(\d+)/(\d+)\s+\("
     )
@@ -379,37 +376,84 @@ class Orchestrator:
 
     def _agent_line_progress(self, line: str) -> tuple[float, str] | None:
         """从 AgentX 数据集重建日志提取进度，映射到项内 0~15% 区间。"""
+        if self._agent_stage not in {"", "rebuild"}:
+            return None
+        result: tuple[float, str] | None = None
         match = self._WEKA_COUNT_RE.search(line)
         if match:
             done, total = int(match.group(1)), max(1, int(match.group(2)))
             pct = max(0.0, min(1.0, done / total))
-            return (
+            result = (
                 self._AGENT_REBUILD_END * pct,
                 f"重建数据集 {done}/{total}（{pct * 100:.0f}%）",
             )
-        match = self._WEKA_SPAWN_RE.search(line)
-        if match:
-            workers, total = int(match.group(1)), int(match.group(2))
-            return (
-                0.0,
-                f"重建数据集 0/{total}（启动 {workers} 个 worker）",
-            )
-        match = self._WEKA_PARSING_RE.search(line)
-        if match:
-            return 0.0, f"读取 traces（{match.group(1)} 个文件）"
-        if self._WEKA_ASSEMBLE_RE.search(line):
-            return self._AGENT_REBUILD_END * 0.98, "重建数据集 · 汇总会话"
-        if self._WEKA_READY_RE.search(line):
-            return self._AGENT_REBUILD_END, "数据集重建完成"
-        return None
+        else:
+            match = self._WEKA_SPAWN_RE.search(line)
+            if match:
+                workers, total = int(match.group(1)), int(match.group(2))
+                result = (
+                    0.0,
+                    f"重建数据集 0/{total}（启动 {workers} 个 worker）",
+                )
+            elif (match := self._WEKA_PARSING_RE.search(line)) is not None:
+                result = 0.0, f"读取 traces（{match.group(1)} 个文件）"
+            elif self._WEKA_ASSEMBLE_RE.search(line):
+                result = self._AGENT_REBUILD_END * 0.98, "重建数据集 · 汇总会话"
+            elif self._WEKA_READY_RE.search(line):
+                result = self._AGENT_REBUILD_END, "数据集重建完成"
+        if result is not None:
+            self._agent_stage = "rebuild"
+        return result
 
-    @classmethod
-    def _map_agent_progress(cls, desc: str, pct: float) -> tuple[float, str]:
-        """把 AIPerf 阶段进度映射为 AgentX 项内进度与中文步骤名。"""
+    def _reset_agent_progress(self) -> None:
+        """开始新的 AgentX 项时重置阶段状态机。"""
+        self._agent_stage = ""
+        self._agent_profiling_pct = 0.0
+        self._agent_phase_desc = ""
+
+    def _map_agent_progress(self, desc: str, pct: float) -> tuple[float, str] | None:
+        """按 AIPerf 阶段顺序映射 AgentX 项内进度与中文步骤名。
+
+        AIPerf 在每个 phase 结束时也会输出一条 ``Processing Records`` 进度条
+        （Warmup 结束时同样会出现 0/N 起始），不能一看到它就映射到最终 94%–99%；
+        只有压测采样接近/完成后出现的 Processing Records 才属于最终汇总阶段。
+        返回 None 表示该行属于已过期的旧阶段进度条，应忽略。
+        """
         lowered = (desc or "").strip().lower()
-        for phase, start, end, label in cls._AGENT_PHASE_RANGES:
-            if lowered == phase or lowered.startswith(phase):
-                return start + (end - start) * pct, label
+        if lowered.startswith("warmup grace period"):
+            if self._agent_stage in {"profiling", "grace", "records"}:
+                return None
+            self._agent_stage = "warmup"
+            return 0.18 + 0.02 * pct, "预热收尾"
+        if lowered.startswith("warmup"):
+            if self._agent_stage in {"profiling", "grace", "records"}:
+                return None
+            self._agent_stage = "warmup"
+            return 0.15 + 0.03 * pct, "预热"
+        if lowered.startswith("profiling grace period"):
+            if self._agent_stage == "records" or self._agent_profiling_pct < 0.5:
+                return None
+            self._agent_stage = "grace"
+            return 0.90 + 0.04 * pct, "压测收尾"
+        if lowered.startswith("profiling"):
+            if self._agent_stage in {"grace", "records"}:
+                return None
+            self._agent_stage = "profiling"
+            self._agent_profiling_pct = max(self._agent_profiling_pct, pct)
+            return 0.20 + 0.70 * pct, "压测采样"
+        if lowered.startswith("processing records"):
+            profiling_done = (
+                self._agent_profiling_pct >= 0.5
+                or self._agent_stage in {"grace", "records"}
+            )
+            if self._agent_stage in {"profiling", "grace", "records"} and profiling_done:
+                self._agent_stage = "records"
+                return 0.94 + 0.05 * pct, "汇总记录"
+            if self._agent_stage == "profiling":
+                # Warmup 阶段的 Processing Records 心跳晚到：忽略，避免抢占最终阶段区间
+                return None
+            self._agent_stage = "warmup"
+            return 0.18 + 0.02 * pct, "预热收尾"
         return pct, desc
 
     def _log_fn(self):
@@ -450,8 +494,14 @@ class Orchestrator:
             progress = parse_tqdm_progress(clean)
             if progress is not None:
                 pct, desc, n, total = progress
+                phase_changed = False
                 if current_key == "agent":
-                    mapped, phase_desc = self._map_agent_progress(desc, pct)
+                    mapped_result = self._map_agent_progress(desc, pct)
+                    if mapped_result is None:
+                        return
+                    mapped, phase_desc = mapped_result
+                    phase_changed = phase_desc != self._agent_phase_desc
+                    self._agent_phase_desc = phase_desc
                     fraction = self._step_start + (self._step_end - self._step_start) * mapped
                     # AgentX 多阶段可能各自重置进度条，保持单调
                     fraction = max(fraction, self._fraction)
@@ -475,7 +525,8 @@ class Orchestrator:
                     step_text = f"{self._step_label} · {detail}"
                 now = time.monotonic()
                 if (
-                    pct >= 1.0
+                    phase_changed
+                    or pct >= 1.0
                     or now - self._last_progress_emit >= 1.0
                     or abs(fraction - self._last_progress_value) >= 0.005
                 ):
@@ -1423,6 +1474,7 @@ class Orchestrator:
             extra_args=[str(arg) for arg in (self.config.get("agent.extra_args", []) or [])],
         )
         output_dir = ensure_dir(self.raw_root / "agent")
+        self._reset_agent_progress()
         self._begin_step(
             f"Agent 长会话测试（{'降级 smoke' if degraded else '标准 256K'}）",
             0.0,

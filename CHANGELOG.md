@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.3 — 2026-12-22
+
+### Fixed
+
+- **AgentX 阶段进度跳变**：Warmup 结束时的 `Processing Records 0/N` 被误判为最终汇总阶段，
+  映射到 94% 后被全局单调取大锁死，导致整个 Profiling 采样阶段停在 94%。现改为按阶段状态机
+  推进：Warmup 的 `Processing Records` 归入预热收尾（18%–20%），仅当压测采样已过半/结束后的
+  `Processing Records` 才进入最终汇总（94%–99%）；旧阶段晚到的进度条忽略，阶段切换时立即
+  刷新步骤文案。
+
 ## 1.6.2 — 2026-12-22
 
 ### Fixed
