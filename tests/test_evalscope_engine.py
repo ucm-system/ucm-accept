@@ -66,6 +66,7 @@ def test_accuracy_parses_native_report(tmp_path: Path, engine: EvalScopeEngine):
     command = (tmp_path / "accuracy" / "command.txt").read_text(encoding="utf-8")
     assert "evalscope eval" in command or "fake_evalscope" in command
     assert "--datasets gsm8k" in command
+    assert "--eval-batch-size 16" in command
     assert (tmp_path / "accuracy" / "ucm_accuracy_run.json").exists()
 
 

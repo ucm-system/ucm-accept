@@ -66,25 +66,60 @@ def merge_parts(source: Path, progress: ProgressFn = _noop_progress) -> Path:
     截断文件拖到最后 SHA256 才失败；同级存在 ``<name>.sha256`` 时合并后先校验整体包。
     """
     merged = source.parent / source.name.rsplit(PART_SUFFIX, 1)[0]
-    if merged.exists():
-        progress("merge", f"已存在合并文件，直接复用：{merged.name}")
-        return merged
     parts = sorted(source.parent.glob(merged.name + PART_SUFFIX + "*"))
     if not parts:
+        if merged.exists():
+            progress("merge", f"已存在合并文件，直接复用：{merged.name}")
+            return merged
         raise FileNotFoundError(f"未找到分卷文件：{merged.name}{PART_SUFFIX}*")
     numbers: list[int] = []
+    declared_total: int | None = None
     for part in parts:
         suffix = part.name.rsplit(PART_SUFFIX, 1)[1]
-        if not suffix.isdigit():
-            raise ValueError(f"无法识别的分卷编号（期望 part-00 / part-01…）：{part.name}")
-        numbers.append(int(suffix))
-    if numbers != list(range(len(numbers))):
-        missing = "、".join(f"part-{n:02d}" for n in range(len(numbers)) if n not in numbers)
+        of_match = re.fullmatch(r"(\d+)-of-(\d+)", suffix)
+        if of_match:
+            numbers.append(int(of_match.group(1)))
+            total_val = int(of_match.group(2))
+            if declared_total is None:
+                declared_total = total_val
+            elif declared_total != total_val:
+                raise ValueError(f"分卷总卷数声明不一致：{part.name}（期望共 {declared_total} 卷）")
+        elif suffix.isdigit():
+            numbers.append(int(suffix))
+        else:
+            raise ValueError(f"无法识别的分卷编号（期望 part-00 / part-00-of-03…）：{part.name}")
+    # 兼容可选的 <merged>.parts 元信息文件（内容为总卷数整数或 {"total_parts": N}）
+    parts_meta = merged.with_name(merged.name + ".parts")
+    if declared_total is None and parts_meta.exists():
+        try:
+            raw_meta = parts_meta.read_text(encoding="utf-8").strip()
+            if raw_meta.isdigit():
+                declared_total = int(raw_meta)
+            else:
+                declared_total = int((json.loads(raw_meta) or {}).get("total_parts") or 0) or None
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+    expected_count = declared_total if declared_total is not None else len(numbers)
+    if sorted(numbers) != list(range(expected_count)):
+        missing = "、".join(f"part-{n:02d}" for n in range(expected_count) if n not in numbers)
         raise ValueError(
-            f"分卷不完整：检测到 {len(numbers)} 个分卷，缺少 {missing}。"
+            f"分卷不完整：检测到 {len(numbers)}/{expected_count} 个分卷，缺少 {missing}。"
             "请确认全部分卷已下载完整并放在同一目录后重试。"
         )
     total_bytes = sum(part.stat().st_size for part in parts)
+    if merged.exists():
+        # 复用前校验：如果上次合并中断留下半截文件（大小或 SHA256 不符），自动重合
+        size_ok = merged.stat().st_size == total_bytes
+        if size_ok:
+            try:
+                _verify_merged_checksum(merged, progress)
+                progress("merge", f"已存在完整合并文件，直接复用：{merged.name}")
+                return merged
+            except ValueError:
+                progress("merge", f"已有合并文件校验失败，重新合并：{merged.name}")
+        else:
+            progress("merge", f"已有合并文件大小不符（疑似上次合并中断），重新合并：{merged.name}")
+            merged.unlink(missing_ok=True)
     progress("merge", f"开始合并 {len(parts)} 个分卷，共 {human_size(total_bytes)}")
     copied = 0
     next_report = _MERGE_REPORT_STEP

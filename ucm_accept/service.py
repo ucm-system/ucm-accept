@@ -119,6 +119,22 @@ class AcceptanceService:
     def last_probe(self) -> ProbeResult | None:
         return self._last_probe
 
+    def preflight_live(self, keys: list[str] | None = None) -> None:
+        """实机模式启动前预检：依赖（AgentX 需要 aiperf）+ 服务连通与模型名校验。"""
+        if self.mode != "live":
+            return
+        import importlib.util
+
+        selected = list(self.config.run_items() if keys is None else keys)
+        if "agent" in selected and importlib.util.find_spec("aiperf") is None:
+            raise UCMAcceptError(
+                "已选择 Agent 场景测试，但当前环境未安装 aiperf。"
+                "请执行 pip install 'evalscope[agentx]'（需 Python 3.11–3.13）或取消勾选 Agent 场景。"
+            )
+        result = self.check_connection()
+        if not result.connected:
+            raise UCMAcceptError(f"启动前连通性校验未通过：{result.message}")
+
     def run_item(
         self,
         key: str,
@@ -130,6 +146,7 @@ class AcceptanceService:
             raise UCMAcceptError("已有验收任务正在执行，请等待完成")
         self._running = True
         try:
+            self.preflight_live([key])
             # 每次执行都使用全新的 run（新 run_id/目录/报告），避免多次执行互相覆盖
             self._orchestrator = None
             self._engine = None
@@ -149,6 +166,7 @@ class AcceptanceService:
             raise UCMAcceptError("已有验收任务正在执行，请等待完成")
         self._running = True
         try:
+            self.preflight_live(keys)
             # 每次执行都使用全新的 run（新 run_id/目录/报告），避免多次执行互相覆盖
             self._orchestrator = None
             self._engine = None

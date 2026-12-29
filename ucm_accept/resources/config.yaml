@@ -150,6 +150,8 @@ sla:
 
 accuracy:
   runs: 2
+  # 并发请求数（透传给 evalscope eval --eval-batch-size；EvalScope 原生默认为 1 串行）
+  eval_batch_size: 16
   # limit 不配置时跑全量；需要抽样时在数据集条目或此处单独设置 limit
   stability_threshold: 0.01
   request_timeout_s: 14400
@@ -184,6 +186,10 @@ accuracy:
 
 agent:
   dataset_name: AgentX-claudecode
+  # AgentX traces 变体选择：auto（≥128K 用 256k，否则 full）| 256k | full
+  dataset_variant: auto
+  # 自定义本地 AgentX traces 快照路径（留空则自动从资产包发现）
+  dataset_path: ""
   # EvalScope AgentX 默认 256K 上下文工作负载；低于该值只能降级为 smoke，指标不可比。
   context_required: 262144
   # 0 表示自动探测 /v1/models 的 max_model_len；探测不到时按 required 处理并提示。

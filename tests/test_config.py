@@ -156,3 +156,97 @@ def test_save_and_reload_roundtrip(tmp_path: Path):
     assert reloaded.get("endpoint.base_url") == "http://10.1.1.1:8000/v1"
     assert "gpqa" not in reloaded.enabled_accuracy_datasets()
     assert reloaded.get("endpoint.api_key", "") == ""
+
+
+def test_empty_tokenizer_rejected_when_perf_selected():
+    with pytest.raises(ConfigError, match="Tokenizer"):
+        Config.load(overrides={"run": {"items": ["perf"]}, "perf": {"tokenizer_path": ""}})
+
+
+def test_empty_tokenizer_allowed_when_only_accuracy_selected():
+    cfg = Config.load(overrides={"run": {"items": ["accuracy"]}, "perf": {"tokenizer_path": ""}})
+    assert cfg.run_items() == ["accuracy"]
+
+
+def test_perf_groups_validation():
+    with pytest.raises(ConfigError, match="perf.groups"):
+        Config.load(overrides={"perf": {"groups": [{"parallel": [], "number": 8, "input": 512, "output": 64}]}})
+    with pytest.raises(ConfigError, match="perf.groups"):
+        Config.load(overrides={"perf": {"groups": [{"parallel": [4], "number": 8, "input": 0, "output": 64}]}})
+    with pytest.raises(ConfigError, match="perf.groups"):
+        Config.load(overrides={"perf": {"groups": [{"parallel": [4], "number": 8, "input": 512, "output": 64, "prefix_ratio": 1.5}]}})
+
+
+def test_agent_requires_v1_endpoint():
+    with pytest.raises(ConfigError, match="/v1"):
+        Config.load(overrides={"run": {"items": ["agent"]}, "endpoint": {"base_url": "http://127.0.0.1:8000"}})
+
+
+def test_multiturn_selected_empty_and_turns_order():
+    with pytest.raises(ConfigError, match="多轮对话"):
+        Config.load(overrides={"run": {"items": ["multiturn"]}, "multiturn": {"scenarios_selected": []}})
+    with pytest.raises(ConfigError, match="min_turns"):
+        Config.load(overrides={"multiturn": {"min_turns": 10, "max_turns": 5}})
+
+
+def test_agent_dataset_variant_validation():
+    with pytest.raises(ConfigError, match="dataset_variant"):
+        Config.load(overrides={"agent": {"dataset_variant": "invalid"}})
+    cfg = Config.load(overrides={"agent": {"dataset_variant": "256k"}})
+    assert cfg.get("agent.dataset_variant") == "256k"
+
+
+def test_compare_ttft_seconds_and_zero_success_rate():
+    from ucm_accept.compare import build_compare_html
+    from ucm_accept.models import AcceptanceReport, ItemResult, Status
+
+    report = AcceptanceReport(
+        run_id="r1",
+        mode="live",
+        endpoint={"base_url": "http://127.0.0.1:8000/v1", "model": "m"},
+        started_at="2026-01-01T00:00:00+08:00",
+        items={
+            "perf": ItemResult(
+                key="perf",
+                name="基础性能测试",
+                status=Status.FAILED,
+                detail={
+                    "points": [
+                        {
+                            "concurrency": 8,
+                            "ttft_avg_ms": 2500.0,
+                            "ttft_p99_ms": 5000.0,
+                            "tpot_avg_ms": 40.0,
+                            "tpot_p99_ms": 60.0,
+                            "throughput_tok_s": 0.0,
+                            "success_rate": 0.0,
+                        }
+                    ]
+                },
+            ),
+            "sla": ItemResult(
+                key="sla",
+                name="SLA 自动调优",
+                status=Status.WARNING,
+                detail={
+                    "target": {"concurrency": 256, "thresholds": {"avg_ttft_s": 30}},
+                    "target_met": False,
+                    "satisfiable": True,
+                    "recommended_concurrency": 128,
+                    "probes": [{"concurrency": 128, "ttft_avg_ms": 10000.0}],
+                },
+            ),
+        },
+    )
+    html = build_compare_html([{"label": "A", "report": report}])
+    assert "2.50 s" in html
+    assert "5.00 s" in html
+    assert "0.0%" in html
+    assert "有条件达标（建议并发 128）" in html
+
+
+def test_accuracy_eval_batch_size_default_and_validation(config: Config):
+    assert config.get("accuracy.eval_batch_size") == 16
+    with pytest.raises(ConfigError, match="eval_batch_size"):
+        Config.load(overrides={"accuracy": {"eval_batch_size": 0}})
+

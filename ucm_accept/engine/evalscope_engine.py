@@ -760,6 +760,7 @@ class EvalScopeEngine(Engine):
                 "dataset": params.dataset,
                 "limit": params.limit,
                 "run": params.run_index,
+                "eval_batch_size": params.eval_batch_size,
                 "dataset_dir": params.dataset_dir,
             }
         )
@@ -779,6 +780,8 @@ class EvalScopeEngine(Engine):
             str(output_dir),
             "--no-timestamp",
         ]
+        if params.eval_batch_size and params.eval_batch_size > 0:
+            argv.extend(["--eval-batch-size", str(params.eval_batch_size)])
         if endpoint.api_key:
             argv.extend(["--api-key", endpoint.api_key])
         if params.dataset_dir:
@@ -1021,6 +1024,11 @@ class EvalScopeEngine(Engine):
         override = self._override_argv("perf", mapping)
         if override:
             return override
+        if not str(params.tokenizer_path or "").strip():
+            raise EvalScopeError(
+                "SLA 自动调优必须配置 Tokenizer（--tokenizer-path）。"
+                "请在配置中选择资产包内置 tokenizer 或填写有效路径。"
+            )
         argv = [
             *self.base_argv,
             "perf",
@@ -1086,14 +1094,32 @@ class EvalScopeEngine(Engine):
         selection = parse_sla_selection(result.text)
         recommended = selection.get("recommended_concurrency")
         target_point = next((point for point in points if point.concurrency == params.upper), None)
+
+        def _point_meets(point: Any) -> bool:
+            mapping = {
+                "avg_ttft_s": (point.ttft_avg_ms, 1000.0),
+                "p99_ttft_s": (point.ttft_p99_ms, 1000.0),
+                "avg_tpot_ms": (point.tpot_avg_ms, 1.0),
+                "p99_tpot_ms": (point.tpot_p99_ms, 1.0),
+            }
+            checked = 0
+            for key, limit in (params.thresholds or {}).items():
+                if not limit or key not in mapping:
+                    continue
+                actual_ms, scale = mapping[key]
+                checked += 1
+                if actual_ms <= 0 or actual_ms > float(limit) * scale:
+                    return False
+            return checked > 0
+
         if recommended is None:
-            passing = [point for point in points if point.meets(params.ttft_p90_ms, params.tpot_p90_ms)]
+            passing = [point for point in points if _point_meets(point)]
             if passing:
                 recommended = max(point.concurrency for point in passing)
         if recommended is not None:
             target_met = recommended >= params.upper
         else:
-            target_met = bool(target_point and target_point.meets(params.ttft_p90_ms, params.tpot_p90_ms))
+            target_met = bool(target_point and _point_meets(target_point))
         best = None
         if recommended is not None:
             best = next((point for point in points if point.concurrency == recommended), None)

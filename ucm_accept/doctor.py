@@ -26,6 +26,14 @@ class CheckResult:
     hint: str = ""
 
 
+def _is_local_path(value: str) -> bool:
+    """判断 tokenizer 字符串是否为本地路径（兼容 Windows 盘符路径如 D:\\...）。"""
+    return (
+        value.startswith(("/", "./", "../", ".\\", "..\\", "~"))
+        or Path(value).is_absolute()
+    )
+
+
 def _ok(name: str, detail: str) -> CheckResult:
     return CheckResult(name, "ok", detail)
 
@@ -98,7 +106,13 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
     elif problems:
         for problem in problems:
             results.append(_fail("资产包校验", problem, "重新执行 scripts/prepare_assets.py 或补齐物料"))
-        results.append(_ok("资产包清单", f"已检查 {min(total, len(problems) + 1)}/{total} 项，其余未展示"))
+        results.append(
+            _warn(
+                "资产包清单",
+                f"共 {total} 项，仅展示前 {len(problems)} 个问题（遇到上限后提前停止）",
+                "修复以上问题后再次运行 --doctor 复核",
+            )
+        )
     else:
         results.append(_ok("资产包清单", f"{total} 项资产 SHA256 校验通过"))
     cache = assets_hub.cache_env(hub)
@@ -113,6 +127,41 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
                 "精度与 Agent 数据集需在构建机预热后放入；否则 evalscope 首次运行会尝试联网下载",
             )
         )
+    # 离线 AgentX traces 快照就绪情况
+    trace_repos = {
+        "256k": "evalscope/cc-traces-weka-062126-256k",
+        "full": "evalscope/cc-traces-weka-062126",
+    }
+    found_variants = [
+        name for name, repo in trace_repos.items() if assets_hub.find_sdk_snapshot(hub, repo)
+    ]
+    if found_variants:
+        results.append(_ok("AgentX traces", f"已内置变体：{' / '.join(found_variants)}"))
+    else:
+        results.append(
+            _warn(
+                "AgentX traces",
+                "资产包内未发现 AgentX traces 快照（256k / full）",
+                "离线运行 Agent 场景需提前导入含 AgentX traces 的资源包",
+            )
+        )
+    # 精度数据集离线缓存就绪情况（避免自检通过但内网运行时仍需联网下载）
+    if "accuracy" in config.run_items():
+        missing_acc = []
+        for key, item in config.enabled_accuracy_datasets().items():
+            ds_id = str(item.get("dataset", key))
+            if not assets_hub.find_sdk_snapshot(hub, ds_id):
+                missing_acc.append(str(item.get("label", key)))
+        if missing_acc:
+            results.append(
+                _warn(
+                    "精度离线快照",
+                    f"未在 modelscope-cache 发现完整快照：{'、'.join(missing_acc)}",
+                    "若 evalscope-cache 中也未预热，离线环境跑精度测试会尝试联网下载",
+                )
+            )
+        else:
+            results.append(_ok("精度离线快照", "所选精度数据集快照均已就绪"))
     return results
 
 
@@ -185,9 +234,21 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
 
     results.extend(_asset_hub_checks(config))
 
-    tokenizer = str(config.get("perf.tokenizer_path", "") or "")
+    tokenizer = str(config.get("perf.tokenizer_path", "") or "").strip()
     hub = assets_hub.find_assets_root(str(config.get("app.assets_dir", "") or "") or None)
-    if tokenizer and tokenizer.startswith(("/", "./", "../", "~")):
+    needs_tokenizer = [k for k in config.run_items() if k in {"perf", "multiturn", "sla", "agent"}]
+    if not tokenizer:
+        if needs_tokenizer:
+            results.append(
+                _fail(
+                    "Tokenizer",
+                    "未配置 tokenizer（必填）",
+                    f"已选 {'、'.join(needs_tokenizer)}，必须设置 perf.tokenizer_path 或选择资产包内置 tokenizer",
+                )
+            )
+        else:
+            results.append(_warn("Tokenizer", "未配置 tokenizer", "如后续启用性能/多轮/SLA/Agent 测试，此项必填"))
+    elif _is_local_path(tokenizer):
         path = config.resolve_asset(tokenizer)
         if path.exists():
             results.append(_ok("Tokenizer", str(path)))
@@ -200,8 +261,14 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
                     )
                 )
         else:
-            results.append(_warn("Tokenizer", f"路径不存在：{path}", "离线包内应预置 tokenizer"))
-    elif tokenizer:
+            results.append(
+                _fail(
+                    "Tokenizer",
+                    f"路径不存在：{path}",
+                    "请检查 perf.tokenizer_path 或导入包含内置 tokenizer 的资产包",
+                )
+            )
+    else:
         # 模型 ID 风格（如 Qwen/Qwen2.5-0.5B-Instruct）：先尝试从资产包按名称解析
         resolved = None
         if hub is not None:
@@ -280,6 +347,13 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
         results.append(
             _ok("服务连通", result.message) if result.connected else _fail("服务连通", result.message)
         )
+        if (
+            result.connected
+            and "accuracy" in config.run_items()
+            and "general_fc" in config.enabled_accuracy_datasets()
+        ):
+            tc_ok, tc_msg = ChatClient(endpoint).probe_tool_calling()
+            results.append(_ok("工具调用", tc_msg) if tc_ok else _warn("工具调用", tc_msg))
 
     if importlib.util.find_spec("aiperf"):
         results.append(_ok("AgentX 依赖", "aiperf 已安装"))

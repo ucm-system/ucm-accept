@@ -131,6 +131,12 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
   padding:10px 20px;border-radius:999px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.25);
   opacity:0;transition:opacity .5s var(--ease);pointer-events:none;z-index:50}
 .toast.show{opacity:1}
+.req{color:#ff3b30;margin-left:2px;font-weight:700}
+.error-banner{display:none;margin-top:12px;padding:12px 16px;border-radius:14px;background:#ffecec;
+  border:1px solid #ffb8b5;color:#a01612;font-size:13px;line-height:1.55;align-items:flex-start;gap:12px}
+.error-banner.show{display:flex}
+.error-banner .msg{flex:1;white-space:pre-wrap}
+.error-banner button{background:none;color:#a01612;font-size:16px;padding:0 4px;line-height:1}
 footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
 .grid2{display:grid;grid-template-columns:1.2fr .8fr;gap:18px}
 @media (max-width:900px){.grid2{grid-template-columns:1fr}}
@@ -194,7 +200,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <div id="assets-status" style="font-size:12.5px;color:var(--muted);margin:6px 0">加载中…</div>
         <div class="row">
           <div style="flex:2"><label class="field">资源包路径（tar.xz / tar.gz / part-00 分卷 / 已解压目录）</label>
-            <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.6.3.tar.xz.part-00"></div>
+            <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.6.4.tar.xz.part-00"></div>
           <div style="flex:0;display:flex;align-items:flex-end;padding-bottom:6px">
             <button class="ghost" id="assets-import-btn" onclick="importAssets()">导入并校验</button></div>
         </div>
@@ -203,9 +209,9 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
       </div>
     </div>
     <div class="row" style="margin-top:14px">
-      <div style="flex:1.4"><label class="field">服务地址</label>
+      <div style="flex:1.4"><label class="field">服务地址<span class="req">*</span></label>
         <input type="text" id="base_url" placeholder="http://127.0.0.1:8000/v1"></div>
-      <div><label class="field">模型名称 <span style="color:#aeaeb2">（--served-model-name）</span></label>
+      <div><label class="field">模型名称<span class="req">*</span> <span style="color:#aeaeb2">（--served-model-name）</span></label>
         <input type="text" id="model" placeholder="qwen3-0.6b"></div>
       <div><label class="field">API Key（可选）</label>
         <input type="password" id="api_key" placeholder=""></div>
@@ -216,15 +222,19 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <label class="switch"><input type="checkbox" id="tok_use_builtin" onchange="tokToggle()"><span class="track"></span></label>
         <span style="font-size:12.5px;font-weight:500">使用内置模型</span>
       </div>
-      <div id="tok-builtin-wrap" style="display:none"><label class="field">内置模型（离线资产包 tokenizers/）</label>
+      <div id="tok-builtin-wrap" style="display:none"><label class="field">内置 Tokenizer<span class="req">*</span>（离线资产包 tokenizers/）</label>
         <select id="tok_builtin"></select></div>
-      <div id="tok-custom-wrap"><label class="field">自定义路径 / 模型 ID</label>
+      <div id="tok-custom-wrap"><label class="field">Tokenizer 路径 / 模型 ID<span class="req">*</span>（性能/多轮/SLA/Agent 必填）</label>
         <input type="text" id="tok_custom" placeholder="资产包路径 / tokenizers/&lt;模型名&gt;（或模型 ID）"></div>
     </div>
     <div id="probe_result" style="margin-top:10px;font-size:12.5px;color:var(--muted)">尚未检测。点击“检测连通”验证地址、模型与上下文窗口。</div>
   </div>
 
-  <div class="section-title">验收项目 <small>开关决定是否纳入验收，「配置」展开单项参数</small></div>
+  <div class="section-title">验收项目 <small>开关决定是否纳入验收，「配置」展开单项参数</small>
+    <span style="flex:1"></span>
+    <button class="tiny" type="button" onclick="applyPreset('smoke')" title="小上下文、少样本、快速验证链路">快速冒烟（2 分钟）</button>
+    <button class="ghost" style="padding:5px 14px;font-size:12px" type="button" onclick="applyPreset('standard')" title="恢复默认验收参数">标准验收</button>
+  </div>
   <div class="card" id="items" style="padding:6px 24px"></div>
 
   <div class="actions">
@@ -234,6 +244,10 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
     <button class="ghost" onclick="exportPdf()">导出 PDF</button>
     <button class="ghost" onclick="downloadReport('json')">导出 JSON</button>
     <button class="ghost" onclick="toggleCompare()">结果对比</button>
+  </div>
+  <div class="error-banner" id="run-error" role="alert">
+    <div class="msg" id="run-error-msg"></div>
+    <button type="button" onclick="hideRunError()" title="关闭">×</button>
   </div>
 
   <div class="card progress-card" id="progress-card" style="display:none">
@@ -320,15 +334,15 @@ const ICONS = {
   agent: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="10" y="10" width="4" height="4" rx="0.8"/><path d="M9 2.5V5M15 2.5V5M9 19v2.5M15 19v2.5M2.5 9H5M2.5 15H5M19 9h2.5M19 15h2.5"/></svg>'
 };
 const ITEMS = {
-  perf: {eta: '', name: '基础性能测试', eta: '约 5 分钟', accent: '#0071e3',
+  perf: {name: '基础性能测试', eta: '约 5 分钟', accent: '#0071e3',
          desc: '多组配置实测吞吐、TTFT、TPOT 与总延迟，并绘制并发趋势。'},
-  multiturn: {eta: '', name: '多轮对话测试', eta: '约 10 分钟', accent: '#af52de',
+  multiturn: {name: '多轮对话测试', eta: '约 10 分钟', accent: '#af52de',
          desc: '由 EvalScope 多轮压测执行真实对话 / Agent 轨迹场景，统计完成率、延迟与缓存命中。'},
-  sla: {eta: '', name: 'SLA 自动调优', eta: '约 8 分钟', accent: '#ff9500',
+  sla: {name: 'SLA 自动调优', eta: '约 8 分钟', accent: '#ff9500',
          desc: 'EvalScope --sla-auto-tune 按 avg / P99 阈值自动搜索满足 SLA 的最大并发。'},
-  accuracy: {eta: '', name: '模型精度测试', eta: '约 20 分钟', accent: '#34c759',
+  accuracy: {name: '模型精度测试', eta: '约 20 分钟', accent: '#34c759',
          desc: 'GPQA、GSM8K、LongBench-v2、General-FunctionCalling 各跑两轮，核验 KVCache 落盘一致性；工具调用项需服务启用工具调用。'},
-  agent: {eta: '', name: 'Agent 场景测试', eta: '', accent: '#30b0c7',
+  agent: {name: 'Agent 场景测试', eta: '约 15 分钟', accent: '#30b0c7',
          desc: 'EvalScope AgentX 长会话服务级压测；上下文不足时自动降级 smoke 并标注（不作验收结论）。'}
 };
 const ORDER = ['perf', 'multiturn', 'sla', 'accuracy', 'agent'];
@@ -349,6 +363,10 @@ async function initState() {
   document.getElementById('ver').textContent = STATE.version;
   document.getElementById('base_url').value = STATE.endpoint.base_url || '';
   document.getElementById('model').value = STATE.endpoint.model || '';
+  const rmeta = STATE.report_meta || {};
+  document.getElementById('adv-report-title').value = rmeta.title || '';
+  document.getElementById('adv-report-company').value = rmeta.company || '';
+  document.getElementById('adv-report-operator').value = rmeta.operator || '';
   const tok = STATE.tokenizer;
   document.getElementById('tok_use_builtin').checked = tok.has_builtin && tok.use_builtin;
   document.getElementById('tok_builtin').innerHTML =
@@ -434,8 +452,8 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
     <div class="row">
       <div class="narrow"><label class="field">会话组数（--number）</label><input type="number" id="mt-conversations" value="${mt.conversations}"></div>
       <div class="narrow"><label class="field">并发会话数</label><input type="number" id="mt-parallel" value="${mt.parallel}"></div>
-      <div class="narrow"><label class="field">最少轮次</label><input type="number" id="mt-min" value="${mt.min_turns}"></div>
-      <div class="narrow"><label class="field">最多轮次</label><input type="number" id="mt-max" value="${mt.max_turns}"></div>
+      <div class="narrow"><label class="field">最少轮次（留空不限）</label><input type="number" id="mt-min" placeholder="不限" value="${mt.min_turns ?? ''}"></div>
+      <div class="narrow"><label class="field">最多轮次（留空不限）</label><input type="number" id="mt-max" placeholder="不限" value="${mt.max_turns ?? ''}"></div>
     </div>`;
   if (key === 'sla') return `
     <div class="hint">达标判定完全由 EvalScope --sla-auto-tune 完成（avg / P99 任意档位组合，全部满足才算达标）；留空的档位不参与判定。</div>
@@ -463,16 +481,34 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
     </div>
     <div class="row">
       <div class="narrow"><label class="field">轮数</label><input type="number" id="acc-runs" value="${acc.runs}"></div>
+      <div class="narrow"><label class="field">并发数（--eval-batch-size）</label><input type="number" id="acc-batch-size" min="1" value="${acc.eval_batch_size ?? 16}"></div>
       <div class="narrow"><label class="field">每项样本数（留空 = 全量）
         <input type="number" id="acc-limit" placeholder="全量"></label></div>
     </div>`;
+  const avail = agent.available_variants || {};
+  const tag256 = avail['256k'] ? '（资产包已内置）' : '（资产包未内置）';
+  const tagFull = avail['full'] ? '（资产包已内置）' : '（资产包未内置）';
+  const curVar = agent.variant || 'auto';
   return `
-    <div class="hint">EvalScope AgentX 服务级压测；上下文低于模型上限时自动降级 smoke 并在报告中标注。
-      <strong>内存要求：</strong>标准 256K 建议执行机可用内存 ≥12GB（推荐 16GB，实测峰值约 12.4GB）；内存不足时请勿运行 AgentX 与高并发压测，或勾选降级 smoke。</div>
+    <div class="hint">EvalScope AgentX 服务级压测；上下文低于目标值时自动降级 smoke 并在报告中标注。
+      <strong>内存要求：</strong>标准 256K 建议执行机可用内存 ≥12GB（推荐 16GB，实测峰值约 12.4GB）；内存不足时请勿运行 AgentX 与高并发压测，或勾选下方「强制降级 smoke」。</div>
     <div class="row">
-      <div><label class="field">目标上下文（tokens，决定 AgentX 变体：≥128K 用 256k，否则 full）</label><input type="number" id="agent-context" value="${agent.context}"></div>
+      <div><label class="field">目标上下文（tokens）</label><input type="number" id="agent-context" value="${agent.context}"></div>
       <div class="narrow"><label class="field">持续时长（分钟，benchmark ≥15）</label><input type="number" id="agent-duration" value="${agent.duration}" min="15"></div>
-      <div><label class="field">Agent 数据集</label><input type="text" id="agent-dataset" value="${agent.dataset_name}"></div>
+      <div style="flex:1.4"><label class="field">AgentX 内置数据集变体</label>
+        <select id="agent-variant">
+          <option value="auto" ${curVar === 'auto' ? 'selected' : ''}>自动选择（≥128K 用 256k，否则 full）</option>
+          <option value="256k" ${curVar === '256k' ? 'selected' : ''}>AgentX-claudecode · 256k ${tag256}</option>
+          <option value="full" ${curVar === 'full' ? 'selected' : ''}>AgentX-claudecode · full ${tagFull}</option>
+        </select></div>
+    </div>
+    <div class="row" style="margin-top:8px;align-items:center">
+      <div style="flex:2"><label class="field">自定义 traces 路径（可选，留空自动从资产包发现）</label>
+        <input type="text" id="agent-dataset-path" placeholder="例如 /opt/ucm-assets/modelscope-cache/datasets/..." value="${escapeHtml(agent.dataset_path || '')}"></div>
+      <div style="flex:1;display:flex;align-items:center;gap:8px;padding-top:18px">
+        <input type="checkbox" id="agent-force-smoke" ${agent.force_smoke ? 'checked' : ''} style="accent-color:var(--blue)">
+        <label for="agent-force-smoke" style="font-size:12.5px;cursor:pointer">强制降级 smoke（低内存 / 冒烟验证）</label>
+      </div>
     </div>`;
 }
 
@@ -558,7 +594,7 @@ function addCompareRow() {
           <option value="">— 选择已有结果 —</option>${options}
         </select>
         <label class="file-btn" style="flex:1">
-          <input type="file" class="cmp-file" accept=".json,.yml">
+          <input type="file" class="cmp-file" accept=".json">
           <span class="file-btn-text">上传 report.json</span>
         </label>
         <button class="danger" onclick="this.closest('.cmp-row').remove()">删除</button>
@@ -813,12 +849,14 @@ function downloadReport(kind) {
 function collectPayload(items) {
   const groups = [...document.querySelectorAll('#perf-groups tr')].map(tr => ({
     parallel: tr.querySelector('.g-parallel').value.trim(),
-    number: parseInt(tr.querySelector('.g-number').value) || 64,
-    input: parseInt(tr.querySelector('.g-input').value) || 65536,
-    output: parseInt(tr.querySelector('.g-output').value) || 512,
-    prefix_ratio: parseFloat(tr.querySelector('.g-ratio').value) || 0,
-    prefix_count: parseInt(tr.querySelector('.g-count').value) || 32,
+    number: parseInt(tr.querySelector('.g-number').value, 10) || 0,
+    input: parseInt(tr.querySelector('.g-input').value, 10) || 0,
+    output: parseInt(tr.querySelector('.g-output').value, 10) || 0,
+    prefix_ratio: tr.querySelector('.g-ratio').value === '' ? 0 : parseFloat(tr.querySelector('.g-ratio').value),
+    prefix_count: parseInt(tr.querySelector('.g-count').value, 10) || 0,
   }));
+  const mtMinRaw = val('mt-min').trim();
+  const mtMaxRaw = val('mt-max').trim();
   return {
     endpoint: {base_url: val('base_url'), model: val('model'), api_key: val('api_key')},
     tokenizer: {use_builtin: document.getElementById('tok_use_builtin').checked,
@@ -829,16 +867,21 @@ function collectPayload(items) {
            timeout_s: num('perf-timeout')},
     multiturn: {scenarios: [...document.querySelectorAll('.mt-scenario:checked')].map(el => el.dataset.key),
                 conversations: num('mt-conversations') || 12, parallel: num('mt-parallel') || 4,
-                min_turns: num('mt-min') || 2, max_turns: num('mt-max') || 5},
+                min_turns: mtMinRaw ? parseInt(mtMinRaw, 10) : null,
+                max_turns: mtMaxRaw ? parseInt(mtMaxRaw, 10) : null},
     sla: {input: num('sla-input'), output: num('sla-output'),
-          prefix_ratio: num('sla-ratio'), prefix_count: num('sla-count'), upper: num('sla-upper'),
+          prefix_ratio: val('sla-ratio') === '' ? 0 : num('sla-ratio'), prefix_count: num('sla-count'), upper: num('sla-upper'),
           lower: num('sla-lower'),
           avg_ttft_s: num('sla-avg-ttft'), avg_tpot_ms: num('sla-avg-tpot'),
           p99_ttft_s: num('sla-p99-ttft'), p99_tpot_ms: num('sla-p99-tpot')},
     accuracy: {datasets: [...document.querySelectorAll('.acc-dataset:checked')].map(el => el.dataset.key),
-               runs: num('acc-runs') || 2, limit: num('acc-limit')},
+               runs: num('acc-runs') || 2,
+               eval_batch_size: parseInt(val('acc-batch-size'), 10) || 0,
+               limit: num('acc-limit')},
     agent: {context: num('agent-context'), duration: num('agent-duration'),
-            dataset_name: val('agent-dataset')},
+            variant: val('agent-variant') || 'auto',
+            dataset_path: val('agent-dataset-path').trim(),
+            force_smoke: !!document.getElementById('agent-force-smoke')?.checked},
     report: {title: val('adv-report-title'), company: val('adv-report-company'),
              operator: val('adv-report-operator')},
   };
@@ -857,9 +900,22 @@ async function probe() {
   if (!r.ok) { el.innerHTML = `<span class="probe-bad">✗ ${d.detail || '检测失败'}</span>`; return; }
   const lat = d.latency_ms != null ? ` · ${Math.round(d.latency_ms)} ms` : '';
   const ctx = d.context_window ? ` · 上下文 ${d.context_window}` : '';
+  let agentHint = '';
+  if (d.connected && d.context_window && checkedItems().includes('agent')) {
+    const reqCtx = num('agent-context') || 262144;
+    if (d.context_window < reqCtx) {
+      agentHint = ` · 注意：低于 AgentX 目标上下文 ${reqCtx}，将自动降级为 smoke 模式`;
+    }
+  }
+  let tcHint = '';
+  if (d.tool_calling_supported === false && d.tool_calling_message) {
+    tcHint = `\n<div style="color:#9a6a00;font-size:12px;margin-top:4px">! ${escapeHtml(d.tool_calling_message)}</div>`;
+  } else if (d.tool_calling_supported === true) {
+    tcHint = `<div style="color:#1d7a3d;font-size:12px;margin-top:4px">✓ ${escapeHtml(d.tool_calling_message || '支持工具调用')}</div>`;
+  }
   el.innerHTML = d.connected
-    ? `<span class="probe-ok">● ${d.message}${lat}${ctx}</span><div class="hint">${d.detail || ''}</div>`
-    : `<span class="probe-bad">○ ${d.message}</span><div class="hint">${d.detail || ''}</div>`;
+    ? `<span class="probe-ok">● ${d.message}${lat}${ctx}</span><div class="hint">${escapeHtml((d.detail || '') + agentHint)}</div>${tcHint}`
+    : `<span class="probe-bad">○ ${d.message}</span><div class="hint">${escapeHtml(d.detail || '')}</div>`;
 }
 
 let pollTimer = null;
@@ -974,12 +1030,98 @@ function resetRunView() {
     elapsed_s: 0, current_item: '', current_index: 0, total_items: 0, items: []});
 }
 
+function showRunError(msg) {
+  const el = document.getElementById('run-error');
+  const txt = document.getElementById('run-error-msg');
+  if (txt) txt.textContent = msg;
+  if (el) { el.classList.add('show'); el.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
+}
+function hideRunError() {
+  const el = document.getElementById('run-error');
+  if (el) el.classList.remove('show');
+}
+
+function applyPreset(kind) {
+  if (kind === 'smoke') {
+    const tbody = document.getElementById('perf-groups');
+    if (tbody) {
+      tbody.innerHTML = perfGroupRow({parallel: '2', number: 8, input: 1024, output: 128, prefix_ratio: 50, prefix_count: 2});
+    }
+    const mtConv = document.getElementById('mt-conversations'); if (mtConv) mtConv.value = 4;
+    const mtPar = document.getElementById('mt-parallel'); if (mtPar) mtPar.value = 2;
+    const accRuns = document.getElementById('acc-runs'); if (accRuns) accRuns.value = 1;
+    const accLimit = document.getElementById('acc-limit'); if (accLimit) accLimit.value = 5;
+    const accBs = document.getElementById('acc-batch-size'); if (accBs) accBs.value = 8;
+    const agSmoke = document.getElementById('agent-force-smoke'); if (agSmoke) agSmoke.checked = true;
+    toast('已切换为「快速冒烟」预设（小上下文 / 抽样 5 条 / Agent smoke）');
+    return;
+  }
+  if (STATE) {
+    renderItems();
+    toast('已恢复为当前「标准验收」配置');
+  }
+}
+
+function buildRunSummary(items, payload) {
+  const names = items.map(k => (ITEMS[k] ? ITEMS[k].name : k)).join('、');
+  const tokLabel = payload.tokenizer.use_builtin
+    ? `内置：${payload.tokenizer.builtin || '未选'}`
+    : (payload.tokenizer.custom || '未配置');
+  const lines = [
+    `服务地址：${payload.endpoint.base_url}`,
+    `模型名称：${payload.endpoint.model}`,
+    `Tokenizer：${tokLabel}`,
+    `测试范围：${names}`,
+  ];
+  if (items.includes('perf')) {
+    const totalReq = payload.perf.groups.reduce((s, g) => {
+      const pCount = String(g.parallel || '').split(/[,，]/).filter(x => x.trim()).length || 1;
+      return s + (g.number || 0) * pCount;
+    }, 0);
+    lines.push(`基础性能：${payload.perf.groups.length} 组，共约 ${totalReq} 条请求`);
+  }
+  if (items.includes('accuracy')) {
+    const lim = payload.accuracy.limit ? `抽样 ${payload.accuracy.limit} 条/数据集` : '全量数据集';
+    lines.push(`精度测试：${payload.accuracy.datasets.length} 项 × ${payload.accuracy.runs} 轮 · 并发 ${payload.accuracy.eval_batch_size} · ${lim}`);
+  }
+  if (items.includes('agent')) {
+    lines.push(`Agent 场景：变体 ${payload.agent.variant} · ${payload.agent.force_smoke ? '强制 smoke' : '标准 benchmark'}`);
+  }
+  return '确认开始以下验收任务吗？\n\n' + lines.join('\n');
+}
+
 async function startRun(items) {
+  hideRunError();
+  if (!items || !items.length) {
+    showRunError('请至少勾选一个验收测试项。');
+    return;
+  }
   const payload = collectPayload(items);
+  const errs = [];
+  if (!payload.endpoint.base_url.trim()) errs.push('服务地址不能为空');
+  if (!payload.endpoint.model.trim()) errs.push('模型名称不能为空');
+  const needsTok = items.filter(k => ['perf', 'multiturn', 'sla', 'agent'].includes(k));
+  const tokVal = payload.tokenizer.use_builtin ? payload.tokenizer.builtin : payload.tokenizer.custom;
+  if (needsTok.length && !String(tokVal || '').trim()) {
+    errs.push(`已选择 ${needsTok.join('、')}，必须设置 Tokenizer（内置模型或自定义路径/模型 ID）`);
+  }
+  if (items.includes('agent')) {
+    const u = payload.endpoint.base_url.trim().replace(/\/+$/, '');
+    if (u && !(u.endsWith('/v1') || u.endsWith('/v1/chat/completions'))) {
+      errs.push('已选择 Agent 场景测试，服务地址必须以 /v1 结尾');
+    }
+  }
+  if (errs.length) {
+    showRunError('启动前校验未通过：\n· ' + errs.join('\n· '));
+    return;
+  }
+  if (!window.confirm(buildRunSummary(items, payload))) {
+    return;
+  }
   const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({payload})});
   const d = await r.json();
-  if (!r.ok) { toast(d.detail || '启动失败'); return; }
+  if (!r.ok) { showRunError('启动失败：' + (d.detail || r.statusText)); return; }
   resetRunView();
   setRunning(true);
   pollLog();

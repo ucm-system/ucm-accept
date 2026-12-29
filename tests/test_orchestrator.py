@@ -412,3 +412,27 @@ def test_tokenizer_missing_chat_template_uses_runtime_overlay(config: Config, tm
     assert not (tok_dir / "chat_template.jinja").exists()
     # perf 参数拿到的是覆盖后的路径
     assert orchestrator._perf_params().tokenizer_path == str(resolved)
+
+
+def test_empty_tokenizer_blocked_in_live_mode(config: Config):
+    from ucm_accept.errors import AssetError
+
+    config.set("run.items", ["accuracy"])
+    config.set("perf.tokenizer_path", "")
+    engine = MockEngine(delay_ms=0)
+    engine.mode = "live"
+    orchestrator = Orchestrator(config, engine)
+    with pytest.raises(AssetError, match="Tokenizer"):
+        orchestrator._tokenizer()
+
+
+def test_doctor_fails_on_empty_tokenizer(config: Config):
+    from ucm_accept.doctor import run_doctor
+
+    config.set("run.items", ["accuracy"])
+    config.set("perf.tokenizer_path", "")
+    config.set("run.items", ["perf"])  # 直接 set 绕过 validate 模拟脏配置
+    results = run_doctor(config, mock=True)
+    tok = [r for r in results if r.name == "Tokenizer"]
+    assert tok and tok[0].status == "fail"
+

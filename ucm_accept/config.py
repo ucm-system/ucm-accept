@@ -276,6 +276,64 @@ class Config:
         if not str(self.get("endpoint.model", "")).strip():
             raise ConfigError("endpoint.model 不能为空")
 
+        # Tokenizer 对 perf / multiturn / sla / agent 为必填项
+        needs_tokenizer = [key for key in ordered if key in {"perf", "multiturn", "sla", "agent"}]
+        if needs_tokenizer and not str(self.get("perf.tokenizer_path", "") or "").strip():
+            raise ConfigError(
+                f"已选择 {'、'.join(needs_tokenizer)}，必须设置 Tokenizer（perf.tokenizer_path）"
+            )
+
+        groups = self.get("perf.groups", [])
+        if groups:
+            if not isinstance(groups, list):
+                raise ConfigError("perf.groups 必须是列表")
+            normalized_groups: list[dict[str, Any]] = []
+            for idx, group in enumerate(groups, 1):
+                if not isinstance(group, dict):
+                    raise ConfigError(f"perf.groups 第 {idx} 组必须是字典")
+                g_copy = copy.deepcopy(group)
+                g_parallel = g_copy.get("parallel", [])
+                if isinstance(g_parallel, int):
+                    g_parallel = [g_parallel]
+                elif isinstance(g_parallel, str):
+                    g_parallel = [tok.strip() for tok in g_parallel.replace("，", ",").split(",") if tok.strip()]
+                if not isinstance(g_parallel, list) or not g_parallel:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的并发 parallel 不能为空")
+                try:
+                    g_parallel = [int(item) for item in g_parallel]
+                except (TypeError, ValueError) as exc:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的并发值必须是整数") from exc
+                if any(item <= 0 for item in g_parallel):
+                    raise ConfigError(f"perf.groups 第 {idx} 组的并发值必须大于 0")
+                g_copy["parallel"] = g_parallel
+                for field_name, label in (("number", "请求数"), ("input", "输入长度"), ("output", "输出长度")):
+                    val = g_copy.get(field_name)
+                    try:
+                        iv = int(val)
+                    except (TypeError, ValueError) as exc:
+                        raise ConfigError(f"perf.groups 第 {idx} 组的{label}必须是整数") from exc
+                    if iv <= 0:
+                        raise ConfigError(f"perf.groups 第 {idx} 组的{label}必须大于 0")
+                    g_copy[field_name] = iv
+                g_ratio = g_copy.get("prefix_ratio", 0)
+                try:
+                    fr = float(g_ratio)
+                except (TypeError, ValueError) as exc:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的前缀命中率必须是数字") from exc
+                if not 0 <= fr <= 1:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的前缀命中率需在 0..1 之间")
+                g_copy["prefix_ratio"] = fr
+                g_count = g_copy.get("prefix_count", 1)
+                try:
+                    ic = int(g_count)
+                except (TypeError, ValueError) as exc:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的前缀种数必须是整数") from exc
+                if ic < 1:
+                    raise ConfigError(f"perf.groups 第 {idx} 组的前缀种数必须大于等于 1")
+                g_copy["prefix_count"] = ic
+                normalized_groups.append(g_copy)
+            self.set("perf.groups", normalized_groups)
+
         parallel = self.get("perf.parallel", [])
         if isinstance(parallel, int):
             parallel = [parallel]
@@ -321,6 +379,9 @@ class Config:
 
         if int(self.get("accuracy.runs", 2)) < 1:
             raise ConfigError("accuracy.runs 至少为 1")
+        eval_batch_size = int(self.get("accuracy.eval_batch_size", 16) or 0)
+        if eval_batch_size < 1:
+            raise ConfigError("accuracy.eval_batch_size（精度并发数）必须大于等于 1")
         datasets = self.get("accuracy.datasets", {})
         if not isinstance(datasets, dict) or not datasets:
             raise ConfigError("accuracy.datasets 不能为空")
@@ -337,10 +398,38 @@ class Config:
         duration = int(self.get("agent.duration_s", 900))
         if duration < 900:
             raise ConfigError("agent.duration_s 不能小于 900 秒（EvalScope AgentX benchmark 模式限制）")
+        variant = str(self.get("agent.dataset_variant", "auto") or "auto").strip().lower()
+        if variant not in {"auto", "256k", "full"}:
+            raise ConfigError("agent.dataset_variant 只能是 auto / 256k / full")
+        if "agent" in ordered:
+            trimmed_url = base_url.rstrip("/")
+            if not (trimmed_url.endswith("/v1") or trimmed_url.endswith("/v1/chat/completions")):
+                raise ConfigError(
+                    "已选择 Agent 场景测试，endpoint.base_url 必须以 /v1 结尾"
+                    f"（当前：{base_url}）"
+                )
 
+        presets = self.get("multiturn.scenarios", {}) or {}
         scenario = self.get("multiturn.scenario", "dialogue")
-        if scenario not in self.get("multiturn.scenarios", {}):
+        if scenario not in presets:
             raise ConfigError(f"multiturn.scenario 未在预设中定义：{scenario}")
+        mt_selected = self.get("multiturn.scenarios_selected", None)
+        if mt_selected is not None:
+            if not isinstance(mt_selected, list):
+                raise ConfigError("multiturn.scenarios_selected 必须是列表")
+            unknown_mt = [str(k) for k in mt_selected if str(k) not in presets]
+            if unknown_mt:
+                raise ConfigError(f"multiturn.scenarios_selected 包含未知场景：{'、'.join(unknown_mt)}")
+            if "multiturn" in ordered and not mt_selected:
+                raise ConfigError("已选择多轮对话测试，请至少选择一个场景")
+        min_turns = self.get("multiturn.min_turns", None)
+        max_turns = self.get("multiturn.max_turns", None)
+        if min_turns is not None and int(min_turns) < 1:
+            raise ConfigError("multiturn.min_turns 必须大于等于 1（不限请留空）")
+        if max_turns is not None and int(max_turns) < 1:
+            raise ConfigError("multiturn.max_turns 必须大于等于 1（不限请留空）")
+        if min_turns is not None and max_turns is not None and int(min_turns) > int(max_turns):
+            raise ConfigError("multiturn.min_turns 不能大于 max_turns")
 
         timeout = float(self.get("endpoint.timeout_s", 60))
         if timeout <= 0:

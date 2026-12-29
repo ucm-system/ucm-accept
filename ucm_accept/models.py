@@ -492,7 +492,6 @@ class AcceptanceReport:
         return target
 
     @classmethod
-    @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AcceptanceReport:
         """从 report.json 反序列化后的字典构建报告对象（上传对比用）。"""
         items = {

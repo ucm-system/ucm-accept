@@ -130,3 +130,41 @@ def test_progress_log_and_report_artifacts(tmp_path):
     # 路径穿越被拒绝
     assert client.get(f"/api/runs/{rid}/files/../../secret.txt").status_code == 404
     assert client.get("/api/runs/../files/report.json").status_code == 404
+
+
+def test_run_rejects_missing_tokenizer_and_invalid_agent_url(tmp_path):
+    client, _ = _client(tmp_path)
+    # 缺少 tokenizer 时直接拦截返回 400
+    payload = {
+        "items": ["perf"],
+        "endpoint": {"base_url": "http://127.0.0.1:8801/v1", "model": "m"},
+        "tokenizer": {"use_builtin": False, "custom": ""},
+        "perf": {"groups": [{"parallel": "1", "number": 4, "input": 512, "output": 64, "prefix_ratio": 90, "prefix_count": 2}]},
+    }
+    r = client.post("/api/run", json={"payload": payload})
+    assert r.status_code == 400
+    assert "Tokenizer" in r.json()["detail"]
+    # Agent URL 缺少 /v1 时拦截
+    payload_agent = {
+        "items": ["agent"],
+        "endpoint": {"base_url": "http://127.0.0.1:8801", "model": "m"},
+        "tokenizer": {"use_builtin": False, "custom": "/models/tokenizer"},
+        "agent": {"context": 262144, "duration": 15, "variant": "auto", "force_smoke": False},
+    }
+    r = client.post("/api/run", json={"payload": payload_agent})
+    assert r.status_code == 400
+    assert "/v1" in r.json()["detail"]
+
+
+def test_state_exposes_report_meta_and_agent_variants(tmp_path):
+    client, service = _client(tmp_path)
+    service.config.set("report.company", "ACME")
+    service.config.set("report.operator", "Alice")
+    data = client.get("/api/state").json()
+    assert data["report_meta"]["company"] == "ACME"
+    assert data["report_meta"]["operator"] == "Alice"
+    assert data["report_meta"]["title"]
+    assert data["accuracy"]["eval_batch_size"] == 16
+    assert "available_variants" in data["agent"]
+    assert set(data["agent"]["available_variants"]) == {"256k", "full"}
+

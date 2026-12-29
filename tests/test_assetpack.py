@@ -126,10 +126,38 @@ def test_merge_parts_reuses_existing_merged(tmp_path: Path):
     source.write_bytes(b"abc-def")
     first = _split(source, 2)
     merged = tmp_path / "pack.tar.gz"
-    merged.write_bytes(b"abc")  # 模拟此前的合并产物已存在
+    merged.write_bytes(b"abc-def")  # 与分卷总大小一致的完整合并产物应直接复用
     again = merge_parts(first)
     assert again == merged
-    assert again.read_bytes() == b"abc"
+    assert again.read_bytes() == b"abc-def"
+
+
+def test_merge_parts_remerges_truncated_merged(tmp_path: Path):
+    source = tmp_path / "pack.tar.gz"
+    source.write_bytes(b"abc-def")
+    first = _split(source, 2)
+    merged = tmp_path / "pack.tar.gz"
+    merged.write_bytes(b"abc")  # 上次合并中断留下的半截文件，应自动重合并
+    again = merge_parts(first)
+    assert again == merged
+    assert again.read_bytes() == b"abc-def"
+
+
+def test_merge_parts_detects_missing_trailing_part_via_of_suffix(tmp_path: Path):
+    part0 = tmp_path / "pack.tar.xz.part-00-of-03"
+    part1 = tmp_path / "pack.tar.xz.part-01-of-03"
+    part0.write_bytes(b"aaa")
+    part1.write_bytes(b"bbb")
+    with pytest.raises(ValueError, match="缺少 part-02"):
+        merge_parts(part0)
+
+
+def test_merge_parts_detects_missing_trailing_part_via_meta_file(tmp_path: Path):
+    part0 = tmp_path / "pack.tar.xz.part-00"
+    part0.write_bytes(b"aaa")
+    (tmp_path / "pack.tar.xz.parts").write_text("2", encoding="utf-8")
+    with pytest.raises(ValueError, match="缺少 part-01"):
+        merge_parts(part0)
 
 
 def test_merge_parts_checksum_mismatch(tmp_path: Path):

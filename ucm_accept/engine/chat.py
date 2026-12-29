@@ -32,8 +32,10 @@ class ChatResponse:
 def _extract_context(entry: dict[str, Any]) -> int | None:
     for key in _CONTEXT_KEYS:
         value = entry.get(key)
-        if isinstance(value, (int, float)) and value > 0:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
             return int(value)
+        if isinstance(value, str) and value.strip().isdigit() and int(value.strip()) > 0:
+            return int(value.strip())
     for container in ("meta", "metadata", "config", "limits"):
         nested = entry.get(container)
         if isinstance(nested, dict):
@@ -194,7 +196,15 @@ class ChatClient:
                 ids = [str(entry.get("id") or entry.get("model") or "") for entry in models]
                 ids = [item for item in ids if item]
                 if ids and self.endpoint.model not in ids:
-                    message = f"服务连通，但模型列表中未找到 {self.endpoint.model}（共 {len(ids)} 个模型）"
+                    sample = "、".join(ids[:5]) + ("…" if len(ids) > 5 else "")
+                    return ProbeResult(
+                        connected=False,
+                        message=f"服务连通，但模型列表中未找到 {self.endpoint.model}（服务端模型：{sample}）",
+                        latency_ms=elapsed,
+                        models=ids,
+                        context_window=context,
+                        detail=f"GET {self.endpoint.models_url}",
+                    )
                 elif ids:
                     message = f"服务连通（{self.endpoint.model}）"
                 else:
@@ -239,3 +249,33 @@ class ChatClient:
         except ConnectionError:
             return None
         return self.find_context_window(models)
+
+    def probe_tool_calling(self) -> tuple[bool, str]:
+        """轻量探测服务是否支持 OpenAI tools 参数（供 general_fc 预检告警，不阻断）。"""
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "ping_tool",
+                    "description": "Connectivity check tool",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
+        try:
+            self.chat(
+                [{"role": "user", "content": "ping"}],
+                max_tokens=1,
+                timeout=self.endpoint.connect_timeout_s,
+                tools=tools,
+            )
+            return True, "支持工具调用（tools 参数可用）"
+        except ConnectionError as exc:
+            msg = str(exc)
+            lowered = msg.lower()
+            if "tool" in lowered or "auto-tool-choice" in lowered or "parser" in lowered or "http 400" in lowered or "http 422" in lowered:
+                return False, (
+                    "服务未启用工具调用（general_fc 可能失败）；"
+                    "vLLM 请添加 --enable-auto-tool-choice --tool-call-parser hermes，或取消勾选工具调用数据集"
+                )
+            return False, f"工具调用探测失败：{msg[:160]}"

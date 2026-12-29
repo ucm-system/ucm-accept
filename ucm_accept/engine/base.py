@@ -119,6 +119,7 @@ class AccuracyParams:
     subset: str
     limit: int
     run_index: int
+    eval_batch_size: int = 16
     dataset_dir: str = ""
     request_timeout_s: int = 14400
     extra_args: list[str] = field(default_factory=list)

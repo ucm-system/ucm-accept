@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="多轮对话场景预设（来自 config multiturn.scenarios）",
     )
     parser.add_argument("--all", action="store_true", help="按配置 run.items 的范围顺序执行验收")
-    parser.add_argument("--sla-mode", choices=["verify", "auto_tune"], help="覆盖 SLA 模式")
+    parser.add_argument("--sla-mode", choices=["auto_tune"], help="覆盖 SLA 模式（当前仅支持 auto_tune）")
     parser.add_argument("--report", help="将本次 HTML 报告另存到指定路径")
     parser.add_argument("--pdf", action="store_true", help="同时导出 PDF（需 weasyprint 或 chromium）")
     parser.add_argument("--mock", action="store_true", help="使用模拟引擎（演示 / 虚跑，报告会标注）")
@@ -427,14 +427,29 @@ def _config_menu(service: AcceptanceService) -> None:
               f" · 并发 {cfg.get('sla.auto_tune.lower')}-{cfg.get('sla.auto_tune.upper')}")
         datasets = cfg.get("accuracy.datasets", {}) or {}
         enabled = sum(1 for item in datasets.values() if item.get("enabled", True))
-        print(f" [4] 精度       {enabled}/{len(datasets)} 个数据集 · runs {cfg.get('accuracy.runs')}")
+        print(f" [4] 精度       {enabled}/{len(datasets)} 个数据集 · runs {cfg.get('accuracy.runs')}"
+              f" · 并发 {cfg.get('accuracy.eval_batch_size', 16)}")
         print(f" [5] Agent      context {cfg.get('agent.context_required')}"
               f" · 时长 {int(cfg.get('agent.duration_s') or 900) // 60}min"
-              f" · {cfg.get('agent.dataset_name')}")
+              f" · {cfg.get('agent.dataset_variant', 'auto')}")
+        print(" [F] 一键快速冒烟预设（小上下文 / 抽样 5 条 / Agent smoke）")
         print(" [B] 返回")
         choice = _prompt("选择", "B").upper()
         if choice == "B":
             return
+        if choice == "F":
+            cfg.set("perf.groups", [{"parallel": [2], "number": 8, "input": 1024, "output": 128, "prefix_ratio": 0.5, "prefix_count": 2}])
+            cfg.set("multiturn.conversations", 4)
+            cfg.set("multiturn.parallel", 2)
+            cfg.set("accuracy.runs", 1)
+            cfg.set("accuracy.eval_batch_size", 8)
+            ds_cfg = cfg.get("accuracy.datasets", {}) or {}
+            for item in ds_cfg.values():
+                item["limit"] = 5
+            cfg.set("accuracy.datasets", ds_cfg)
+            cfg.set("agent.force_smoke", True)
+            print(GREEN("已应用「快速冒烟」预设。"))
+            continue
         editor = editors.get(choice)
         if editor is None:
             print(YELLOW("无效选择，请输入 1-5 或 B。"))
@@ -445,16 +460,18 @@ def _config_menu(service: AcceptanceService) -> None:
 def _config_perf(service: AcceptanceService) -> None:
     cfg = service.config
     print(BOLD("\n── 基础性能 ──"))
-    groups = cfg.get("perf.groups", []) or [{}]
-    first = groups[0]
-    parallel_raw = _prompt("并发档位（逗号分隔，如 1,2,4,8）",
+    groups = list(cfg.get("perf.groups", []) or [{}])
+    if len(groups) > 1:
+        print(YELLOW(f"提示：当前配置有 {len(groups)} 组压测，此处仅编辑第 1 组并保留其余组；如需增删多组请使用 GUI 或 YAML。"))
+    first = dict(groups[0])
+    parallel_raw = _prompt("第 1 组并发档位（逗号分隔，如 1,2,4,8）",
                            ",".join(str(v) for v in first.get("parallel") or [8]))
     try:
         parallel_values = [int(v) for v in re.split(r"[,，\s]+", parallel_raw) if v.strip()]
-        if not parallel_values:
+        if not parallel_values or any(v <= 0 for v in parallel_values):
             raise ValueError
     except ValueError:
-        print(RED(f"并发档位格式错误：{parallel_raw}"))
+        print(RED(f"并发档位格式错误：{parallel_raw}（需为正整数，如 1,2,4,8）"))
         return
     number = _prompt_int("每组请求数", int(first.get("number") or 64))
     input_tokens = _prompt_int("输入 tokens", int(first.get("input") or 512))
@@ -464,18 +481,29 @@ def _config_perf(service: AcceptanceService) -> None:
     warmup = _prompt_int("预热请求数", int(cfg.get("perf.warmup_num") or 0))
     dataset = _prompt("数据集", str(cfg.get("perf.dataset") or "random"))
     timeout = _prompt_int("请求超时（秒）", int(cfg.get("endpoint.timeout_s", 180) or 180))
-    cfg.set("perf.groups", [{
-        "parallel": [value],
-        "number": max(1, number),
-        "input": max(1, input_tokens),
-        "output": max(1, output_tokens),
-        "prefix_ratio": max(0.0, min(1.0, ratio / 100)),
-        "prefix_count": max(1, prefix_count),
-    } for value in parallel_values])
+    if len(groups) > 1:
+        groups[0] = {
+            "parallel": parallel_values,
+            "number": max(1, number),
+            "input": max(1, input_tokens),
+            "output": max(1, output_tokens),
+            "prefix_ratio": max(0.0, min(1.0, ratio / 100)),
+            "prefix_count": max(1, prefix_count),
+        }
+        cfg.set("perf.groups", groups)
+    else:
+        cfg.set("perf.groups", [{
+            "parallel": [value],
+            "number": max(1, number),
+            "input": max(1, input_tokens),
+            "output": max(1, output_tokens),
+            "prefix_ratio": max(0.0, min(1.0, ratio / 100)),
+            "prefix_count": max(1, prefix_count),
+        } for value in parallel_values])
     cfg.set("perf.dataset", dataset.strip() or "random")
     cfg.set("perf.warmup_num", max(0, warmup))
     cfg.set("endpoint.timeout_s", max(30, timeout))
-    print(GREEN(f"基础性能已更新：{len(parallel_values)} 组并发（{'/'.join(map(str, parallel_values))}）"))
+    print(GREEN(f"基础性能已更新：{len(cfg.get('perf.groups'))} 组配置"))
 
 
 def _config_multiturn(service: AcceptanceService) -> None:
@@ -501,32 +529,37 @@ def _config_multiturn(service: AcceptanceService) -> None:
     conversations = _prompt_int("会话组数", int(cfg.get("multiturn.conversations", 12) or 12))
     parallel = _prompt_int("并发会话", int(cfg.get("multiturn.parallel", 4) or 4))
     min_turns = _prompt_int("最少轮数（0 = 不限）", int(cfg.get("multiturn.min_turns") or 0))
-    max_turns = _prompt_int("最多轮数", int(cfg.get("multiturn.max_turns", 5) or 5))
+    max_turns = _prompt_int("最多轮数（0 = 不限）", int(cfg.get("multiturn.max_turns") or 0))
+    if min_turns > 0 and max_turns > 0 and min_turns > max_turns:
+        print(RED("最少轮数不能大于最多轮数"))
+        return
     cfg.set("multiturn.conversations", max(1, conversations))
     cfg.set("multiturn.parallel", max(1, parallel))
-    cfg.set("multiturn.min_turns", max(1, min_turns))
-    cfg.set("multiturn.max_turns", max(1, max_turns))
+    cfg.set("multiturn.min_turns", None if min_turns <= 0 else min_turns)
+    cfg.set("multiturn.max_turns", None if max_turns <= 0 else max_turns)
     print(GREEN("多轮对话配置已更新"))
 
 
 def _config_sla(service: AcceptanceService) -> None:
     cfg = service.config
     print(BOLD("\n── SLA 自动调优 ──"))
-    mode = _prompt("模式 verify/auto_tune", str(cfg.get("sla.mode") or "auto_tune")).lower()
     input_len = _prompt_int("输入长度（tokens）", int(cfg.get("sla.input_length") or 65536))
     output = _prompt_int("输出 tokens", int(cfg.get("sla.output_tokens") or 512))
     ratio = _prompt_int("前缀命中率 %", int(round(float(cfg.get("sla.prefix_ratio") or 0.9) * 100)))
     prefix_count = _prompt_int("前缀块数", int(cfg.get("sla.prefix_count") or 8))
     lower = _prompt_int("调优下限并发", int(cfg.get("sla.auto_tune.lower") or 2))
     upper = _prompt_int("调优上限并发", int(cfg.get("sla.auto_tune.upper") or 256))
-    cfg.set("sla.mode", mode if mode in {"verify", "auto_tune"} else "auto_tune")
+    if lower <= 0 or upper <= 0 or lower > upper:
+        print(RED("调优并发区间非法：需满足 0 < 下限 <= 上限"))
+        return
+    cfg.set("sla.mode", "auto_tune")
     cfg.set("sla.input_length", max(1, input_len))
     cfg.set("sla.output_tokens", max(1, output))
     cfg.set("sla.prefix_ratio", max(0.0, min(1.0, ratio / 100)))
     cfg.set("sla.prefix_count", max(1, prefix_count))
-    cfg.set("sla.auto_tune.lower", max(1, lower))
-    cfg.set("sla.auto_tune.upper", max(1, upper))
-    cfg.set("sla.target.concurrency", max(1, upper))
+    cfg.set("sla.auto_tune.lower", lower)
+    cfg.set("sla.auto_tune.upper", upper)
+    cfg.set("sla.target.concurrency", upper)
     print(GREEN("SLA 配置已更新（判定完全由 EvalScope --sla-auto-tune 原生执行）"))
 
 
@@ -552,8 +585,10 @@ def _config_accuracy(service: AcceptanceService) -> None:
             item["enabled"] = key in chosen
         cfg.set("accuracy.datasets", datasets)
     runs = _prompt_int("执行轮数（KVCache 一致性判定需 ≥2）", int(cfg.get("accuracy.runs") or 2))
+    batch_size = _prompt_int("并发请求数（--eval-batch-size）", int(cfg.get("accuracy.eval_batch_size", 16) or 16))
     limit = _prompt_int("每数据集样本上限（0 = 全量）", 0)
     cfg.set("accuracy.runs", max(1, runs))
+    cfg.set("accuracy.eval_batch_size", max(1, batch_size))
     datasets = cfg.get("accuracy.datasets", {}) or {}
     for item in datasets.values():
         if limit > 0:
@@ -565,16 +600,38 @@ def _config_accuracy(service: AcceptanceService) -> None:
 
 
 def _config_agent(service: AcceptanceService) -> None:
+    from .assets import find_sdk_snapshot
+
     cfg = service.config
     print(BOLD("\n── Agent（AgentX）──"))
+    hub = find_assets_root(cfg.get("app.assets_dir") or None)
+    avail = {
+        "256k": bool(hub and find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126-256k")),
+        "full": bool(hub and find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126")),
+    }
+    print(
+        f"  资产包 traces：256k={'已内置' if avail['256k'] else '缺失'} / "
+        f"full={'已内置' if avail['full'] else '缺失'}"
+    )
     context = _prompt_int("服务上下文窗口（tokens）", int(cfg.get("agent.context_required") or 262144))
     duration = _prompt_int("benchmark 时长（分钟，EvalScope 要求 ≥15）",
                            int(cfg.get("agent.duration_s") or 900) // 60)
-    dataset = _prompt("数据集名", str(cfg.get("agent.dataset_name") or "AgentX-claudecode"))
+    variant = _prompt(
+        "traces 变体（auto / 256k / full）",
+        str(cfg.get("agent.dataset_variant") or "auto"),
+    ).strip().lower()
+    if variant not in {"auto", "256k", "full"}:
+        print(YELLOW(f"未知变体「{variant}」，保留 auto"))
+        variant = "auto"
+    smoke_raw = _prompt(
+        "强制降级 smoke 模式（y/N）",
+        "y" if cfg.get("agent.force_smoke", False) else "N",
+    ).strip().lower()
     parallel = _prompt_int("并发", int(cfg.get("agent.parallel") or 4))
     cfg.set("agent.context_required", max(1, context))
     cfg.set("agent.duration_s", max(900, max(1, duration) * 60))
-    cfg.set("agent.dataset_name", dataset.strip() or "AgentX-claudecode")
+    cfg.set("agent.dataset_variant", variant)
+    cfg.set("agent.force_smoke", smoke_raw in {"y", "yes", "1", "true"})
     cfg.set("agent.parallel", max(1, parallel))
     print(GREEN("Agent 配置已更新（traces 与判定由 EvalScope 原生执行）"))
 
@@ -601,7 +658,7 @@ def _tokenizer_menu(service: AcceptanceService) -> None:
     hub = find_assets_root(cfg.get("app.assets_dir") or None)
     builtin = builtin_tokenizers(hub) if hub else []
     current = str(cfg.get("perf.tokenizer_path") or "")
-    print(f"\n当前 tokenizer：{current or '（跟随服务端模型）'}")
+    print(f"\n当前 tokenizer（perf / multiturn / sla / agent 必填）：{current or '（未配置）'}")
     if builtin:
         print(" 资产包内置：")
         for index, name in enumerate(builtin, 1):
@@ -619,8 +676,7 @@ def _tokenizer_menu(service: AcceptanceService) -> None:
         print(GREEN(f"tokenizer 已设为资产包内置：{path}"))
         return
     if text.lower() in {"0", "clear", "none"}:
-        cfg.set("perf.tokenizer_path", "")
-        print(GREEN("tokenizer 已清空（跟随服务端模型）。"))
+        print(RED("perf / multiturn / sla / agent 测试必须配置 tokenizer，不允许清空。"))
         return
     candidate = Path(text).expanduser()
     if candidate.exists():
@@ -831,6 +887,17 @@ def _interactive(service: AcceptanceService, args: argparse.Namespace) -> int:
                 except ValueError as exc:
                     print(RED(str(exc)))
                     continue
+            names = "、".join(ITEM_BY_KEY[k].name for k in keys)
+            print(BOLD("\n── 执行确认 ──"))
+            print(f"  服务：{service.config.get('endpoint.base_url')}  模型：{service.config.get('endpoint.model')}")
+            print(f"  Tokenizer：{service.config.get('perf.tokenizer_path') or '未配置'}")
+            print(f"  范围：{names}")
+            if "accuracy" in keys:
+                print(f"  精度并发：{service.config.get('accuracy.eval_batch_size', 16)} · 轮数：{service.config.get('accuracy.runs', 2)}")
+            confirm = _prompt("确认开始执行？(Y/n)", "Y").strip().lower()
+            if confirm in {"n", "no"}:
+                print(DIM("已取消启动。"))
+                continue
             try:
                 if len(keys) == 1:
                     service.run_item(keys[0], progress=progress)

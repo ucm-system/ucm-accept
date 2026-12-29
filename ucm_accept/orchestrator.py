@@ -155,6 +155,18 @@ class Orchestrator:
     def _tokenizer(self) -> str:
         raw = str(self.config.get("perf.tokenizer_path", "") or "").strip()
         if not raw:
+            fallback = self._builtin_tokenizer()
+            if fallback:
+                self._emit(
+                    f"未配置 tokenizer，自动改用资产包内置：{fallback}",
+                    level="warning",
+                )
+                return self._ensure_tokenizer_template(Path(fallback))
+            if getattr(self.engine, "mode", "live") != "mock":
+                raise AssetError(
+                    "未配置 Tokenizer：性能 / 多轮 / SLA / Agent 测试均需要 tokenizer。"
+                    "请在配置中选择资产包内置 tokenizer，或填写有效的本地路径 / 模型 ID。"
+                )
             return ""
         candidate = self.config.resolve_asset(raw)
         if candidate.exists():
@@ -167,7 +179,16 @@ class Orchestrator:
             self._emit(f"配置的 tokenizer 路径不存在（{candidate}），改用资产包内置：{fallback}",
                        level="warning")
             return self._ensure_tokenizer_template(Path(fallback))
-        if raw.startswith(("/", "./", "../", "~")):
+        is_local = (
+            raw.startswith(("/", "./", "../", ".\\", "..\\", "~"))
+            or Path(raw).is_absolute()
+        )
+        if is_local:
+            if getattr(self.engine, "mode", "live") != "mock":
+                raise AssetError(
+                    f"配置的 tokenizer 路径不存在：{candidate}。"
+                    "请检查路径是否正确，或导入包含对应内置 tokenizer 的资产包。"
+                )
             return str(candidate)
         return raw
 
@@ -973,7 +994,11 @@ class Orchestrator:
         """执行多轮对话测试；scenario 可为单键或多键列表（多场景顺序执行后聚合）。"""
         keys = [scenario] if isinstance(scenario, str) else list(scenario or [])
         if not keys:
-            keys = [str(k) for k in (self.config.get("multiturn.scenarios_selected", []) or [])]
+            raw_selected = self.config.get("multiturn.scenarios_selected", None)
+            if raw_selected is not None and isinstance(raw_selected, list):
+                keys = [str(k) for k in raw_selected]
+                if not keys:
+                    raise UCMAcceptError("未选择任何多轮对话场景，请至少勾选一个场景")
         if not keys:
             keys = [str(self.config.get("multiturn.scenario", "dialogue"))]
         presets = self.config.get("multiturn.scenarios", {}) or {}
@@ -1210,6 +1235,7 @@ class Orchestrator:
             subset=str(cfg.get("subset", "") or ""),
             limit=int(cfg.get("limit", self.config.get("accuracy.limit", _FALLBACK_LIMIT)) or 0),
             run_index=run_index,
+            eval_batch_size=max(1, int(self.config.get("accuracy.eval_batch_size", 16) or 16)),
             dataset_dir=dataset_dir,
             request_timeout_s=int(self.config.get("accuracy.request_timeout_s", 14400)),
             extra_args=[str(arg) for arg in (self.config.get("accuracy.extra_args", []) or [])],
@@ -1361,13 +1387,13 @@ class Orchestrator:
         "full": "evalscope/cc-traces-weka-062126",
     }
 
-    def _agent_traces(self, target: int) -> tuple[str, str]:
+    def _agent_traces(self, target: int, preferred_variant: str = "auto") -> tuple[str, str]:
         """定位资源包内随包的 AgentX traces 快照，返回 (dataset_path, variant)。
 
         离线必须直读本地 traces：否则 AgentX 会去 ModelScope 在线解析仓库，内网直接
         失败（v1.5.6 实测：资源包只随附 full 变体，≥128K 目标选 256k 就去联网）。
-        资源包缺目标变体时退回可用的那个——trace 仍由 AgentX 按 max_context_length
-        裁剪——并明确提示口径变化。
+        preferred_variant 为 ``"256k"`` / ``"full"`` 时优先使用指定变体，否则按
+        目标上下文自动推导。资源包缺目标变体时退回可用的那个并明确提示口径变化。
         """
         try:
             hub = assets_hub.find_assets_root(
@@ -1377,19 +1403,20 @@ class Orchestrator:
             hub = None
         if hub is None:
             return "", ""
-        want = "256k" if target >= 131072 else "full"
+        pref = str(preferred_variant or "auto").strip().lower()
+        want = pref if pref in {"256k", "full"} else ("256k" if target >= 131072 else "full")
         snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[want])
         if snapshot:
             return snapshot, want
-        if want == "256k":
-            snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS["full"])
-            if snapshot:
-                self._emit(
-                    "资源包未随附 256k AgentX traces，改用 full 变体"
-                    "（trace 仍按目标上下文裁剪）",
-                    level="warning",
-                )
-                return snapshot, "full"
+        fallback_variant = "full" if want == "256k" else "256k"
+        snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[fallback_variant])
+        if snapshot:
+            self._emit(
+                f"资源包未随附 {want} AgentX traces，改用 {fallback_variant} 变体"
+                "（trace 仍按目标上下文裁剪）",
+                level="warning",
+            )
+            return snapshot, fallback_variant
         return "", ""
 
     def _run_agent(self, item: ItemResult, *, scenario: str | None = None) -> None:
@@ -1455,10 +1482,22 @@ class Orchestrator:
                 level="warning",
             )
             duration_s = 900
-        dataset_path = str(self.config.get("agent.dataset_path", "") or "")
+        dataset_path = str(self.config.get("agent.dataset_path", "") or "").strip()
+        preferred_variant = str(self.config.get("agent.dataset_variant", "auto") or "auto").strip().lower()
         variant = ""
         if not dataset_path:
-            dataset_path, variant = self._agent_traces(target)
+            dataset_path, variant = self._agent_traces(target, preferred_variant=preferred_variant)
+            if not dataset_path and getattr(self.engine, "mode", "live") != "mock":
+                self._emit(
+                    "资产包中未找到 AgentX traces 快照（256k / full），EvalScope 将尝试在线解析；"
+                    "离线环境请先导入包含 AgentX traces 的资产包，或在配置中指定 agent.dataset_path。",
+                    level="warning",
+                )
+        elif not Path(dataset_path).expanduser().exists():
+            if getattr(self.engine, "mode", "live") != "mock":
+                raise AssetError(f"指定的 AgentX traces 路径不存在：{dataset_path}")
+        else:
+            variant = preferred_variant if preferred_variant in {"256k", "full"} else ""
         params = AgentParams(
             target_context=target,
             context_detected=detected,

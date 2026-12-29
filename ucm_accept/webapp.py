@@ -86,104 +86,203 @@ def _tokenizer_value(service: AcceptanceService, use_builtin: bool, builtin: str
 
 
 def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[str]:
-    """前端提交的运行载荷 → 会话配置；返回本次执行范围 keys。"""
-    config = service.config
+    """前端提交的运行载荷 → 会话配置；校验全部通过后原子提交，返回本次执行范围 keys。"""
+    candidate = service.config.clone()
     endpoint = payload.get("endpoint") or {}
-    service.update_endpoint(
+    candidate.apply_endpoint(
         base_url=str(endpoint.get("base_url", "") or "").strip(),
         model=str(endpoint.get("model", "") or "").strip(),
         api_key=str(endpoint.get("api_key", "") or ""),
     )
 
     tok = payload.get("tokenizer") or {}
-    config.set(
-        "perf.tokenizer_path",
-        _tokenizer_value(service, bool(tok.get("use_builtin")), tok.get("builtin"), tok.get("custom", "")),
-    )
+    tok_value = _tokenizer_value(service, bool(tok.get("use_builtin")), tok.get("builtin"), tok.get("custom", ""))
+    candidate.set("perf.tokenizer_path", tok_value)
 
     items = [key for key in (payload.get("items") or []) if key in ITEM_BY_KEY]
     if not items:
         raise UCMAcceptError("请至少勾选一个测试项")
-    config.set("run.items", items)
+    candidate.set("run.items", items)
 
-    perf = payload.get("perf") or {}
-    groups = []
-    for group in perf.get("groups") or []:
-        ratio = float(group.get("prefix_ratio", 90) or 0)
-        raw_parallel = group.get("parallel", "8")
-        if isinstance(raw_parallel, (list, tuple)):  # 配置直填列表时原样接受
-            parallel_values = [int(v) for v in raw_parallel]
-        else:
-            parallel_values = [int(v) for v in str(raw_parallel).replace("，", ",").split(",") if str(v).strip()]
-        groups.append(
-            {
-                "parallel": parallel_values,
-                "number": max(1, int(group.get("number", 64))),
-                "input": int(group.get("input", 65536)),
-                "output": int(group.get("output", 512)),
-                "prefix_ratio": max(0.0, min(1.0, ratio / 100 if ratio > 1 else ratio)),
-                "prefix_count": max(1, int(group.get("prefix_count", 32))),
-            }
-        )
-    if "perf" in items and not groups:
-        raise UCMAcceptError("基础性能测试至少需要一组压测数据")
-    config.set("perf.groups", groups)
-    config.set("perf.dataset", str(perf.get("dataset", "random")).strip() or "random")
-    config.set("perf.warmup_num", max(0, int(perf.get("warmup", 0) or 0)))
-    config.set("endpoint.timeout_s", float(perf.get("timeout_s", 180) or 180))
+    if "perf" in payload or "perf" in items:
+        perf = payload.get("perf") or {}
+        if "groups" in perf or "perf" in items:
+            groups = []
+            for idx, group in enumerate(perf.get("groups") or [], 1):
+                raw_ratio = group.get("prefix_ratio", 90)
+                try:
+                    ratio = float(raw_ratio if raw_ratio not in (None, "") else 0)
+                except (TypeError, ValueError) as exc:
+                    raise UCMAcceptError(f"基础性能第 {idx} 组的前缀命中率必须是数字") from exc
+                if ratio < 0 or ratio > 100:
+                    raise UCMAcceptError(f"基础性能第 {idx} 组的前缀命中率需在 0–100% 之间（当前：{ratio:g}）")
+                raw_parallel = group.get("parallel", "")
+                try:
+                    if isinstance(raw_parallel, (list, tuple)):
+                        parallel_values = [int(v) for v in raw_parallel]
+                    else:
+                        parallel_values = [
+                            int(v) for v in str(raw_parallel).replace("，", ",").split(",") if str(v).strip()
+                        ]
+                except (TypeError, ValueError) as exc:
+                    raise UCMAcceptError(f"基础性能第 {idx} 组的并发格式错误：{raw_parallel!r}（需为正整数，逗号分隔）") from exc
+                if not parallel_values or any(v <= 0 for v in parallel_values):
+                    raise UCMAcceptError(f"基础性能第 {idx} 组的并发值必须是大于 0 的整数")
+                try:
+                    g_number = int(group.get("number") or 0)
+                    g_input = int(group.get("input") or 0)
+                    g_output = int(group.get("output") or 0)
+                    g_count = int(group.get("prefix_count") or 0)
+                except (TypeError, ValueError) as exc:
+                    raise UCMAcceptError(f"基础性能第 {idx} 组的数值参数必须是整数") from exc
+                groups.append(
+                    {
+                        "parallel": parallel_values,
+                        "number": g_number,
+                        "input": g_input,
+                        "output": g_output,
+                        "prefix_ratio": max(0.0, min(1.0, ratio / 100 if ratio > 1 else ratio)),
+                        "prefix_count": g_count,
+                    }
+                )
+            if "perf" in items and not groups:
+                raise UCMAcceptError("基础性能测试至少需要一组压测数据")
+            candidate.set("perf.groups", groups)
+        if "dataset" in perf:
+            candidate.set("perf.dataset", str(perf.get("dataset", "random")).strip() or "random")
+        if "warmup" in perf:
+            candidate.set("perf.warmup_num", max(0, int(perf.get("warmup", 0) or 0)))
+        if "timeout_s" in perf:
+            timeout_raw = perf.get("timeout_s", 180)
+            candidate.set("endpoint.timeout_s", float(timeout_raw) if timeout_raw not in (None, "", 0) else 180.0)
 
-    mt = payload.get("multiturn") or {}
-    presets = config.get("multiturn.scenarios", {}) or {}
-    label_to_key = {str(item.get("label", key)): key for key, item in presets.items()}
-    selected = [label_to_key.get(sel, sel) for sel in (mt.get("scenarios") or [])]
-    config.set("multiturn.scenarios_selected", selected)
-    config.set("multiturn.conversations", max(1, int(mt.get("conversations", 12))))
-    config.set("multiturn.parallel", max(1, int(mt.get("parallel", 4))))
-    config.set("multiturn.min_turns", max(1, int(mt["min_turns"])) if mt.get("min_turns") else None)
-    config.set("multiturn.max_turns", max(1, int(mt["max_turns"])) if mt.get("max_turns") else None)
+    if "multiturn" in payload or "multiturn" in items:
+        mt = payload.get("multiturn") or {}
+        presets = candidate.get("multiturn.scenarios", {}) or {}
+        label_to_key = {str(item.get("label", key)): key for key, item in presets.items()}
+        if "scenarios" in mt or "multiturn" in items:
+            selected = [label_to_key.get(sel, sel) for sel in (mt.get("scenarios") or [])]
+            if "multiturn" in items and not selected:
+                raise UCMAcceptError("多轮对话测试至少需要勾选一个场景")
+            candidate.set("multiturn.scenarios_selected", selected)
+        if "conversations" in mt:
+            try:
+                mt_conv = int(mt.get("conversations"))
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("多轮对话会话组数必须是正整数") from exc
+            if mt_conv < 1:
+                raise UCMAcceptError("多轮对话会话组数必须大于等于 1")
+            candidate.set("multiturn.conversations", mt_conv)
+        if "parallel" in mt:
+            candidate.set("multiturn.parallel", max(1, int(mt.get("parallel", 4) or 4)))
+        if "min_turns" in mt:
+            mt_min = mt.get("min_turns")
+            candidate.set("multiturn.min_turns", int(mt_min) if mt_min not in (None, "", 0) else None)
+        if "max_turns" in mt:
+            mt_max = mt.get("max_turns")
+            candidate.set("multiturn.max_turns", int(mt_max) if mt_max not in (None, "", 0) else None)
 
-    sla = payload.get("sla") or {}
-    config.set("sla.input_length", int(sla.get("input", 65536)))
-    config.set("sla.output_tokens", int(sla.get("output", 512)))
-    ratio = float(sla.get("prefix_ratio", 90) or 0)
-    config.set("sla.prefix_ratio", max(0.0, min(1.0, ratio / 100 if ratio > 1 else ratio)))
-    config.set("sla.prefix_count", max(1, int(sla.get("prefix_count", 8))))
-    config.set("sla.target.concurrency", max(1, int(sla.get("upper", 256))))
-    config.set("sla.auto_tune.upper", max(1, int(sla.get("upper", 256))))
-    config.set("sla.auto_tune.lower", max(1, int(sla.get("lower") or 2)))
-    for key, field_name in (
-        ("avg_ttft_s", "avg_ttft_s"),
-        ("avg_tpot_ms", "avg_tpot_ms"),
-        ("p99_ttft_s", "p99_ttft_s"),
-        ("p99_tpot_ms", "p99_tpot_ms"),
-    ):
-        value = sla.get(field_name)
-        config.set(f"sla.thresholds.{key}", float(value) if value not in (None, "", 0) else None)
+    if "sla" in payload or "sla" in items:
+        sla = payload.get("sla") or {}
+        if "input" in sla:
+            candidate.set("sla.input_length", int(sla.get("input") or 65536))
+        if "output" in sla:
+            candidate.set("sla.output_tokens", int(sla.get("output") or 512))
+        if "prefix_ratio" in sla:
+            raw_sla_ratio = sla.get("prefix_ratio", 90)
+            try:
+                sla_ratio = float(raw_sla_ratio if raw_sla_ratio not in (None, "") else 0)
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("SLA 前缀命中率必须是数字（0–100%）") from exc
+            if sla_ratio < 0 or sla_ratio > 100:
+                raise UCMAcceptError(f"SLA 前缀命中率需在 0–100% 之间（当前：{sla_ratio:g}）")
+            candidate.set("sla.prefix_ratio", sla_ratio / 100 if sla_ratio > 1 else sla_ratio)
+        if "prefix_count" in sla:
+            candidate.set("sla.prefix_count", max(1, int(sla.get("prefix_count") or 8)))
+        if "upper" in sla:
+            sla_upper = int(sla.get("upper") or 256)
+            candidate.set("sla.target.concurrency", sla_upper)
+            candidate.set("sla.auto_tune.upper", sla_upper)
+        if "lower" in sla:
+            candidate.set("sla.auto_tune.lower", int(sla.get("lower") or 2))
+        for key, field_name in (
+            ("avg_ttft_s", "avg_ttft_s"),
+            ("avg_tpot_ms", "avg_tpot_ms"),
+            ("p99_ttft_s", "p99_ttft_s"),
+            ("p99_tpot_ms", "p99_tpot_ms"),
+        ):
+            if field_name in sla:
+                value = sla.get(field_name)
+                candidate.set(f"sla.thresholds.{key}", float(value) if value not in (None, "", 0) else None)
 
-    acc = payload.get("accuracy") or {}
-    datasets_cfg = config.get("accuracy.datasets", {}) or {}
-    label_map = {str(item.get("label", key)): key for key, item in datasets_cfg.items()}
-    chosen = {label_map.get(sel, sel) for sel in (acc.get("datasets") or [])}
-    for key, item in datasets_cfg.items():
-        item["enabled"] = key in chosen
-    config.set("accuracy.datasets", datasets_cfg)
-    config.set("accuracy.runs", max(1, int(acc.get("runs", 2))))
-    limit = int(acc.get("limit", 0) or 0)
-    if limit > 0:
-        for _ds_key, item in datasets_cfg.items():
-            item["limit"] = limit
-        config.set("accuracy.datasets", datasets_cfg)
+    if "accuracy" in payload or "accuracy" in items:
+        acc = payload.get("accuracy") or {}
+        datasets_cfg = candidate.get("accuracy.datasets", {}) or {}
+        if "datasets" in acc or "accuracy" in items:
+            label_map = {str(item.get("label", key)): key for key, item in datasets_cfg.items()}
+            chosen = {label_map.get(sel, sel) for sel in (acc.get("datasets") or [])}
+            for key, item in datasets_cfg.items():
+                item["enabled"] = key in chosen
+        if "limit" in acc:
+            limit_raw = acc.get("limit")
+            try:
+                limit = int(limit_raw) if limit_raw not in (None, "", 0) else 0
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("精度样本上限（limit）必须是正整数（留空表示全量）") from exc
+            if limit < 0:
+                raise UCMAcceptError("精度样本上限（limit）不能为负数（留空表示全量）")
+            for item in datasets_cfg.values():
+                if limit > 0:
+                    item["limit"] = limit
+                else:
+                    item.pop("limit", None)
+        candidate.set("accuracy.datasets", datasets_cfg)
+        if "runs" in acc:
+            try:
+                acc_runs = int(acc.get("runs"))
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("精度执行轮数必须是正整数") from exc
+            if acc_runs < 1:
+                raise UCMAcceptError("精度执行轮数必须大于等于 1")
+            candidate.set("accuracy.runs", acc_runs)
+        if "eval_batch_size" in acc:
+            try:
+                bs = int(acc.get("eval_batch_size") or 0)
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("精度并发数（eval_batch_size）必须是正整数") from exc
+            candidate.set("accuracy.eval_batch_size", bs)
 
-    agent = payload.get("agent") or {}
-    config.set("agent.context_required", int(agent.get("context", 262144)))
-    config.set("agent.duration_s", max(1, int(agent.get("duration", 15))) * 60)
-    agent = payload.get("agent") or {}
-    config.set("agent.dataset_name", str(agent.get("dataset_name", "AgentX-claudecode")).strip())
+    if "agent" in payload or "agent" in items:
+        agent = payload.get("agent") or {}
+        if "context" in agent:
+            candidate.set("agent.context_required", int(agent.get("context") or 262144))
+        if "duration" in agent:
+            duration_min = int(agent.get("duration") or 15)
+            if "agent" in items and duration_min < 15:
+                raise UCMAcceptError("Agent 场景 benchmark 模式要求持续时长至少 15 分钟")
+            candidate.set("agent.duration_s", max(900, duration_min * 60))
+        if "variant" in agent:
+            variant = str(agent.get("variant") or "auto").strip().lower()
+            candidate.set("agent.dataset_variant", variant or "auto")
+        if "dataset_path" in agent:
+            candidate.set("agent.dataset_path", str(agent.get("dataset_path") or "").strip())
+        if "force_smoke" in agent:
+            candidate.set("agent.force_smoke", bool(agent.get("force_smoke")))
+        if agent.get("dataset_name"):
+            candidate.set("agent.dataset_name", str(agent.get("dataset_name")).strip())
 
     report_cfg = payload.get("report") or {}
-    config.set("report.title", str(report_cfg.get("title", "") or "").strip())
-    config.set("report.company", str(report_cfg.get("company", "") or "").strip())
-    config.set("report.operator", str(report_cfg.get("operator", "") or "").strip())
+    report_title = str(report_cfg.get("title", "") or "").strip()
+    if report_title:
+        candidate.set("report.title", report_title)
+    if "company" in report_cfg:
+        candidate.set("report.company", str(report_cfg.get("company", "") or "").strip())
+    if "operator" in report_cfg:
+        candidate.set("report.operator", str(report_cfg.get("operator", "") or "").strip())
+
+    # 统一执行配置校验（包括 Tokenizer 必填、perf.groups、SLA 区间、Agent /v1 等）
+    candidate.validate()
+    service.replace_config(candidate)
     return items
 
 
@@ -381,11 +480,24 @@ def create_app(service: AcceptanceService) -> FastAPI:
                     for key, item in datasets_cfg.items()
                 ],
                 "runs": int(config.get("accuracy.runs", 2)),
+                "eval_batch_size": int(config.get("accuracy.eval_batch_size", 16) or 16),
             },
             "agent": {
                 "context": int(config.get("agent.context_required", 262144)),
                 "duration": max(1, int(config.get("agent.duration_s", 900)) // 60),
                 "dataset_name": str(config.get("agent.dataset_name", "AgentX-claudecode")),
+                "variant": str(config.get("agent.dataset_variant", "auto") or "auto"),
+                "dataset_path": str(config.get("agent.dataset_path", "") or ""),
+                "force_smoke": bool(config.get("agent.force_smoke", False)),
+                "available_variants": {
+                    "256k": bool(hub and assets_hub.find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126-256k")),
+                    "full": bool(hub and assets_hub.find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126")),
+                },
+            },
+            "report_meta": {
+                "title": str(config.get("report.title", "UCM 推理加速产品验收报告") or ""),
+                "company": str(config.get("report.company", "") or ""),
+                "operator": str(config.get("report.operator", "") or ""),
             },
             "running": service.running,
             "progress": _progress_snapshot(),
@@ -401,12 +513,24 @@ def create_app(service: AcceptanceService) -> FastAPI:
         except (UCMAcceptError, ConfigError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         result = service.check_connection()
+        tc_supported = None
+        tc_message = ""
+        if (
+            service.mode == "live"
+            and result.connected
+            and "general_fc" in service.config.enabled_accuracy_datasets()
+        ):
+            from .engine.chat import ChatClient
+
+            tc_supported, tc_message = ChatClient(service._endpoint()).probe_tool_calling()
         return {
             "connected": result.connected,
             "message": result.message,
             "detail": result.detail,
             "latency_ms": result.latency_ms,
             "context_window": result.context_window,
+            "tool_calling_supported": tc_supported,
+            "tool_calling_message": tc_message,
         }
 
     @app.get("/api/assets/status")
@@ -491,12 +615,21 @@ def create_app(service: AcceptanceService) -> FastAPI:
 
     @app.post("/api/run")
     def run(body: RunBody) -> JSONResponse:
-        if service.running:
-            raise HTTPException(status_code=409, detail="已有验收任务正在执行")
+        with state["lock"]:
+            if service.running or state.get("starting"):
+                raise HTTPException(status_code=409, detail="已有验收任务正在执行")
+            state["starting"] = True
         try:
             items = _apply_payload(service, body.payload)
+            service.preflight_live(items)
         except (UCMAcceptError, ConfigError, ValueError) as exc:
+            with state["lock"]:
+                state["starting"] = False
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception:
+            with state["lock"]:
+                state["starting"] = False
+            raise
 
         events: queue.Queue = queue.Queue()
         with state["lock"]:
@@ -549,6 +682,9 @@ def create_app(service: AcceptanceService) -> FastAPI:
                          "step": "", "message": str(exc)}
                     )
                 events.put({"type": "error", "message": str(exc)})
+            finally:
+                with state["lock"]:
+                    state["starting"] = False
 
         thread = threading.Thread(target=runner, name="ucm-run", daemon=True)
         state["thread"] = thread
@@ -809,18 +945,10 @@ def create_app(service: AcceptanceService) -> FastAPI:
         if not html_path or not html_path.exists():
             raise HTTPException(status_code=404, detail="尚未生成报告")
         try:
-            from playwright.sync_api import sync_playwright
+            from .report import export_pdf as export_report_pdf
 
-            pdf_path = html_path.with_suffix(".pdf")
-            if not pdf_path.exists():
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(args=["--no-sandbox"])
-                    page = browser.new_page()
-                    page.goto(html_path.as_uri(), wait_until="load")
-                    page.pdf(path=str(pdf_path), format="A4", print_background=True,
-                             margin={"top": "12mm", "bottom": "12mm", "left": "10mm", "right": "10mm"})
-                    browser.close()
-        except Exception as exc:  # noqa: BLE001 - chromium 缺失等环境问题
+            pdf_path = export_report_pdf(html_path)
+        except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=f"PDF 导出失败：{exc}") from exc
         return Response(
             content=pdf_path.read_bytes(),

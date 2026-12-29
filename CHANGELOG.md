@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.6.4 — 2026-12-29
+
+### Added
+
+- **精度测试并发数参数（`accuracy.eval_batch_size`）**：默认值 `16`，透传给
+  `evalscope eval --eval-batch-size`（EvalScope 原生默认为 `1` 串行），显著缩短精度验收耗时；
+  GUI 精度面板与 CLI 配置菜单均支持调整。
+- **实机启动前预检**：实机模式运行前自动探测服务连通性与模型名匹配，并拦截未安装 `aiperf` 时的
+  AgentX 启动；`--doctor --probe` 与 `/api/probe` 在启用 `general_fc` 时轻量探测工具调用能力并给出
+  非阻断告警；`doctor` 新增 AgentX traces 与精度离线快照检查。
+- **一键预设与执行前确认摘要**：GUI 与 CLI 均新增「快速冒烟（2 分钟）」预设（小上下文 / 抽样 5 条 /
+  Agent smoke），启动前展示摘要确认，避免误配参数长时间空跑。
+- **AgentX 内置数据集选择器与 smoke 开关**：将原无作用的自由文本框改为 `auto / 256k / full` 变体
+  选择器（标注资产包是否内置）+ 可选自定义 traces 路径 + 「强制降级 smoke」复选框。
+- **分卷末尾缺卷校验**：`assetpack.merge_parts()` 支持 `.part-XX-of-YY` 命名及 `<merged>.parts`
+  元信息文件，无 `.sha256` 也能发现末尾缺卷；复用已有合并文件前先校验大小与 SHA256。
+- **`.gitattributes` 行尾固化**：内置数据集 / chat 模板 / shell 脚本固定 LF，避免 Windows 检出后
+  触发 SHA256 校验不一致。
+
+### Fixed
+
+- **Tokenizer 必填拦截与 Windows 绝对路径识别**：勾选 `perf / multiturn / sla / agent` 时强制要求
+  配置 Tokenizer（前后端、`config.validate()`、`doctor`、SLA 引擎全链路拦截），并修复 Windows 盘符
+  绝对路径（如 `D:\...`）被误判为模型 ID 的问题。
+- **GUI 配置校验与并发竞态**：`_apply_payload()` 改为增量克隆应用并统一调用 `config.validate()`；
+  加锁修复并发双击 `/api/run` 的 TOCTOU 竞态（稳定返回 `200 / 409`）；越界/负数/非法字符串直接返回
+  中文 400 错误而非静默截断；启动失败改用页面内固定错误条。
+- **运行时与对比报告 Bug**：修复 SLA `run_sla_native()` 调用不存在的 `point.meets()` 导致的
+  `AttributeError`；修复 `compare.py` 中 TTFT 单位未除以 1000、`0%` 成功率显示为 `—` 及 SLA 结论
+  读取不存在字段；GUI PDF 导出统一复用 `report.export_pdf()`；修复 `report_meta` 回显与防覆盖、
+  `multiturn` 默认轮次被篡改、`accuracy.limit` 清空无效、`cli` 多组压测被抹掉及 `--sla-mode verify`
+  死选项；`chat.py` 模型名不匹配时返回 `connected=False` 并兼容字符串 `max_model_len`。
+
 ## 1.6.3 — 2026-12-22
 
 ### Fixed

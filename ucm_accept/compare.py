@@ -109,7 +109,7 @@ def build_compare_html(entries: list[dict]) -> str:
         return (item.detail or {}) if item else {}
 
     def fmt(value: Any, digits: int = 2, suffix: str = "") -> str:
-        if value in (None, "", 0) and suffix != " tok/s":
+        if value is None or value == "":
             return '<span class="muted">—</span>'
         try:
             return f"{float(value):.{digits}f}{suffix}"
@@ -118,41 +118,45 @@ def build_compare_html(entries: list[dict]) -> str:
 
     # ---------- perf ----------
     perf_rows = []
-    for label_of_row, key, digits, suffix in (
-        ("吞吐（tok/s）", "throughput_tok_s", 0, " tok/s"),
-        ("TTFT avg（秒）", "ttft_avg_ms", 2, " s"),
-        ("TTFT P99（秒）", "ttft_p99_ms", 2, " s"),
-        ("TPOT avg（毫秒）", "tpot_avg_ms", 1, " ms"),
-        ("TPOT P99（毫秒）", "tpot_p99_ms", 1, " ms"),
-        ("成功率", "success_rate", 1, ""),
+    for label_of_row, key, digits, scale, suffix in (
+        ("吞吐（tok/s）", "throughput_tok_s", 0, 1.0, " tok/s"),
+        ("TTFT avg（秒）", "ttft_avg_ms", 2, 1000.0, " s"),
+        ("TTFT P99（秒）", "ttft_p99_ms", 2, 1000.0, " s"),
+        ("TPOT avg（毫秒）", "tpot_avg_ms", 1, 1.0, " ms"),
+        ("TPOT P99（毫秒）", "tpot_p99_ms", 1, 1.0, " ms"),
+        ("成功率", "success_rate", 1, 0.01, "%"),
     ):
         cells = []
         for entry in entries:
             point = _primary_point(detail_of(entry, "perf"))
             value = point.get(key)
-            if key == "success_rate":
-                value = float(value) * 100 if value else None
-                cells.append(fmt(value, digits, "%"))
+            if value is None or value == "":
+                cells.append(fmt(None, digits, suffix))
             else:
-                cells.append(fmt(value, digits, suffix))
+                try:
+                    cells.append(fmt(float(value) / scale, digits, suffix))
+                except (TypeError, ValueError):
+                    cells.append(fmt(None, digits, suffix))
         perf_rows.append(row(label_of_row, cells))
 
     # ---------- multiturn ----------
     mt_rows = []
-    for label_of_row, key, digits, suffix in (
-        ("完成率", "completion_rate", 1, ""),
-        ("平均延迟（秒）", "avg_latency_ms", 2, " s"),
-        ("缓存命中率", "cache_hit_rate", 1, ""),
+    for label_of_row, key, digits, scale, suffix in (
+        ("完成率", "completion_rate", 1, 0.01, "%"),
+        ("平均延迟（秒）", "avg_latency_ms", 2, 1000.0, " s"),
+        ("缓存命中率", "cache_hit_rate", 1, 0.01, "%"),
     ):
         cells = []
         for entry in entries:
             detail = detail_of(entry, "multiturn")
             value = detail.get(key)
-            if key in ("completion_rate", "cache_hit_rate"):
-                value = float(value) * 100 if value else None
-                cells.append(fmt(value, digits, "%"))
+            if value is None or value == "":
+                cells.append(fmt(None, digits, suffix))
             else:
-                cells.append(fmt(value, digits, suffix))
+                try:
+                    cells.append(fmt(float(value) / scale, digits, suffix))
+                except (TypeError, ValueError):
+                    cells.append(fmt(None, digits, suffix))
         mt_rows.append(row(label_of_row, cells))
 
     # ---------- sla ----------
@@ -189,9 +193,18 @@ def build_compare_html(entries: list[dict]) -> str:
             _esc((detail_of(entry, "sla").get("recommended_concurrency")) or "—")
             for entry in entries
         ]))
+        def _sla_verdict(detail: dict) -> str:
+            if not detail:
+                return "—"
+            if detail.get("target_met"):
+                return "达标"
+            if detail.get("satisfiable"):
+                rec = detail.get("recommended_concurrency")
+                return f"有条件达标（建议并发 {rec}）" if rec else "有条件达标"
+            return "未达标"
+
         sla_rows.append(row("结论", [
-            _esc(detail_of(entry, "sla").get("status", {}).get("value")
-                 or ("达标" if detail_of(entry, "sla").get("target_met") else "未达标"))
+            _esc(_sla_verdict(detail_of(entry, "sla")))
             for entry in entries
         ]))
 
