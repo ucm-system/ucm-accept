@@ -407,6 +407,8 @@ def capture_terminal_shots(
     with sync_playwright() as p:
         browser = _launch_chromium(p)
         page = browser.new_page(viewport={"width": 1440, "height": 1080}, device_scale_factor=1.5)
+        # 自动确认启动前摘要对话框（window.confirm）
+        page.on("dialog", lambda dialog: dialog.accept())
         for name, (title, body_html) in docker_shots.items():
             if not body_html:
                 print(f"  Docker 终端截图 {name} 跳过（无输出）", flush=True)
@@ -450,6 +452,8 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
     with sync_playwright() as p:
         browser = _launch_chromium(p)
         page = browser.new_page(viewport={"width": 1440, "height": 1080}, device_scale_factor=1.5)
+        # 自动确认启动前摘要对话框（window.confirm）
+        page.on("dialog", lambda dialog: dialog.accept())
 
         # 1. Release 下载页（真实 GitHub 页面，失败则跳过不阻塞）
         if release_url:
