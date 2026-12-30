@@ -500,3 +500,39 @@ def test_report_sla_passed_color_and_single_point_svg_ticks():
     html = render_report(rep)
     assert 'color:#15803d">达标<' in html
     assert "3. SLA 自动调优" in html
+
+
+def test_accuracy_consistency_tiers_excellent_good_warn_fail():
+    """精度一致性分级：优秀 <1.0pp、良好 1.0–3.0pp、关注 3.0–5.0pp、超差 >5.0pp。"""
+    rep = AcceptanceReport(
+        run_id="acc-tiers",
+        mode="live",
+        endpoint={"base_url": "http://127.0.0.1:8000/v1", "model": "qwen3"},
+        started_at="2026-01-01T00:00:00+08:00",
+        items={
+            "accuracy": ItemResult(
+                key="accuracy",
+                name="精度测试",
+                status=Status.FAILED,
+                detail={
+                    "runs_per_dataset": 2,
+                    "excellent_threshold": 0.01,
+                    "stability_threshold": 0.03,
+                    "fail_threshold": 0.05,
+                    "all_stable": False,
+                    "datasets": [
+                        {"key": "a", "label": "极稳", "dataset": "gsm8k", "runs": [{"index": 1, "score": 0.80}, {"index": 2, "score": 0.805}], "mean": 0.8025, "std": 0.0025, "delta": 0.005, "stable": True},
+                        {"key": "b", "label": "良好项", "dataset": "gpqa", "runs": [{"index": 1, "score": 0.80}, {"index": 2, "score": 0.82}], "mean": 0.81, "std": 0.01, "delta": 0.02, "stable": True},
+                        {"key": "c", "label": "关注项", "dataset": "lb", "runs": [{"index": 1, "score": 0.80}, {"index": 2, "score": 0.84}], "mean": 0.82, "std": 0.02, "delta": 0.04, "stable": False},
+                        {"key": "d", "label": "超差项", "dataset": "fc", "runs": [{"index": 1, "score": 0.80}, {"index": 2, "score": 0.86}], "mean": 0.83, "std": 0.03, "delta": 0.06, "stable": False},
+                    ],
+                },
+            )
+        },
+    )
+    html = render_report(rep)
+    assert '<span class="pill passed">优秀</span>' in html
+    assert '<span class="pill passed">良好</span>' in html
+    assert '<span class="pill warning">关注</span>' in html
+    assert '<span class="pill failed">超差</span>' in html
+    assert 'color:#c21b17">超差<' in html

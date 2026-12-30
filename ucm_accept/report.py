@@ -1019,15 +1019,22 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             std = dataset.get("std")
             delta = dataset.get("delta")
             stable = dataset.get("stable")
+            exc_thr = float(item.detail.get("excellent_threshold") or 0.01)
+            stb_thr = float(item.detail.get("stability_threshold") or 0.03)
+            fail_thr = float(item.detail.get("fail_threshold") or 0.05)
             any_failed = (not runs) or any(r.get("score") is None for r in runs)
             if any_failed:
                 verdict = '<span class="pill failed">失败</span>'
             elif runs_per_dataset < 2:
                 verdict = '<span class="pill warning">单轮</span>'
-            elif stable:
-                verdict = '<span class="pill passed">稳定</span>'
+            elif delta is not None and delta > fail_thr:
+                verdict = '<span class="pill failed">超差</span>'
+            elif delta is not None and delta < exc_thr:
+                verdict = '<span class="pill passed">优秀</span>'
+            elif stable or (delta is not None and delta <= stb_thr):
+                verdict = '<span class="pill passed">良好</span>'
             else:
-                verdict = '<span class="pill warning">超差</span>'
+                verdict = '<span class="pill warning">关注</span>'
             mean_cell = f"{_fmt(mean * 100, 2)}%" if mean is not None else "—"
             std_cell = _fmt(std * 100, 2) if std is not None else "—"
             delta_cell = f"{_fmt(delta * 100, 2)} pp" if delta is not None else "—"
@@ -1092,21 +1099,34 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             else ""
         )
         acc_cache_cards = _cache_cards_html(item.detail.get("cache_metrics"))
+        exc_thr = float(item.detail.get("excellent_threshold") or 0.01)
+        stb_thr = float(item.detail.get("stability_threshold") or 0.03)
+        fail_thr = float(item.detail.get("fail_threshold") or 0.05)
         has_acc_failures = any(
             any(r.get("score") is None for r in (ds.get("runs") or []))
             for ds in datasets
         )
+        max_delta_val = max(valid_deltas) if valid_deltas else None
         if has_acc_failures:
             cons_label, cons_color = "部分失败", "#c21b17"
-        elif item.detail.get("all_stable"):
-            cons_label, cons_color = "稳定", "#15803d"
+        elif runs_per_dataset < 2:
+            cons_label, cons_color = "单轮", "#b45309"
+        elif max_delta_val is not None and max_delta_val > fail_thr:
+            cons_label, cons_color = "超差", "#c21b17"
+        elif max_delta_val is not None and max_delta_val < exc_thr:
+            cons_label, cons_color = "优秀", "#15803d"
+        elif item.detail.get("all_stable") or (max_delta_val is not None and max_delta_val <= stb_thr):
+            cons_label, cons_color = "良好", "#15803d"
         else:
             cons_label, cons_color = "需关注", "#b45309"
+        thr_sub = (
+            f"优秀 &lt;{_fmt(exc_thr * 100, 1)} · 良好 ≤{_fmt(stb_thr * 100, 1)} · 超差 &gt;{_fmt(fail_thr * 100, 1)} pp"
+        )
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">{esc(ds_summary)}</div></div>
           <div class="metric"><div class="k">执行遍数</div><div class="v">{esc(runs_per_dataset)}</div><div class="s">每项独立执行</div></div>
-          <div class="metric"><div class="k">一致性</div><div class="v" style="font-size:20px;color:{cons_color}">{cons_label}</div><div class="s">阈值 {_fmt((item.detail.get('stability_threshold') or 0)*100, 1)} pp</div></div>
+          <div class="metric"><div class="k">一致性</div><div class="v" style="font-size:20px;color:{cons_color}">{cons_label}</div><div class="s">{thr_sub}</div></div>
           <div class="metric"><div class="k">最大偏差</div><div class="v">{max_delta_text}</div><div class="s">百分点</div></div>
           {acc_cache_cards}
         </div>

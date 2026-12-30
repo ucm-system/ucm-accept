@@ -11,6 +11,7 @@
 - **CLI 与 GUI 功能全面对齐**：
   - 非交互新增 `--smoke`（快速冒烟预设）、`--compare RUN1,RUN2...`（多报告对比）、`--bundle [PATH]`（zip 打包归档）、`--agent-variant`、`--force-smoke`、`--metrics-endpoints`、`--no-metrics`、`--verify-ssl`、`--use-proxy`、`--company`/`--operator`/`--hardware`/`--inference-engine`/`--ucm-version`；修复 `--item --rerun-from` 合并；
   - 交互菜单补齐多组压测增删改（`[C]->[1]`）、恢复标准默认（`[C]->[R]`）、保存 YAML（`[C]->[W]`）、服务/指标/环境署名与即时探活（`[S]`）、Agent 完整参数（`[C]->[5]`）、历史补跑合并（`[M]`）及任意历史报告导出（`[E]`）。
+- **精度一致性分级阈值放宽**：默认一致性阈值放宽至 `3.0 pp`（`excellent_threshold: 0.01` / `stability_threshold: 0.03` / `fail_threshold: 0.05`），分级展示「优秀（<1.0pp）/ 良好（1.0–3.0pp）/ 关注（3.0–5.0pp）/ 超差（>5.0pp）」，仅偏差超过 `5.0 pp` 才判超差不通过。
 - **CI 离线资源包直链复用**：`packaging/assets-manifest.json` 增加 `assets_version` 锚定版本，数据集未变更时 `release.yml` 直接链接复用历史 Release 资源包（零下载、零重复上传，发布耗时从 60+ 分钟降至秒级）；`assets.yml` 改为手动触发；`Dockerfile` 改用 `COPY --chown` 消除 `/opt/venv` 镜像层重复（减重约 413 MB）。
 
 ### Fixed

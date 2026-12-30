@@ -416,8 +416,10 @@ class Config:
             raise ConfigError("perf.success_threshold 必须在 (0, 1] 之间")
         if not 0 < float(self.get("multiturn.success_threshold", 0.99)) <= 1:
             raise ConfigError("multiturn.success_threshold 必须在 (0, 1] 之间")
-        if float(self.get("accuracy.stability_threshold", 0.01)) < 0:
+        if float(self.get("accuracy.stability_threshold", 0.03)) < 0:
             raise ConfigError("accuracy.stability_threshold 不能为负数")
+        if float(self.get("accuracy.fail_threshold", 0.05)) < 0:
+            raise ConfigError("accuracy.fail_threshold 不能为负数")
 
         if int(self.get("accuracy.runs", 2)) < 1:
             raise ConfigError("accuracy.runs 至少为 1")

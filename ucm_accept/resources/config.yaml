@@ -156,7 +156,11 @@ accuracy:
   # 并发请求数（透传给 evalscope eval --eval-batch-size；EvalScope 原生默认为 1 串行）
   eval_batch_size: 16
   # limit 不配置时跑全量；需要抽样时在数据集条目或此处单独设置 limit
-  stability_threshold: 0.01
+  # 一致性分级阈值：优秀 < 1.0pp（0.01）、良好 1.0–3.0pp（≤ stability_threshold）、
+  # 关注 3.0–5.0pp、超差 > 5.0pp（fail_threshold，判定不通过）
+  excellent_threshold: 0.01
+  stability_threshold: 0.03
+  fail_threshold: 0.05
   request_timeout_s: 14400
   # 每项精度测试独立执行；默认四类数据集各跑两遍，用于验证 KVCache 落盘一致性。
 # enabled: false 可临时剔除某项数据集（例如现场时间不足时只跑数学 + 工具调用）。

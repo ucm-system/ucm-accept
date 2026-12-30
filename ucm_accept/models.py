@@ -325,7 +325,9 @@ class AccuracyDataset:
 class AccuracyDetail:
     datasets: list[AccuracyDataset] = field(default_factory=list)
     runs_per_dataset: int = 2
-    stability_threshold: float = 0.01
+    excellent_threshold: float = 0.01
+    stability_threshold: float = 0.03
+    fail_threshold: float = 0.05
     all_stable: bool = True
     total_runs: int = 0
     note: str = ""

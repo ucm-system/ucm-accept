@@ -1514,14 +1514,22 @@ class Orchestrator:
     def _run_accuracy(self, item: ItemResult, *, scenario: str | None = None) -> None:
         datasets_cfg: dict[str, Any] = self.config.enabled_accuracy_datasets()
         runs_per_dataset = max(1, int(self.config.get("accuracy.runs", 2)))
-        threshold = float(self.config.get("accuracy.stability_threshold", 0.01))
+        excellent_threshold = float(self.config.get("accuracy.excellent_threshold", 0.01))
+        threshold = float(self.config.get("accuracy.stability_threshold", 0.03))
+        fail_threshold = float(self.config.get("accuracy.fail_threshold", 0.05))
         output_dir = ensure_dir(self.raw_root / "accuracy")
         total_steps = max(1, len(datasets_cfg) * runs_per_dataset)
         step = 0
         detail = AccuracyDetail(
             runs_per_dataset=runs_per_dataset,
+            excellent_threshold=excellent_threshold,
             stability_threshold=threshold,
-            note="每项执行两遍，偏差用于核验 KVCache 落盘/读取是否引入精度损失。",
+            fail_threshold=fail_threshold,
+            note=(
+                f"每项执行多遍，偏差用于核验 KVCache 落盘/读取一致性："
+                f"优秀 < {excellent_threshold * 100:.1f}pp，良好 {excellent_threshold * 100:.1f}–{threshold * 100:.1f}pp，"
+                f"关注 {threshold * 100:.1f}–{fail_threshold * 100:.1f}pp，超差 > {fail_threshold * 100:.1f}pp。"
+            ),
         )
         commands: list[dict[str, Any]] = []
         # 按用户口径：两轮 = 先跑完一轮全部数据集，再跑第二轮全部数据集
@@ -1611,10 +1619,17 @@ class Orchestrator:
         detail.all_stable = bool(detail.datasets) and all(dataset.stable for dataset in detail.datasets)
         detail.commands = commands
         missing = [dataset.label for dataset in detail.datasets if any(run.score is None for run in dataset.runs)]
+        out_of_tolerance = [
+            dataset.label
+            for dataset in detail.datasets
+            if dataset.delta is not None and dataset.delta > fail_threshold
+        ]
         unstable = [
             dataset.label
             for dataset in detail.datasets
-            if not dataset.stable and dataset.delta is not None and dataset.delta > threshold
+            if not dataset.stable
+            and dataset.delta is not None
+            and threshold < dataset.delta <= fail_threshold
         ]
         if not detail.datasets:
             item.status = Status.FAILED
@@ -1625,17 +1640,27 @@ class Orchestrator:
         elif runs_per_dataset < 2:
             item.status = Status.WARNING
             item.summary = "精度测试仅执行一遍，无法判定 KVCache 落盘一致性"
+        elif out_of_tolerance:
+            item.status = Status.FAILED
+            item.summary = f"精度一致性超差：{', '.join(out_of_tolerance)}（> {fail_threshold * 100:.1f}pp）"
         elif unstable:
             item.status = Status.WARNING
-            item.summary = f"两遍结果不稳定：{', '.join(unstable)}（阈值 {threshold * 100:.1f}pp）"
+            item.summary = (
+                f"精度一致性需关注：{', '.join(unstable)}"
+                f"（{threshold * 100:.1f}–{fail_threshold * 100:.1f}pp，阈值 {threshold * 100:.1f}pp）"
+            )
         else:
             max_delta = max((dataset.delta or 0.0) for dataset in detail.datasets)
+            grade = "优秀" if max_delta < excellent_threshold else "良好"
             item.status = Status.PASSED
             item.summary = (
-                f"{len(detail.datasets)} 项精度完成；KVCache 一致性正常，最大两遍偏差 {max_delta * 100:.2f}pp"
+                f"{len(detail.datasets)} 项精度完成；KVCache 一致性{grade}，最大偏差 {max_delta * 100:.2f}pp"
             )
         detail.note = (
-            "每项默认执行两遍；偏差越小，说明 KVCache 落盘/读取引入的精度损失越可控。"
+            f"一致性分级口径：优秀 < {excellent_threshold * 100:.1f}pp · "
+            f"良好 {excellent_threshold * 100:.1f}–{threshold * 100:.1f}pp · "
+            f"关注 {threshold * 100:.1f}–{fail_threshold * 100:.1f}pp · "
+            f"超差 > {fail_threshold * 100:.1f}pp。"
         )
         write_json_atomic(output_dir / "accuracy_summary.json", detail.to_dict())
         # 清理运行期临时 arrow 缓存，避免增大输出目录或进入导出 zip
