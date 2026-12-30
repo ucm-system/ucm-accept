@@ -21,6 +21,8 @@
   - 多轮 ShareGPT 场景自动解析资产包内 `swift--sharegpt` 离线 JSONL 传入 `--dataset-path`，零网络秒级加载。
 - **报告自动刷新与多轮精度展示**：修复任务结束后前端报告未自动刷新的竞态；精度报告支持任意轮数（不再硬编码仅显示前两轮）；修复部分数据集失败时一致性卡片误标「需关注」的问题。
 - **进度条倒退与表格行吞没**：收紧 `parse_tqdm_progress()` 避免将 EvalScope 汇总表行尾 `100.0%|` 误判为 `0%` 进度条，并强制单步进度单调递增。
+- **pages 截图链路 fail fast**：`capture_gui.py` 验收结论轮询 300s 耗尽后不再静默继续（此前任务被启动前弹窗拦截时会拖到对比面板才报无关的 `select_option` 超时），改为在根因处显式报错并附当前 verdict 文本。
+- **Release 发布兼容组织级只读 GITHUB_TOKEN 策略**：publish 步骤改用 `RELEASE_TOKEN` secret（缺省回退 `github.token`），避免组织禁用 workflow 写 contents 后发布 403 `Resource not accessible by integration`。
 - **GUI 响应速度与排版打磨**：`/api/assets/status`、`/api/doctor` 及 CLI `[P]` 菜单默认采用毫秒级快速体积校验（6.4 GiB 资产包从 15s+ 降至 <30ms），导入与 CLI `--doctor` 保持全量 SHA256；修复 SLA 达标卡片颜色被图表循环覆盖、单点 SVG X 轴刻度重复、报告概览行号不统一、长路径中文断词及按钮换行等细节。
 
 ## 1.6.4 — 2026-12-29
