@@ -44,6 +44,8 @@ DEFAULT_MANIFEST = {
     "datasets": ["gsm8k", "gpqa_diamond", "longbench_v2", "general_fc"],
     "multiturn_scenarios": ["share_gpt_zh_multi_turn", "share_gpt_en_multi_turn"],
     "include_agentx": False,
+    # 256k = ≤256K 过滤版；full = 完整未裁剪 1M 全量版
+    "agentx_variants": ["256k", "full"],
 }
 
 CACHE_ROOTS = {
@@ -424,7 +426,9 @@ def main() -> int:
     parser.add_argument("--datasets", default=None,
                         help="精度数据集列表（逗号分隔，覆盖清单）")
     parser.add_argument("--no-multiturn", action="store_true", help="跳过多轮场景下载")
-    parser.add_argument("--include-agentx", action="store_true", help="下载 AgentX traces（约 1.9GB）")
+    parser.add_argument("--include-agentx", action="store_true", help="下载 AgentX traces（256k + full/1M 全量版）")
+    parser.add_argument("--agentx-variants", default=None,
+                        help="要下载的 AgentX traces 变体（逗号分隔，默认 256k,full；1m 等价 full）")
     parser.add_argument("--agentx-api-url", default="",
                         help="AgentX benchmark 的被测端点（留空 = 只下载 traces 后失败退出）")
     parser.add_argument("--evalscope-bin", default="evalscope")
@@ -482,9 +486,16 @@ def main() -> int:
 
     # ---- AgentX ----
     if include_agentx:
-        # 两个变体都要：≥128K 目标上下文走 256k，否则走 full；缺一个离线就会去联网
-        for variant in ("full", "256k"):
-            print(f"== AgentX traces（{variant} 变体）...", flush=True)
+        # 两个官方变体默认全拉：≤256K 目标上下文用 256k，>256K（512K/1M）用 full（1M 全量版）
+        raw_variants = (
+            [x.strip().lower() for x in args.agentx_variants.split(",") if x.strip()]
+            if args.agentx_variants
+            else list(manifest.get("agentx_variants", ["256k", "full"]))
+        )
+        variants = list(dict.fromkeys("full" if v == "1m" else v for v in raw_variants if v in {"256k", "full", "1m"}))
+        for variant in variants or ["256k", "full"]:
+            label = "full (1M 全量)" if variant == "full" else "256k (≤256K)"
+            print(f"== AgentX traces（{label}）...", flush=True)
             ok, tail = trigger_agentx_download(args.evalscope_bin, args.source, work_dir,
                                                tokenizer_path, args.agentx_api_url,
                                                variant=variant)

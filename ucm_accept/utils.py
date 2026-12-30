@@ -95,7 +95,7 @@ def render_table(
     rows: Iterable[Sequence[Any]],
     *,
     aligns: Sequence[str] | None = None,
-    max_width: int = 34,
+    max_width: int = 56,
 ) -> str:
     """用 prettytable 渲染终端表格：正确处理中文全角宽度与 ANSI 颜色码对齐。
 
@@ -185,6 +185,30 @@ _BOX_TRANSLATION = str.maketrans({
     "╘": "+", "╛": "+", "╙": "+", "╞": "+", "╡": "+", "╤": "+", "╧": "+",
     "╪": "+", "╫": "+", "═": "=", "■": "#", "●": "o", "◆": "*",
 })
+
+
+def sha256_file(path: str | Path, chunk_size: int = 8 * 1024 * 1024) -> str:
+    """流式计算文件 SHA256，避免多 GB 资产文件整块读入内存导致 OOM。"""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def clean_user_path(raw: str | Path) -> str:
+    """清理用户粘贴的文件路径：去除首尾空白及 Windows「复制文件地址」自带的首尾引号。"""
+    text = str(raw or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    return text
+
+
+def sanitize_log_line_utf8(text: str) -> str:
+    """UTF-8 日志与 Web GUI 清理：仅将 Unicode 制表符转为 ASCII，保留 ✓/✗/▶ 等常用符号。"""
+    return text.translate(_BOX_TRANSLATION)
 
 
 def sanitize_log_line(text: str) -> str:

@@ -39,7 +39,7 @@ input::placeholder{color:#aeaeb2}
 .row{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
 .row>div{flex:1;min-width:130px}
 .row>div.narrow{flex:.5;min-width:100px}
-button{font-family:inherit;cursor:pointer;border:none;border-radius:999px;font-weight:600;transition:all .5s var(--ease)}
+button{font-family:inherit;cursor:pointer;border:none;border-radius:999px;font-weight:600;white-space:nowrap;transition:all .5s var(--ease)}
 button.primary{background:var(--blue);color:#fff;padding:11px 30px;font-size:14.5px;box-shadow:0 4px 14px rgba(0,113,227,.30)}
 button.primary:hover{background:var(--blue-h);transform:translateY(-1px)}
 button.primary:disabled{opacity:.5;cursor:not-allowed;transform:none}
@@ -128,8 +128,8 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 .probe-bad{color:#c21b17;font-size:12.5px}
 .actions{display:flex;gap:14px;margin-top:18px;flex-wrap:wrap;align-items:center}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1d1d1f;color:#fff;
-  padding:10px 20px;border-radius:999px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.25);
-  opacity:0;transition:opacity .5s var(--ease);pointer-events:none;z-index:50}
+  padding:10px 20px;border-radius:999px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.28);
+  opacity:0;transition:opacity .2s var(--ease);pointer-events:none;z-index:200}
 .toast.show{opacity:1}
 .req{color:#ff3b30;margin-left:2px;font-weight:700}
 .error-banner{display:none;margin-top:12px;padding:12px 16px;border-radius:14px;background:#ffecec;
@@ -178,11 +178,12 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
     <div class="eyebrow">UCM Inference Acceleration · Acceptance</div>
     <h1 id="app-title">UCM 推理加速验收工具</h1>
     <p id="app-subtitle"></p>
+    <div class="chips" id="hero-chips"></div>
   </div>
 
   <!-- 端点 -->
   <div class="card" style="position:relative">
-    <button class="gear" onclick="toggleGear()" title="报告与配置">⚙</button>
+    <button class="gear" onclick="toggleGear()" title="报告、环境与资产包设置">⚙</button>
     <div id="gear-panel" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
       <div class="row">
         <div style="flex:2"><label class="field">报告标题</label><input type="text" id="adv-report-title"></div>
@@ -190,7 +191,31 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <div><label class="field">测试执行人</label><input type="text" id="adv-report-operator"></div>
       </div>
       <div class="row" style="margin-top:10px">
-        <div style="flex:2"><label class="field">配置保存路径</label><input type="text" id="save-path" value="./ucm-accept.user.yaml"></div>
+        <div><label class="field">硬件/卡型（可选，进报告头）</label><input type="text" id="adv-env-hardware" placeholder="如 8x Ascend 910B / 8x H20"></div>
+        <div><label class="field">推理框架（可选）</label><input type="text" id="adv-env-engine" placeholder="如 vLLM 0.8.5 / SGLang"></div>
+        <div><label class="field">UCM 版本与状态（可选）</label><input type="text" id="adv-env-ucm" placeholder="如 UCM 1.6 开启 / 原生对照"></div>
+        <div><label class="field">环境备注（可选）</label><input type="text" id="adv-env-notes" placeholder="如 TP=8, KV Offload=SSD"></div>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:center">
+        <div style="flex:1;display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="adv-no-proxy" checked style="accent-color:var(--blue)">
+          <label for="adv-no-proxy" style="font-size:12.5px;cursor:pointer">端点绕过系统代理（推荐，防止 HTTP_PROXY 拦截验收请求导致 502/504）</label>
+        </div>
+        <div style="flex:0.7;display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="adv-verify-ssl" style="accent-color:var(--blue)">
+          <label for="adv-verify-ssl" style="font-size:12.5px;cursor:pointer">严格校验 HTTPS 证书</label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:center">
+        <div style="flex:0.8;display:flex;align-items:center;gap:8px;padding-top:16px">
+          <input type="checkbox" id="adv-metrics-enabled" checked style="accent-color:var(--blue)">
+          <label for="adv-metrics-enabled" style="font-size:12.5px;cursor:pointer">统计每轮 HBM / 外部缓存命中率（自动识别 vLLM / SGLang）</label>
+        </div>
+        <div style="flex:1.2"><label class="field">自定义 Metrics 端点（可选，留空自动从服务地址推导 /metrics；PD 分离多节点用逗号分隔）</label>
+          <input type="text" id="adv-metrics-endpoints" placeholder="例如 10.0.0.1:8000,10.0.0.2:8000 或 http://ip:port/metrics"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div style="flex:2"><label class="field">配置保存路径（将保存当前页面全部配置，API Key 不落盘）</label><input type="text" id="save-path" value="./ucm-accept.user.yaml"></div>
         <div style="flex:0"><button class="ghost" onclick="saveConfig()">保存到配置文件</button></div>
       </div>
       <div id="save-status" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
@@ -200,12 +225,12 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <div id="assets-status" style="font-size:12.5px;color:var(--muted);margin:6px 0">加载中…</div>
         <div class="row">
           <div style="flex:2"><label class="field">资源包路径（tar.xz / tar.gz / part-00 分卷 / 已解压目录）</label>
-            <input type="text" id="assets-path" placeholder="~/Downloads/ucm-assets-1.6.4.tar.xz.part-00"></div>
+            <input type="text" id="assets-path" placeholder="如 D:\交付\ucm-assets.tar.xz 或容器内路径 /opt/ucm-accept/assets"></div>
           <div style="flex:0;display:flex;align-items:flex-end;padding-bottom:6px">
             <button class="ghost" id="assets-import-btn" onclick="importAssets()">导入并校验</button></div>
         </div>
         <div id="assets-result" style="font-size:12.5px;margin-top:6px;white-space:pre-wrap"></div>
-        <div style="font-size:12px;color:var(--muted);margin-top:4px">提示：填 part-00 分卷路径即可，合并 / 解压 / SHA256 校验自动完成；重复导入同一包会跳过解压秒级复用。release 页的离线资源包章节有各平台命令行导入方式。</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">提示：Windows 请在资源管理器按住 Shift+右键点击「复制文件地址」直接粘贴（支持带双引号路径）；浏览器不支持直接拖放获取本地路径；Docker 部署请填容器内挂载路径。重复导入同一包会跳过解压秒级复用。</div>
       </div>
     </div>
     <div class="row" style="margin-top:14px">
@@ -240,10 +265,21 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
   <div class="actions">
     <button class="primary" id="btn-run" onclick="runSelected()">执行勾选的验收测试</button>
     <button class="ghost" id="btn-cancel" onclick="cancelRun()" style="display:none">停止当前任务</button>
+    <button class="ghost" onclick="runDoctor()">环境自检</button>
     <button class="ghost" onclick="downloadReport('html')">导出 HTML</button>
     <button class="ghost" onclick="exportPdf()">导出 PDF</button>
     <button class="ghost" onclick="downloadReport('json')">导出 JSON</button>
     <button class="ghost" onclick="toggleCompare()">结果对比</button>
+  </div>
+  <div class="card" id="doctor-panel" style="display:none;margin-top:14px">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+      <strong style="font-size:14px">现场环境自检（Doctor）</strong>
+      <span id="doctor-summary" style="font-size:12px;color:var(--muted)"></span>
+      <span style="flex:1"></span>
+      <button class="link" onclick="runDoctor(true)">重新检测（含服务连通）</button>
+      <button class="link" onclick="document.getElementById('doctor-panel').style.display='none'">收起</button>
+    </div>
+    <div id="doctor-body" style="font-size:12.5px;color:var(--muted)">正在自检…</div>
   </div>
   <div class="error-banner" id="run-error" role="alert">
     <div class="msg" id="run-error-msg"></div>
@@ -316,6 +352,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
       <select id="report-run-select" onchange="onReportRunChange()"></select>
       <span id="report-run-meta" class="muted" style="font-size:12px"></span>
       <span class="spacer"></span>
+      <button class="tiny" id="btn-rerun-failed" onclick="rerunFailed()" style="display:none" title="仅重跑该次报告中失败/未完成的项，并合并其余已通过项生成新报告">补跑失败项</button>
       <button class="link" onclick="refreshReport(true)">刷新</button>
     </div>
     <div id="report-body"><div class="empty-report" style="border:none;border-radius:0">执行测试后，这里会显示完整验收报告。</div></div>
@@ -334,13 +371,13 @@ const ICONS = {
   agent: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="10" y="10" width="4" height="4" rx="0.8"/><path d="M9 2.5V5M15 2.5V5M9 19v2.5M15 19v2.5M2.5 9H5M2.5 15H5M19 9h2.5M19 15h2.5"/></svg>'
 };
 const ITEMS = {
-  perf: {name: '基础性能测试', eta: '约 5 分钟', accent: '#0071e3',
+  perf: {name: '基础性能测试', eta: '约 18~28 分钟', accent: '#0071e3',
          desc: '多组配置实测吞吐、TTFT、TPOT 与总延迟，并绘制并发趋势。'},
-  multiturn: {name: '多轮对话测试', eta: '约 10 分钟', accent: '#af52de',
+  multiturn: {name: '多轮对话测试', eta: '约 1~15 分钟', accent: '#af52de',
          desc: '由 EvalScope 多轮压测执行真实对话 / Agent 轨迹场景，统计完成率、延迟与缓存命中。'},
-  sla: {name: 'SLA 自动调优', eta: '约 8 分钟', accent: '#ff9500',
+  sla: {name: 'SLA 自动调优', eta: '约 60~75 分钟', accent: '#ff9500',
          desc: 'EvalScope --sla-auto-tune 按 avg / P99 阈值自动搜索满足 SLA 的最大并发。'},
-  accuracy: {name: '模型精度测试', eta: '约 20 分钟', accent: '#34c759',
+  accuracy: {name: '精度测试', eta: '约 18~33 分钟', accent: '#34c759',
          desc: 'GPQA、GSM8K、LongBench-v2、General-FunctionCalling 各跑两轮，核验 KVCache 落盘一致性；工具调用项需服务启用工具调用。'},
   agent: {name: 'Agent 场景测试', eta: '约 15 分钟', accent: '#30b0c7',
          desc: 'EvalScope AgentX 长会话服务级压测；上下文不足时自动降级 smoke 并标注（不作验收结论）。'}
@@ -361,12 +398,32 @@ async function initState() {
   document.getElementById('app-title').textContent = STATE.title;
   document.getElementById('app-subtitle').textContent = STATE.subtitle;
   document.getElementById('ver').textContent = STATE.version;
+  const chipsEl = document.getElementById('hero-chips');
+  if (chipsEl) {
+    chipsEl.innerHTML = (STATE.mode !== 'live'
+      ? '<span class="chip mock">模拟模式 · 结果不作为现网验收依据</span>'
+      : '<span class="chip">实机模式 · EvalScope</span>') +
+      `<span class="chip">v${escapeHtml(STATE.version)}</span>`;
+  }
   document.getElementById('base_url').value = STATE.endpoint.base_url || '';
   document.getElementById('model').value = STATE.endpoint.model || '';
+  const noProxyEl = document.getElementById('adv-no-proxy');
+  if (noProxyEl) noProxyEl.checked = STATE.endpoint.no_proxy !== false;
+  const verifySslEl = document.getElementById('adv-verify-ssl');
+  if (verifySslEl) verifySslEl.checked = !!STATE.endpoint.verify_ssl;
+  const metricsEnEl = document.getElementById('adv-metrics-enabled');
+  if (metricsEnEl) metricsEnEl.checked = STATE.endpoint.metrics_enabled !== false;
+  const metricsEpEl = document.getElementById('adv-metrics-endpoints');
+  if (metricsEpEl) metricsEpEl.value = (STATE.endpoint.metrics_endpoints || []).join(', ');
   const rmeta = STATE.report_meta || {};
   document.getElementById('adv-report-title').value = rmeta.title || '';
   document.getElementById('adv-report-company').value = rmeta.company || '';
   document.getElementById('adv-report-operator').value = rmeta.operator || '';
+  const envMeta = rmeta.environment || {};
+  document.getElementById('adv-env-hardware').value = envMeta.hardware || '';
+  document.getElementById('adv-env-engine').value = envMeta.inference_engine || '';
+  document.getElementById('adv-env-ucm').value = envMeta.ucm_version || '';
+  document.getElementById('adv-env-notes').value = envMeta.notes || '';
   const tok = STATE.tokenizer;
   document.getElementById('tok_use_builtin').checked = tok.has_builtin && tok.use_builtin;
   document.getElementById('tok_builtin').innerHTML =
@@ -418,7 +475,7 @@ function renderItems() {
     <div class="item-row">
       <div class="grow"><div class="item-head">
         <div class="item-icon" style="--accent:${ITEMS[key].accent}">${ICONS[key]}</div>
-        <div><div class="item-title">${ITEMS[key].name}</div>
+        <div><div class="item-title">${ITEMS[key].name} <span style="font-size:11.5px;font-weight:400;color:var(--muted)">${ITEMS[key].eta}</span></div>
         <div class="item-desc">${ITEMS[key].desc}</div></div>
       </div></div>
       <button class="link" onclick="toggleConfig('${key}')">配置</button>
@@ -438,11 +495,11 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
     <div class="row" style="margin-top:8px">
       <div><label class="field">perf 数据集</label><input type="text" id="perf-dataset" value="${STATE.perf.dataset}"></div>
       <div class="narrow"><label class="field">预热请求数</label><input type="number" id="perf-warmup" value="${STATE.perf.warmup}"></div>
-      <div class="narrow"><label class="field">请求超时（秒）</label><input type="number" id="perf-timeout" value="${STATE.perf.timeout_s}"></div>
+      <div class="narrow"><label class="field">单次压测总超时（秒）</label><input type="number" id="perf-timeout" value="${STATE.perf.timeout_s}"></div>
     </div>`;
   if (key === 'multiturn') return `
-    <div class="hint">数据集为 EvalScope 内置多轮场景（首次执行从 ModelScope 拉取并缓存）。
-    「会话组数」= --number，即共发起多少条多轮会话（每条会话含多轮）；「并发会话数」= 同时进行的会话数。</div>
+    <div class="hint">数据集为 EvalScope 内置/预构建多轮场景。
+    「会话组数」= --number，即共发起多少条多轮会话（修改后覆盖场景默认组数）；「并发会话数」= 同时进行的会话数。</div>
     <div class="ds-check">${mt.scenarios.map(s => `
       <label class="ds-item"><input type="checkbox" class="mt-scenario" data-key="${s.key}"
         ${mt.selected.includes(s.key) ? 'checked' : ''}>
@@ -450,8 +507,8 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
         <div class="ds-desc">${s.description}</div></span></label>`).join('')}
     </div>
     <div class="row">
-      <div class="narrow"><label class="field">会话组数（--number）</label><input type="number" id="mt-conversations" value="${mt.conversations}"></div>
-      <div class="narrow"><label class="field">并发会话数</label><input type="number" id="mt-parallel" value="${mt.parallel}"></div>
+      <div class="narrow"><label class="field">会话组数（--number）</label><input type="number" id="mt-conversations" min="1" value="${mt.conversations}" data-override="0" oninput="this.dataset.override='1'"></div>
+      <div class="narrow"><label class="field">并发会话数</label><input type="number" id="mt-parallel" min="1" value="${mt.parallel}"></div>
       <div class="narrow"><label class="field">最少轮次（留空不限）</label><input type="number" id="mt-min" placeholder="不限" value="${mt.min_turns ?? ''}"></div>
       <div class="narrow"><label class="field">最多轮次（留空不限）</label><input type="number" id="mt-max" placeholder="不限" value="${mt.max_turns ?? ''}"></div>
     </div>`;
@@ -480,36 +537,59 @@ function panelHtml(key, groups, mt, sla, acc, agent) {
         <div class="ds-desc">${d.description}</div></span></label>`).join('')}
     </div>
     <div class="row">
-      <div class="narrow"><label class="field">轮数</label><input type="number" id="acc-runs" value="${acc.runs}"></div>
+      <div class="narrow"><label class="field">轮数</label><input type="number" id="acc-runs" min="1" value="${acc.runs}"></div>
       <div class="narrow"><label class="field">并发数（--eval-batch-size）</label><input type="number" id="acc-batch-size" min="1" value="${acc.eval_batch_size ?? 16}"></div>
-      <div class="narrow"><label class="field">每项样本数（留空 = 全量）
-        <input type="number" id="acc-limit" placeholder="全量"></label></div>
+      <div class="narrow"><label class="field">每项样本数（留空 = 全量）</label>
+        <input type="number" id="acc-limit" placeholder="${acc.datasets.some(d => d.limit) && acc.limit == null ? '保留各数据集配置' : '全量'}" value="${acc.limit ?? ''}" data-touched="0" oninput="this.dataset.touched='1'"></div>
     </div>`;
   const avail = agent.available_variants || {};
   const tag256 = avail['256k'] ? '（资产包已内置）' : '（资产包未内置）';
   const tagFull = avail['full'] ? '（资产包已内置）' : '（资产包未内置）';
   const curVar = agent.variant || 'auto';
   return `
-    <div class="hint">EvalScope AgentX 服务级压测；上下文低于目标值时自动降级 smoke 并在报告中标注。
-      <strong>内存要求：</strong>标准 256K 建议执行机可用内存 ≥12GB（推荐 16GB，实测峰值约 12.4GB）；内存不足时请勿运行 AgentX 与高并发压测，或勾选下方「强制降级 smoke」。</div>
+    <div class="hint">EvalScope AgentX 服务级压测；支持按目标上下文长度自动选择 256K 或 Full (1M) 数据集，上下文低于目标值时自动降级 smoke 并在报告中标注。
+      <strong>内存要求：</strong>标准 256K/1M 建议执行机可用内存 ≥12GB（推荐 16GB，实测峰值约 12.4GB）；内存不足时请勿运行 AgentX 与高并发压测，或勾选下方「强制降级 smoke」。</div>
     <div class="row">
-      <div><label class="field">目标上下文（tokens）</label><input type="number" id="agent-context" value="${agent.context}"></div>
-      <div class="narrow"><label class="field">持续时长（分钟，benchmark ≥15）</label><input type="number" id="agent-duration" value="${agent.duration}" min="15"></div>
-      <div style="flex:1.4"><label class="field">AgentX 内置数据集变体</label>
+      <div style="flex:1.1"><label class="field">目标上下文（tokens）
+        <span style="margin-left:6px">
+          <button type="button" class="link" style="font-size:11px" onclick="setAgentContext(262144)">256K</button> ·
+          <button type="button" class="link" style="font-size:11px" onclick="setAgentContext(524288)">512K</button> ·
+          <button type="button" class="link" style="font-size:11px" onclick="setAgentContext(1048576)">1M</button>
+        </span></label><input type="number" id="agent-context" value="${agent.context}"></div>
+      <div class="narrow"><label class="field">持续时长（分钟，benchmark ≥15）</label><input type="number" id="agent-duration" value="${agent.duration}" min="${agent.force_smoke ? 1 : 15}"></div>
+      <div class="narrow"><label class="field">并发会话数</label><input type="number" id="agent-parallel" min="1" value="${agent.parallel ?? 4}"></div>
+      <div style="flex:1.5"><label class="field">AgentX 内置数据集变体</label>
         <select id="agent-variant">
-          <option value="auto" ${curVar === 'auto' ? 'selected' : ''}>自动选择（≥128K 用 256k，否则 full）</option>
-          <option value="256k" ${curVar === '256k' ? 'selected' : ''}>AgentX-claudecode · 256k ${tag256}</option>
-          <option value="full" ${curVar === 'full' ? 'selected' : ''}>AgentX-claudecode · full ${tagFull}</option>
+          <option value="auto" ${curVar === 'auto' ? 'selected' : ''}>自动按长度选择（≤256K 用 256K 版，&gt;256K 用 1M 全量版）</option>
+          <option value="256k" ${curVar === '256k' ? 'selected' : ''}>AgentX-claudecode · 256K 版（≤256K）${tag256}</option>
+          <option value="full" ${curVar === 'full' ? 'selected' : ''}>AgentX-claudecode · Full / 1M 全量版（最高 ~1M）${tagFull}</option>
         </select></div>
     </div>
     <div class="row" style="margin-top:8px;align-items:center">
-      <div style="flex:2"><label class="field">自定义 traces 路径（可选，留空自动从资产包发现）</label>
+      <div style="flex:1.6"><label class="field">自定义 traces 路径（可选，留空自动从资产包发现）</label>
         <input type="text" id="agent-dataset-path" placeholder="例如 /opt/ucm-assets/modelscope-cache/datasets/..." value="${escapeHtml(agent.dataset_path || '')}"></div>
-      <div style="flex:1;display:flex;align-items:center;gap:8px;padding-top:18px">
-        <input type="checkbox" id="agent-force-smoke" ${agent.force_smoke ? 'checked' : ''} style="accent-color:var(--blue)">
+      <div class="narrow"><label class="field">WEKA 重建 worker</label>
+        <input type="text" id="agent-weka-workers" value="${escapeHtml(agent.weka_parallel_workers || 'auto')}" placeholder="auto 或 1"></div>
+    </div>
+    <div class="row" style="margin-top:8px;align-items:center">
+      <div style="flex:1;display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="agent-force-smoke" ${agent.force_smoke ? 'checked' : ''} onchange="document.getElementById('agent-duration').min=this.checked?'1':'15'" style="accent-color:var(--blue)">
         <label for="agent-force-smoke" style="font-size:12.5px;cursor:pointer">强制降级 smoke（低内存 / 冒烟验证）</label>
       </div>
+      <div style="flex:1;display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="agent-memory-enforce" ${agent.memory_enforce !== false ? 'checked' : ''} style="accent-color:var(--blue)">
+        <label for="agent-memory-enforce" style="font-size:12.5px;cursor:pointer">内存不足时严格拦截（取消则仅告警）</label>
+      </div>
     </div>`;
+}
+
+function setAgentContext(tokens) {
+  const el = document.getElementById('agent-context');
+  if (el) el.value = tokens;
+  const sel = document.getElementById('agent-variant');
+  if (sel && sel.value === 'auto') {
+    toast(`目标上下文已设为 ${tokens >= 1048576 ? '1M' : Math.round(tokens / 1024) + 'K'}（自动选择 ${tokens > 262144 ? 'Full / 1M 全量版' : '256K 版'}）`);
+  }
 }
 
 function perfGroupRow(g) {
@@ -857,33 +937,58 @@ function collectPayload(items) {
   }));
   const mtMinRaw = val('mt-min').trim();
   const mtMaxRaw = val('mt-max').trim();
+  const mtConvEl = document.getElementById('mt-conversations');
+  const accLimitEl = document.getElementById('acc-limit');
+  const accLimitRaw = accLimitEl ? accLimitEl.value.trim() : '';
   return {
-    endpoint: {base_url: val('base_url'), model: val('model'), api_key: val('api_key')},
+    endpoint: {
+      base_url: val('base_url'),
+      model: val('model'),
+      api_key: val('api_key'),
+      no_proxy: !!document.getElementById('adv-no-proxy')?.checked,
+      verify_ssl: !!document.getElementById('adv-verify-ssl')?.checked,
+      metrics_enabled: !!document.getElementById('adv-metrics-enabled')?.checked,
+      metrics_endpoints: val('adv-metrics-endpoints').trim(),
+    },
     tokenizer: {use_builtin: document.getElementById('tok_use_builtin').checked,
                 builtin: val('tok_builtin'), custom: val('tok_custom')},
     items,
     perf: {groups,
            dataset: val('perf-dataset'), warmup: num('perf-warmup'),
-           timeout_s: num('perf-timeout')},
+           timeout_s: parseInt(val('perf-timeout'), 10) || 0},
     multiturn: {scenarios: [...document.querySelectorAll('.mt-scenario:checked')].map(el => el.dataset.key),
-                conversations: num('mt-conversations') || 12, parallel: num('mt-parallel') || 4,
+                conversations: parseInt(val('mt-conversations'), 10) || 0,
+                conversations_override: mtConvEl?.dataset?.override === '1',
+                parallel: parseInt(val('mt-parallel'), 10) || 0,
                 min_turns: mtMinRaw ? parseInt(mtMinRaw, 10) : null,
                 max_turns: mtMaxRaw ? parseInt(mtMaxRaw, 10) : null},
     sla: {input: num('sla-input'), output: num('sla-output'),
           prefix_ratio: val('sla-ratio') === '' ? 0 : num('sla-ratio'), prefix_count: num('sla-count'), upper: num('sla-upper'),
           lower: num('sla-lower'),
-          avg_ttft_s: num('sla-avg-ttft'), avg_tpot_ms: num('sla-avg-tpot'),
-          p99_ttft_s: num('sla-p99-ttft'), p99_tpot_ms: num('sla-p99-tpot')},
+          avg_ttft_s: val('sla-avg-ttft').trim() === '' ? null : parseFloat(val('sla-avg-ttft')),
+          avg_tpot_ms: val('sla-avg-tpot').trim() === '' ? null : parseFloat(val('sla-avg-tpot')),
+          p99_ttft_s: val('sla-p99-ttft').trim() === '' ? null : parseFloat(val('sla-p99-ttft')),
+          p99_tpot_ms: val('sla-p99-tpot').trim() === '' ? null : parseFloat(val('sla-p99-tpot'))},
     accuracy: {datasets: [...document.querySelectorAll('.acc-dataset:checked')].map(el => el.dataset.key),
-               runs: num('acc-runs') || 2,
+               runs: parseInt(val('acc-runs'), 10) || 0,
                eval_batch_size: parseInt(val('acc-batch-size'), 10) || 0,
-               limit: num('acc-limit')},
+               limit: accLimitRaw === '' ? 0 : parseInt(accLimitRaw, 10),
+               limit_touched: accLimitEl?.dataset?.touched === '1'},
     agent: {context: num('agent-context'), duration: num('agent-duration'),
+            parallel: parseInt(val('agent-parallel'), 10) || 0,
+            memory_enforce: !!document.getElementById('agent-memory-enforce')?.checked,
+            weka_parallel_workers: val('agent-weka-workers').trim() || 'auto',
             variant: val('agent-variant') || 'auto',
             dataset_path: val('agent-dataset-path').trim(),
             force_smoke: !!document.getElementById('agent-force-smoke')?.checked},
     report: {title: val('adv-report-title'), company: val('adv-report-company'),
-             operator: val('adv-report-operator')},
+             operator: val('adv-report-operator'),
+             environment: {
+               hardware: val('adv-env-hardware').trim(),
+               inference_engine: val('adv-env-engine').trim(),
+               ucm_version: val('adv-env-ucm').trim(),
+               notes: val('adv-env-notes').trim(),
+             }},
   };
 }
 
@@ -894,10 +999,20 @@ function checkedItems() {
 async function probe() {
   const el = document.getElementById('probe_result');
   el.innerHTML = '检测中…';
+  const checkFc = [...document.querySelectorAll('.acc-dataset:checked')].some(x => x.dataset.key === 'general_fc');
   const r = await fetch('/api/probe', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({base_url: val('base_url'), model: val('model'), api_key: val('api_key')})});
+    body: JSON.stringify({
+      base_url: val('base_url'),
+      model: val('model'),
+      api_key: val('api_key'),
+      no_proxy: !!document.getElementById('adv-no-proxy')?.checked,
+      verify_ssl: !!document.getElementById('adv-verify-ssl')?.checked,
+      check_tool_calling: checkFc,
+      metrics_enabled: !!document.getElementById('adv-metrics-enabled')?.checked,
+      metrics_endpoints: val('adv-metrics-endpoints').trim(),
+    })});
   const d = await r.json();
-  if (!r.ok) { el.innerHTML = `<span class="probe-bad">✗ ${d.detail || '检测失败'}</span>`; return; }
+  if (!r.ok) { el.innerHTML = `<span class="probe-bad">✗ ${escapeHtml(d.detail || '检测失败')}</span>`; return; }
   const lat = d.latency_ms != null ? ` · ${Math.round(d.latency_ms)} ms` : '';
   const ctx = d.context_window ? ` · 上下文 ${d.context_window}` : '';
   let agentHint = '';
@@ -913,9 +1028,44 @@ async function probe() {
   } else if (d.tool_calling_supported === true) {
     tcHint = `<div style="color:#1d7a3d;font-size:12px;margin-top:4px">✓ ${escapeHtml(d.tool_calling_message || '支持工具调用')}</div>`;
   }
+  let mHint = '';
+  if (d.metrics_message) {
+    const okColor = d.metrics_backend && d.metrics_backend !== 'unknown' ? '#1d7a3d' : '#9a6a00';
+    const mark = d.metrics_backend && d.metrics_backend !== 'unknown' ? '✓' : '!';
+    mHint = `<div style="color:${okColor};font-size:12px;margin-top:4px">${mark} ${escapeHtml(d.metrics_message)}</div>`;
+  }
   el.innerHTML = d.connected
-    ? `<span class="probe-ok">● ${d.message}${lat}${ctx}</span><div class="hint">${escapeHtml((d.detail || '') + agentHint)}</div>${tcHint}`
-    : `<span class="probe-bad">○ ${d.message}</span><div class="hint">${escapeHtml(d.detail || '')}</div>`;
+    ? `<span class="probe-ok">● ${escapeHtml(d.message)}${lat}${ctx}</span><div class="hint">${escapeHtml((d.detail || '') + agentHint)}</div>${tcHint}${mHint}`
+    : `<span class="probe-bad">○ ${escapeHtml(d.message)}</span><div class="hint">${escapeHtml(d.detail || '')}</div>`;
+}
+
+async function runDoctor(withProbe) {
+  const panel = document.getElementById('doctor-panel');
+  const body = document.getElementById('doctor-body');
+  const sum = document.getElementById('doctor-summary');
+  panel.style.display = '';
+  body.textContent = '正在执行环境自检…';
+  sum.textContent = '';
+  try {
+    const r = await fetch('/api/doctor' + (withProbe ? '?probe=true' : ''));
+    const d = await r.json();
+    if (!r.ok) { body.textContent = '自检失败：' + (d.detail || r.statusText); return; }
+    sum.textContent = d.failures
+      ? `发现 ${d.failures} 项失败 · ${d.warnings} 项关注`
+      : `通过（${d.warnings} 项关注）`;
+    sum.style.color = d.failures ? '#c21b17' : (d.warnings ? '#9a6a00' : '#1d7a3d');
+    const stMap = {ok: ['passed', '通过'], warn: ['warning', '关注'], fail: ['failed', '失败'], skip: ['skipped', '跳过']};
+    const rows = (d.items || []).map(it => {
+      const [cls, lbl] = stMap[it.status] || ['pending', it.status];
+      return `<tr><td style="font-weight:600;white-space:nowrap">${escapeHtml(it.name)}</td>` +
+        `<td><span class="pill ${cls}">${lbl}</span></td>` +
+        `<td>${escapeHtml(it.detail || '')}</td>` +
+        `<td style="color:var(--muted)">${escapeHtml(it.hint || '')}</td></tr>`;
+    }).join('');
+    body.innerHTML = `<table class="groups-table" style="margin:0"><thead><tr><th>检查项</th><th>状态</th><th>说明</th><th>建议</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    body.textContent = '自检失败：' + e;
+  }
 }
 
 let pollTimer = null;
@@ -1002,7 +1152,15 @@ function pollLog() {
         if (!d.running) {
           stopPolling();
           await loadRuns();
-          await refreshReport();
+          if (STATE && STATE.report && STATE.report.run_id) {
+            selectedRunId = STATE.report.run_id;
+            const sel = document.getElementById('report-run-select');
+            if (sel && runsList.some(item => item.run_id === selectedRunId)) {
+              sel.value = selectedRunId;
+              updateReportRunMeta();
+            }
+          }
+          await refreshReport(true);
           setRunning(false);
         }
       }
@@ -1015,7 +1173,7 @@ function resetRunView() {
   logOffset = 0;
   logTruncated = 0;
   stopPolling();
-  lastReportRun = null;
+  lastReportSig = null;
   selectedRunId = '';
   const body = document.getElementById('report-body');
   if (body) body.innerHTML =
@@ -1041,28 +1199,47 @@ function hideRunError() {
   if (el) el.classList.remove('show');
 }
 
-function applyPreset(kind) {
+async function applyPreset(kind) {
   if (kind === 'smoke') {
     const tbody = document.getElementById('perf-groups');
     if (tbody) {
       tbody.innerHTML = perfGroupRow({parallel: '2', number: 8, input: 1024, output: 128, prefix_ratio: 50, prefix_count: 2});
     }
-    const mtConv = document.getElementById('mt-conversations'); if (mtConv) mtConv.value = 4;
+    const mtConv = document.getElementById('mt-conversations');
+    if (mtConv) { mtConv.value = 4; mtConv.dataset.override = '1'; }
     const mtPar = document.getElementById('mt-parallel'); if (mtPar) mtPar.value = 2;
     const accRuns = document.getElementById('acc-runs'); if (accRuns) accRuns.value = 1;
-    const accLimit = document.getElementById('acc-limit'); if (accLimit) accLimit.value = 5;
+    const accLimit = document.getElementById('acc-limit');
+    if (accLimit) { accLimit.value = 5; accLimit.dataset.touched = '1'; }
     const accBs = document.getElementById('acc-batch-size'); if (accBs) accBs.value = 8;
-    const agSmoke = document.getElementById('agent-force-smoke'); if (agSmoke) agSmoke.checked = true;
+    const agSmoke = document.getElementById('agent-force-smoke');
+    if (agSmoke) {
+      agSmoke.checked = true;
+      const agDur = document.getElementById('agent-duration');
+      if (agDur) agDur.min = '1';
+    }
     toast('已切换为「快速冒烟」预设（小上下文 / 抽样 5 条 / Agent smoke）');
     return;
   }
+  try {
+    const r = await fetch('/api/defaults');
+    if (r.ok) {
+      const def = await r.json();
+      STATE.perf = def.perf;
+      STATE.multiturn = def.multiturn;
+      STATE.sla = def.sla;
+      STATE.accuracy = def.accuracy;
+      STATE.agent = def.agent;
+      STATE.items_default = def.items_default;
+    }
+  } catch (e) { /* 回退当前 STATE */ }
   if (STATE) {
     renderItems();
-    toast('已恢复为当前「标准验收」配置');
+    toast('已恢复为「标准验收」默认参数');
   }
 }
 
-function buildRunSummary(items, payload) {
+function buildRunSummary(items, payload, mergeRunId) {
   const names = items.map(k => (ITEMS[k] ? ITEMS[k].name : k)).join('、');
   const tokLabel = payload.tokenizer.use_builtin
     ? `内置：${payload.tokenizer.builtin || '未选'}`
@@ -1073,6 +1250,9 @@ function buildRunSummary(items, payload) {
     `Tokenizer：${tokLabel}`,
     `测试范围：${names}`,
   ];
+  if (mergeRunId) {
+    lines.push(`补跑合并：基于历史任务 ${mergeRunId}（其余已完成项将沿用）`);
+  }
   if (items.includes('perf')) {
     const totalReq = payload.perf.groups.reduce((s, g) => {
       const pCount = String(g.parallel || '').split(/[,，]/).filter(x => x.trim()).length || 1;
@@ -1080,17 +1260,29 @@ function buildRunSummary(items, payload) {
     }, 0);
     lines.push(`基础性能：${payload.perf.groups.length} 组，共约 ${totalReq} 条请求`);
   }
+  if (items.includes('multiturn')) {
+    const scs = (payload.multiturn.scenarios || []).join('、') || '未选';
+    lines.push(`多轮对话：场景 ${scs} · ${payload.multiturn.conversations} 组会话 · 并发 ${payload.multiturn.parallel}`);
+  }
+  if (items.includes('sla')) {
+    const th = [];
+    if (payload.sla.avg_ttft_s) th.push(`TTFT avg≤${payload.sla.avg_ttft_s}s`);
+    if (payload.sla.avg_tpot_ms) th.push(`TPOT avg≤${payload.sla.avg_tpot_ms}ms`);
+    if (payload.sla.p99_ttft_s) th.push(`TTFT P99≤${payload.sla.p99_ttft_s}s`);
+    if (payload.sla.p99_tpot_ms) th.push(`TPOT P99≤${payload.sla.p99_tpot_ms}ms`);
+    lines.push(`SLA 自动调优：并发 ${payload.sla.lower}–${payload.sla.upper} · ${th.join(' / ') || '未设阈值'}`);
+  }
   if (items.includes('accuracy')) {
-    const lim = payload.accuracy.limit ? `抽样 ${payload.accuracy.limit} 条/数据集` : '全量数据集';
+    const lim = payload.accuracy.limit ? `抽样 ${payload.accuracy.limit} 条/数据集` : '全量/配置默认';
     lines.push(`精度测试：${payload.accuracy.datasets.length} 项 × ${payload.accuracy.runs} 轮 · 并发 ${payload.accuracy.eval_batch_size} · ${lim}`);
   }
   if (items.includes('agent')) {
-    lines.push(`Agent 场景：变体 ${payload.agent.variant} · ${payload.agent.force_smoke ? '强制 smoke' : '标准 benchmark'}`);
+    lines.push(`Agent 场景：变体 ${payload.agent.variant} · 并发 ${payload.agent.parallel} · ${payload.agent.force_smoke ? '强制 smoke' : '标准 benchmark'}`);
   }
   return '确认开始以下验收任务吗？\n\n' + lines.join('\n');
 }
 
-async function startRun(items) {
+async function startRun(items, mergeRunId) {
   hideRunError();
   if (!items || !items.length) {
     showRunError('请至少勾选一个验收测试项。');
@@ -1115,18 +1307,27 @@ async function startRun(items) {
     showRunError('启动前校验未通过：\n· ' + errs.join('\n· '));
     return;
   }
-  if (!window.confirm(buildRunSummary(items, payload))) {
+  if (!window.confirm(buildRunSummary(items, payload, mergeRunId))) {
     return;
   }
   const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({payload})});
+    body: JSON.stringify({payload, merge_run_id: mergeRunId || ''})});
   const d = await r.json();
   if (!r.ok) { showRunError('启动失败：' + (d.detail || r.statusText)); return; }
   resetRunView();
   setRunning(true);
   pollLog();
 }
-function runSelected() { startRun(checkedItems()); }
+function runSelected() { startRun(checkedItems(), ''); }
+
+function rerunFailed() {
+  const run = runsList.find(item => item.run_id === selectedRunId);
+  if (!run) return;
+  const scope = run.selected && run.selected.length ? run.selected : Object.keys(run.items || {});
+  const failedKeys = scope.filter(k => !run.items[k] || ['failed', 'pending', 'skipped'].includes(run.items[k]));
+  if (!failedKeys.length) { toast('该报告没有失败或未完成的测试项'); return; }
+  startRun(failedKeys, run.run_id);
+}
 
 async function cancelRun() {
   await fetch('/api/cancel', {method: 'POST'});
@@ -1239,21 +1440,22 @@ async function refreshStatus() {
       rep.conclusion === '通过' ? '#1d7a3d' : rep.conclusion === '有条件通过' ? '#9a6a00'
       : rep.conclusion === '不通过' ? '#c21b17' : '#6e6e73';
     document.getElementById('verdict-reasons').innerHTML =
-      (rep.reasons || []).map(x => `<li>${x}</li>`).join('') || '<li>暂无</li>';
+      (rep.reasons || []).map(x => `<li>${escapeHtml(x)}</li>`).join('') || '<li>暂无</li>';
     document.getElementById('verdict-meta').textContent =
       `任务 ${rep.run_id || ''} · 开始 ${rep.started_at || ''}`;
     const meta = document.getElementById('report-path');
     if (meta && rep.output_dir) meta.textContent = '报告目录：' + rep.output_dir;
-    // 结论对应的报告变化时同步刷新 iframe（结论与报告永远同源）
-    if (rep.run_id !== lastReportRun) {
+    // 结论或任意单项状态变化时立即强制刷新报告 iframe（消除“结论已更新但报告仍停在待执行”）
+    const repSig = rep.signature || `${rep.run_id || ''}|${rep.conclusion || ''}|${rep.finished_at || ''}`;
+    if (rep.run_id && repSig !== lastReportSig) {
       selectedRunId = rep.run_id || selectedRunId;
-      refreshReport();
+      refreshReport(true, repSig);
     }
   }
   setRunning(STATE.running);
 }
 
-let lastReportRun = null;
+let lastReportSig = null;
 let selectedRunId = '';
 let runsList = [];
 
@@ -1283,11 +1485,17 @@ async function loadRuns() {
 
 function updateReportRunMeta() {
   const meta = document.getElementById('report-run-meta');
+  const rerunBtn = document.getElementById('btn-rerun-failed');
   if (!meta) return;
   const run = runsList.find(item => item.run_id === selectedRunId);
   meta.textContent = run
     ? `开始 ${run.started_at || '—'} · ${run.mode === 'live' ? '实机' : '模拟'}`
     : '';
+  if (rerunBtn) {
+    const scope = run && run.selected && run.selected.length ? run.selected : Object.keys((run && run.items) || {});
+    const hasFailed = !!(run && scope.some(k => !run.items[k] || ['failed', 'pending', 'skipped'].includes(run.items[k])));
+    rerunBtn.style.display = hasFailed ? '' : 'none';
+  }
 }
 
 function onReportRunChange() {
@@ -1296,22 +1504,23 @@ function onReportRunChange() {
   refreshReport(true);
 }
 
-function refreshReport(manual) {
+function refreshReport(manual, expectedSig) {
   const rid = currentReportRunId();
   const body = document.getElementById('report-body');
   if (!body) return;
-  const url = rid ? `/api/report?run_id=${encodeURIComponent(rid)}` : '/api/report';
-  fetch(url).then(r => { if (!r.ok) throw 0; return r.text(); }).then(html => {
+  const sig = expectedSig || (STATE && STATE.report && STATE.report.run_id === rid ? STATE.report.signature : rid) || rid;
+  const ts = Date.now();
+  const url = rid ? `/api/report?run_id=${encodeURIComponent(rid)}&_t=${ts}` : `/api/report?_t=${ts}`;
+  fetch(url, {cache: 'no-store'}).then(r => { if (!r.ok) throw 0; return r.text(); }).then(html => {
     let frame = document.getElementById('report-frame');
     if (!frame) {
       body.innerHTML = '<iframe class="report-frame" id="report-frame" title="验收报告"></iframe>';
       frame = document.getElementById('report-frame');
     }
-    // 仅在报告对应任务变化时重载，避免状态轮询期间反复闪烁
-    const runChanged = rid && rid !== lastReportRun;
-    if (!frame.srcdoc || runChanged || manual === true) {
+    const sigChanged = sig && sig !== lastReportSig;
+    if (!frame.srcdoc || sigChanged || manual === true) {
       frame.srcdoc = html;
-      lastReportRun = rid || null;
+      lastReportSig = sig || null;
     }
   }).catch(() => {
     if (manual) toast('尚未生成报告');
@@ -1321,11 +1530,12 @@ function refreshReport(manual) {
 }
 
 async function saveConfig() {
+  const payload = collectPayload(checkedItems());
   const r = await fetch('/api/config/save', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({path: val('save-path')})});
+    body: JSON.stringify({path: val('save-path'), payload})});
   const d = await r.json();
   document.getElementById('save-status').textContent =
-    r.ok ? `✅ 已保存：${d.saved}（下次启动可用 --config 复用）` : `❌ ${d.detail || '保存失败'}`;
+    r.ok ? `✅ 已保存：${d.saved}（含当前页面全部配置，下次启动可用 --config 复用）` : `❌ ${d.detail || '保存失败'}`;
 }
 
 initState();

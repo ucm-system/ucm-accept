@@ -1,7 +1,8 @@
 name: download-assets
 
 # 离线资产包：下载 tokenizer / 数据集缓存 → 组包 → 发布。
-# 触发：手动（可配源与内容）/ 资源清单或脚本变更。release 附带的资产包由 release.yml 的 asset-pack job 构建。
+# 触发：手动 workflow_dispatch（不再因普通 push 自动跑 60+ 分钟下载；
+# release 发版时由 release.yml 的 asset-pack 按 assets_version 自动复用旧版或重建）。
 # 清单：packaging/assets-manifest.json（tokenizers / datasets / 多轮场景 / agentx）
 
 on:
@@ -24,15 +25,6 @@ on:
         description: "包含 AgentX traces（约 1.9GB）"
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - "packaging/assets-manifest.json"
-      - "scripts/fetch_datasets.py"
-      - "scripts/prepare_assets.py"
-      - "ucm_accept/tokenizer.py"
-      - "ucm_accept/resources/chat_templates/**"
-      - ".github/workflows/assets.yml"
 
 permissions:
   contents: write

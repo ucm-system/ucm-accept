@@ -38,7 +38,10 @@ def strip_ansi(text: str) -> str:
 _TQDM_DESC_RE = re.compile(
     r"(?P<desc>[A-Za-z][A-Za-z0-9_\-\[\]\. ]{0,60}?)\s+(?P<pct>\d{1,3})%\|\s*(?P<n>[\d.]+)/(?P<total>[\d.]+)"
 )
-_TQDM_PCT_RE = re.compile(r"(?P<pct>\d{1,3})%\|")
+# 仅匹配真正的 tqdm 进度条（如 `45%|████  |` 或 `45%| 29/64`），禁止误命中表格单元格末尾的 `100.0%|`
+_TQDM_PCT_RE = re.compile(
+    r"(?<![\d.])(?P<pct>\d{1,3})%\|(?:[^|\n]*\||\s*\d+(?:\.\d+)?/\d+)"
+)
 # AIPerf `--ui simple` 的 tqdm 格式（AgentX 场景）：
 #   有总数: ``Profiling: 1,200/5,000 |████|  24% [00:30<01:30]``
 #   无总数: ``Profiling:  23% |██████| [00:12<00:39]``
@@ -63,6 +66,10 @@ def parse_tqdm_progress(line: str) -> tuple[float, str, float | None, float | No
     非进度行返回 None。
     """
     clean = strip_ansi(line).replace("\r", " ")
+    # 跳过 EvalScope / tabulate 表格行（如 `| 2 | - | 4 | 3.91 | 125.16 | 100.0%|`），
+    # 避免被误判为进度条而吞掉汇总表并把进度重置为 0%。
+    if clean.lstrip().startswith(("|", "│")):
+        return None
     match = _TQDM_DESC_RE.search(clean)
     if match:
         pct = int(match.group("pct"))

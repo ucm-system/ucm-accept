@@ -65,7 +65,7 @@ TEST_ITEMS: tuple[TestItemMeta, ...] = (
         name="基础性能测试",
         short="性能",
         description="多组配置实测吞吐、TTFT、TPOT 与总延迟（并发/请求数/输入/输出/命中率/前缀种数均可配置），逐组执行并绘制并发趋势。",
-        eta="约 5 分钟",
+        eta="约 18~28 分钟",
         icon="⚡",
         order=1,
     ),
@@ -74,7 +74,7 @@ TEST_ITEMS: tuple[TestItemMeta, ...] = (
         name="多轮对话测试",
         short="多轮对话",
         description="由 EvalScope 多轮压测执行内置数据集（ShareGPT / SWE-smith / trie 轨迹等，可多选），统计完成率、延迟与缓存命中。",
-        eta="约 10 分钟",
+        eta="约 1~15 分钟",
         icon="💬",
         order=2,
     ),
@@ -83,7 +83,7 @@ TEST_ITEMS: tuple[TestItemMeta, ...] = (
         name="SLA 自动调优",
         short="SLA",
         description="EvalScope --sla-auto-tune 按 avg / P99 阈值自动搜索满足 SLA 的最高并发；判定完全由 EvalScope 原生完成。",
-        eta="约 8 分钟",
+        eta="约 60~75 分钟",
         icon="🎯",
         order=3,
     ),
@@ -92,7 +92,7 @@ TEST_ITEMS: tuple[TestItemMeta, ...] = (
         name="精度测试",
         short="精度",
         description="GPQA、GSM8K、LongBench-v2、General-FC（工具调用）各跑两轮，核验 KVCache 落盘一致性；工具调用项需服务启用工具调用（vLLM：--enable-auto-tool-choice --tool-call-parser hermes）。",
-        eta="约 20 分钟",
+        eta="约 18~33 分钟",
         icon="📊",
         order=4,
     ),
@@ -163,6 +163,11 @@ class PerfPoint:
     input_tokens: float = 0.0
     output_tokens: float = 0.0
     raw_dir: str = ""
+    group_index: int = 0
+    group_label: str = ""
+    input_length: int = 0
+    prefix_ratio: float | None = None
+    cache_metrics: dict[str, Any] | None = None
 
     @property
     def success_rate(self) -> float:
@@ -170,10 +175,10 @@ class PerfPoint:
             return 1.0
         return self.success_requests / self.requests
 
-
-
     def to_dict(self) -> dict[str, Any]:
-        return to_jsonable(self)
+        data = to_jsonable(self)
+        data["success_rate"] = self.success_rate
+        return data
 
 
 @dataclass
@@ -223,6 +228,7 @@ class SlaDetail:
     gaps: list[str] = field(default_factory=list)
     note: str = ""
     output_dir: str = ""
+    cache_metrics: dict[str, Any] | None = None
 
     @property
     def status(self) -> Status:
@@ -250,6 +256,7 @@ class MultiturnDetail:
     load_success_conversations: int = 0
     output_dir: str = ""
     note: str = ""
+    cache_metrics: dict[str, Any] | None = None
 
     @property
     def completion_rate(self) -> float:
@@ -258,7 +265,9 @@ class MultiturnDetail:
         return 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        return to_jsonable(self)
+        data = to_jsonable(self)
+        data["completion_rate"] = self.completion_rate
+        return data
 
 
 @dataclass
@@ -268,6 +277,7 @@ class AccuracyRun:
     duration_s: float = 0.0
     raw_dir: str = ""
     error: str = ""
+    cache_metrics: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return to_jsonable(self)
@@ -285,6 +295,7 @@ class AccuracyDataset:
     delta: float | None = None
     stable: bool = True
     description: str = ""
+    cache_metrics: dict[str, Any] | None = None
 
     def recompute(self) -> None:
         scores = [run.score for run in self.runs if run.score is not None]
@@ -319,6 +330,7 @@ class AccuracyDetail:
     total_runs: int = 0
     note: str = ""
     commands: list[dict[str, Any]] = field(default_factory=list)
+    cache_metrics: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = to_jsonable(self)
@@ -332,6 +344,7 @@ class AgentDetail:
     context_required: int = 262144
     context_detected: int | None = None
     degraded: bool = False
+    degraded_reason: str = ""
     completion_rate: float | None = None
     avg_steps: float | None = None
     sessions: int = 0
@@ -346,6 +359,7 @@ class AgentDetail:
     error_summary: list[Any] = field(default_factory=list)
     run_meta: dict[str, Any] = field(default_factory=dict)
     output_dir: str = ""
+    cache_metrics: dict[str, Any] | None = None
 
     @property
     def context_label(self) -> str:
@@ -454,9 +468,10 @@ class AcceptanceReport:
         reasons.append(f"{scope_note}均通过，满足本次验收口径。")
         return "通过", reasons
 
-    def finalize(self) -> None:
+    def finalize(self, *, update_finished_at: bool = True) -> None:
         self.conclusion, self.reasons = self.compute_conclusion()
-        self.finished_at = iso_now()
+        if update_finished_at or not self.finished_at:
+            self.finished_at = iso_now()
 
     @property
     def conclusion_color(self) -> str:

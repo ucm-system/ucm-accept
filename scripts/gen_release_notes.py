@@ -81,17 +81,32 @@ def load_assets_manifest(path: str | None) -> dict[str, Any]:
     }
 
 
-def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool = False,
-                   tar_size: int = 0) -> list[str]:
+def _assets_section(
+    base: str,
+    version: str,
+    info: dict[str, Any],
+    parted: bool = False,
+    tar_size: int = 0,
+    *,
+    reused_from: str = "",
+) -> list[str]:
     lines: list[str] = []
     add = lines.append
     add("### 离线资源包（Offline Asset Pack）")
     add("")
+    if reused_from:
+        add(
+            f"> **直接复用 {reused_from} 离线资源包**：本版本数据集与内置 tokenizer 未变化，"
+            f"直接链接至 `{reused_from}` 制品（不重复上传大文件）；现场已导入 `{reused_from}` "
+            "资源包的，仅升级工具本体即可使用。"
+        )
+        add("")
     if parted:
         pack_label, pack_target = f"{version} part-00+ 合并", f"ucm-assets-{version}.tar.xz.part-00"
         sha_label, sha_target = "merged checksum", f"ucm-assets-{version}.tar.xz.sha256"
     else:
-        pack_label, pack_target = "直接下载", f"ucm-assets-{version}.tar.xz"
+        pack_label = f"复用 {reused_from}" if reused_from else "直接下载"
+        pack_target = f"ucm-assets-{version}.tar.xz"
         sha_label, sha_target = "SHA256", f"ucm-assets-{version}.tar.xz.sha256"
     add(f"{badge('Offline Asset Pack', pack_label, 'assets', f'{base}/{pack_target}')} "
         f"{badge('SHA256', sha_label, 'grey', f'{base}/{sha_target}')}")
@@ -172,12 +187,20 @@ def _assets_section(base: str, version: str, info: dict[str, Any], parted: bool 
 
 
 def build_notes(
-    tag: str, repo: str, image: str, assets_info: dict[str, Any] | None = None,
+    tag: str,
+    repo: str,
+    image: str,
+    assets_info: dict[str, Any] | None = None,
     assets_parted: bool = False,
     assets_tar_size: int = 0,
+    assets_tag: str = "",
 ) -> str:
     version = tag.removeprefix("v")
     base = f"https://github.com/{repo}/releases/download/{tag}"
+    eff_assets_tag = (assets_tag or tag).strip() or tag
+    assets_version = eff_assets_tag.removeprefix("v")
+    assets_base = f"https://github.com/{repo}/releases/download/{eff_assets_tag}"
+    reused_from = eff_assets_tag if eff_assets_tag != tag else ""
     lines: list[str] = []
     add = lines.append
 
@@ -186,11 +209,12 @@ def build_notes(
     add("| 平台 | 架构 | 下载 |")
     add("|---|---|---|")
     if assets_parted:
-        os_pack = badge('Offline Asset Pack', 'part-00 起合并', 'assets', f'{base}/ucm-assets-{version}.tar.xz.part-00')
-        os_sha = badge('SHA256', 'merged checksum', 'grey', f'{base}/ucm-assets-{version}.tar.xz.sha256')
+        os_pack = badge('Offline Asset Pack', f'{assets_version} part-00 起合并', 'assets', f'{assets_base}/ucm-assets-{assets_version}.tar.xz.part-00')
+        os_sha = badge('SHA256', 'merged checksum', 'grey', f'{assets_base}/ucm-assets-{assets_version}.tar.xz.sha256')
     else:
-        os_pack = badge('Offline Asset Pack', 'tar.xz 直接下载', 'assets', f'{base}/ucm-assets-{version}.tar.xz')
-        os_sha = badge('SHA256', '', 'grey', f'{base}/ucm-assets-{version}.tar.xz.sha256')
+        os_label = f'tar.xz 复用 {reused_from}' if reused_from else 'tar.xz 直接下载'
+        os_pack = badge('Offline Asset Pack', os_label, 'assets', f'{assets_base}/ucm-assets-{assets_version}.tar.xz')
+        os_sha = badge('SHA256', '', 'grey', f'{assets_base}/ucm-assets-{assets_version}.tar.xz.sha256')
     add(f"| 离线资源包 | 全平台通用 | {os_pack} {os_sha} |")
     add(f"| Windows | x64 | {badge('Windows x64', 'zip', 'windows', f'{base}/ucm-accept-windows-x64.zip')} |")
     add(f"| Windows | ARM64 | {badge('Windows ARM64', 'zip mock', 'windows', f'{base}/ucm-accept-windows-arm64.zip')} |")
@@ -219,8 +243,16 @@ def build_notes(
     add("```")
     add("")
 
-    lines.extend(_assets_section(base, version, assets_info or {}, assets_parted,
-                                  assets_tar_size))
+    lines.extend(
+        _assets_section(
+            assets_base,
+            assets_version,
+            assets_info or {},
+            assets_parted,
+            assets_tar_size,
+            reused_from=reused_from,
+        )
+    )
 
     add("**离线拉取 Docker 镜像（无法直连 ghcr 时）**：直接 curl Release 附件导入——")
     add("")
@@ -272,12 +304,23 @@ def main() -> int:
         help="资源包 tar.xz 实际字节数（CI 用 stat 取）；用于在合计行写真实下载体积",
     )
     parser.add_argument(
+        "--assets-tag", default="",
+        help="离线资源包实际所在的 Release tag（复用旧版制品时与 --tag 不同，例如 v1.6.4）",
+    )
+    parser.add_argument(
         "--assets-parted", action="store_true",
         help="资源包超过 2GiB 被分卷时传入：徽标/命令按 part-00+合并 生成；缺省为整包直下",
     )
     args = parser.parse_args()
-    notes = build_notes(args.tag, args.repo, args.image, load_assets_manifest(args.assets_manifest), assets_parted=args.assets_parted,
-                        assets_tar_size=args.assets_tar_size)
+    notes = build_notes(
+        args.tag,
+        args.repo,
+        args.image,
+        load_assets_manifest(args.assets_manifest),
+        assets_parted=args.assets_parted,
+        assets_tar_size=args.assets_tar_size,
+        assets_tag=args.assets_tag,
+    )
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write(notes)
     print(f"release notes → {args.output}（{len(notes)} 字符）")

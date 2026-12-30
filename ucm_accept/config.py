@@ -12,6 +12,7 @@ import yaml
 
 from . import assets as assets_hub
 from .models import ITEM_KEYS
+from .utils import clean_user_path
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = PACKAGE_DIR / "resources" / "config.yaml"
@@ -107,14 +108,29 @@ class Config:
         if not isinstance(user_data, dict):
             raise ConfigError("配置文件根节点必须是字典（key: value）")
 
-        data = copy.deepcopy(user_data)
-        if source != DEFAULT_CONFIG_PATH:
-            default_data = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-            data = deep_merge(default_data, user_data)
-        # 统一资产包的数据集注册表（datasets/registry.yaml）：内置默认 < 注册表 < 用户配置
-        registry = _load_asset_registry(source)
+        # 统一资产包的数据集注册表（datasets/registry.yaml）：内置默认 < 注册表 < 用户配置 < 运行时覆写
+        default_data = (
+            yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")) or {}
+            if source != DEFAULT_CONFIG_PATH
+            else copy.deepcopy(user_data)
+        )
+        configured_assets = (
+            (overrides or {}).get("app", {}).get("assets_dir")
+            or (user_data.get("app") or {}).get("assets_dir")
+            or (default_data.get("app") or {}).get("assets_dir")
+            or ""
+        )
+        if isinstance(configured_assets, str) and configured_assets:
+            try:
+                configured_assets = _expand_env(configured_assets)
+            except ConfigError:
+                configured_assets = ""
+        data = copy.deepcopy(default_data)
+        registry = _load_asset_registry(source, configured_assets=str(configured_assets or ""))
         if registry:
             data = deep_merge(data, registry)
+        if source != DEFAULT_CONFIG_PATH:
+            data = deep_merge(data, user_data)
         if overrides:
             data = deep_merge(data, overrides)
         data = _walk_expand(data)
@@ -276,6 +292,14 @@ class Config:
         if not str(self.get("endpoint.model", "")).strip():
             raise ConfigError("endpoint.model 不能为空")
 
+        # 清理路径类字段可能带有的 Windows「复制文件地址」首尾引号
+        for path_key in ("perf.tokenizer_path", "agent.dataset_path", "app.assets_dir"):
+            raw_val = self.get(path_key, None)
+            if isinstance(raw_val, str) and raw_val:
+                cleaned = clean_user_path(raw_val)
+                if cleaned != raw_val:
+                    self.set(path_key, cleaned)
+
         # Tokenizer 对 perf / multiturn / sla / agent 为必填项
         needs_tokenizer = [key for key in ordered if key in {"perf", "multiturn", "sla", "agent"}]
         if needs_tokenizer and not str(self.get("perf.tokenizer_path", "") or "").strip():
@@ -372,10 +396,28 @@ class Config:
         ratio = float(self.get("sla.prefix_ratio", 0.9))
         if not 0 <= ratio <= 1:
             raise ConfigError("sla.prefix_ratio 需在 0..1 之间")
-        # 阈值至少配置一档（avg/p99 任意组合），由 EvalScope --sla-auto-tune 判定
+        # 阈值校验：填写的值必须 > 0；启用 SLA 时至少配置一档（avg/p99 任意组合）
         thresholds = self.get("sla.thresholds", {}) or {}
-        if not any(value for value in thresholds.values()):
+        active_thresholds = 0
+        for t_key, value in thresholds.items():
+            if value in (None, ""):
+                continue
+            try:
+                num_val = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(f"sla.thresholds.{t_key} 必须是数字") from exc
+            if num_val < 0:
+                raise ConfigError(f"sla.thresholds.{t_key} 必须大于 0（当前：{num_val:g}）")
+            if num_val > 0:
+                active_thresholds += 1
+        if "sla" in ordered and active_thresholds == 0:
             raise ConfigError("sla.thresholds 至少配置一档（avg_ttft_s / avg_tpot_ms / p99_ttft_s / p99_tpot_ms）")
+        if not 0 < float(self.get("perf.success_threshold", 0.95)) <= 1:
+            raise ConfigError("perf.success_threshold 必须在 (0, 1] 之间")
+        if not 0 < float(self.get("multiturn.success_threshold", 0.99)) <= 1:
+            raise ConfigError("multiturn.success_threshold 必须在 (0, 1] 之间")
+        if float(self.get("accuracy.stability_threshold", 0.01)) < 0:
+            raise ConfigError("accuracy.stability_threshold 不能为负数")
 
         if int(self.get("accuracy.runs", 2)) < 1:
             raise ConfigError("accuracy.runs 至少为 1")
@@ -396,11 +438,17 @@ class Config:
         if not 0 < float(self.get("agent.success_threshold", 0.95)) <= 1:
             raise ConfigError("agent.success_threshold 必须在 (0, 1] 之间")
         duration = int(self.get("agent.duration_s", 900))
-        if duration < 900:
-            raise ConfigError("agent.duration_s 不能小于 900 秒（EvalScope AgentX benchmark 模式限制）")
+        force_smoke = bool(self.get("agent.force_smoke", False))
+        if duration <= 0:
+            raise ConfigError("agent.duration_s 必须大于 0")
+        if "agent" in ordered and not force_smoke and duration < 900:
+            raise ConfigError("agent.duration_s 不能小于 900 秒（EvalScope AgentX benchmark 模式限制；smoke 模式可勾选 force_smoke）")
         variant = str(self.get("agent.dataset_variant", "auto") or "auto").strip().lower()
+        if variant == "1m":
+            variant = "full"
+            self.set("agent.dataset_variant", "full")
         if variant not in {"auto", "256k", "full"}:
-            raise ConfigError("agent.dataset_variant 只能是 auto / 256k / full")
+            raise ConfigError("agent.dataset_variant 只能是 auto / 256k / full（或 1m）")
         if "agent" in ordered:
             trimmed_url = base_url.rstrip("/")
             if not (trimmed_url.endswith("/v1") or trimmed_url.endswith("/v1/chat/completions")):
@@ -491,13 +539,13 @@ REGISTRY_FILENAME = "datasets/registry.yaml"
 _REGISTRY_KEYS = ("accuracy", "multiturn")
 
 
-def _load_asset_registry(source: Path) -> dict[str, Any]:
+def _load_asset_registry(source: Path, *, configured_assets: str = "") -> dict[str, Any]:
     """读取统一资产包的数据集注册表（datasets/registry.yaml）。
 
     注册表把现场新增的精度数据集 / 多轮场景以纯配置方式接入（含描述、样本数、
     启用状态），GUI、CLI、报告与 --doctor 自动生效；用户配置可按需覆盖。
     """
-    hub = assets_hub.find_assets_root()
+    hub = assets_hub.find_assets_root(configured_assets or None)
     if hub is None:
         return {}
     registry_path = hub / REGISTRY_FILENAME

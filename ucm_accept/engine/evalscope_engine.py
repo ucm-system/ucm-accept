@@ -189,10 +189,17 @@ class EvalScopeEngine(Engine):
         self._validate_executable()
         self.env_extra = {
             str(key): str(value)
-            for key, value in (config.get("evalscope.env", {}) or {}).items()
+            for key, value in (config.get("perf.env", {}) or {}).items()
         }
+        self.env_extra.update(
+            {
+                str(key): str(value)
+                for key, value in (config.get("evalscope.env", {}) or {}).items()
+            }
+        )
         self.command_overrides = {
             "perf": list(config.get("evalscope.perf_command", []) or []),
+            "sla": list(config.get("evalscope.sla_command", []) or []),
             "accuracy": list(config.get("evalscope.accuracy_command", []) or []),
             "multiturn": list(config.get("evalscope.multiturn_command", []) or []),
             "agent": list(config.get("evalscope.agent_command", []) or []),
@@ -359,6 +366,7 @@ class EvalScopeEngine(Engine):
         timeout_s: float,
         secret: str = "",
         cwd: str | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> CommandResult:
         output_dir.mkdir(parents=True, exist_ok=True)
         log_path = output_dir / "evalscope.log"
@@ -379,6 +387,9 @@ class EvalScopeEngine(Engine):
         with log_path.open("w", encoding="utf-8") as log_file:
             log_file.write(f"$ {command_line}\n\n")
             log_file.flush()
+            run_env = self._env()
+            if extra_env:
+                run_env.update(extra_env)
             try:
                 process = subprocess.Popen(
                     argv,
@@ -389,7 +400,7 @@ class EvalScopeEngine(Engine):
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    env=self._env(),
+                    env=run_env,
                     start_new_session=not os.name == "nt",
                 )
             except OSError as exc:
@@ -494,12 +505,22 @@ class EvalScopeEngine(Engine):
     def _terminate(process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
             return
+        if os.name == "nt" and getattr(process, "pid", 0):
+            # Windows 下 process.terminate() 无法杀掉 evalscope 派生的 aiperf / worker 子进程树
+            try:
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                    capture_output=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
         try:
             if os.name != "nt":
                 os.killpg(os.getpgid(process.pid), signal.SIGTERM)
             else:
                 process.terminate()
-        except (ProcessLookupError, PermissionError):
+        except (ProcessLookupError, PermissionError, OSError):
             process.terminate()
         try:
             process.wait(timeout=5)
@@ -511,7 +532,7 @@ class EvalScopeEngine(Engine):
                 os.killpg(os.getpgid(process.pid), signal.SIGKILL)
             else:
                 process.kill()
-        except (ProcessLookupError, PermissionError):
+        except (ProcessLookupError, PermissionError, OSError):
             process.kill()
 
     # ------------------------------------------------------------------- perf
@@ -684,6 +705,8 @@ class EvalScopeEngine(Engine):
             "--total-timeout",
             str(params.request_timeout_s),
         ])
+        if params.min_tokens and params.min_tokens > 0:
+            argv.extend(["--min-tokens", str(params.min_tokens)])
         if endpoint.api_key:
             argv.extend(["--api-key", endpoint.api_key])
         argv.extend([str(arg) for arg in params.extra_args])
@@ -820,6 +843,10 @@ class EvalScopeEngine(Engine):
         output_dir.mkdir(parents=True, exist_ok=True)
         argv = self._accuracy_argv(endpoint, params, output_dir)
         started = time.monotonic()
+        acc_extra_env: dict[str, str] | None = None
+        if params.dataset_dir and os.access(params.dataset_dir, os.W_OK):
+            # 防止环境变量中预先存在的只读/无权限 HF_DATASETS_CACHE 覆盖 --dataset-dir 导致 .lock 写入失败
+            acc_extra_env = {"HF_DATASETS_CACHE": params.dataset_dir}
         try:
             result = self._run(
                 argv,
@@ -829,6 +856,7 @@ class EvalScopeEngine(Engine):
                 timeout_s=max(600, int(params.request_timeout_s) + 300),
                 secret=endpoint.api_key,
                 cwd=str(output_dir),
+                extra_env=acc_extra_env,
             )
         except CancelledError:
             raise
@@ -876,13 +904,25 @@ class EvalScopeEngine(Engine):
     # ------------------------------------------------------------------ agent
     def _agent_argv(self, endpoint: Endpoint, params: AgentParams, output_dir: Path) -> list[str]:
         # AgentX 场景统一以 JSON 传入（evalscope 支持完整字段）：
-        # - variant 按目标上下文自动选择（≥128K 用 256k 变体，否则 full）
-        # - max_context_length 交给 AgentX 原生裁剪 trace
-        # - 上下文不足/短时长时进入 smoke 模式（trace_limit 用内置默认）
+        # - variant 按目标上下文长度自动选择：>256K 用 full（1M 全量版），≤256K 用 256k 版
+        # - 上下文不足降级时按实测上下文裁剪，避免超长请求直接 400
+        # - 上下文不足/强制 smoke 时进入 smoke 模式（trace_limit 用内置默认）
+        effective_max_ctx = params.target_context
+        if (
+            params.degraded
+            and params.context_detected
+            and 0 < params.context_detected < params.target_context
+        ):
+            effective_max_ctx = params.context_detected
+        resolved_variant = str(params.variant or "").strip().lower()
+        if resolved_variant == "1m":
+            resolved_variant = "full"
+        if resolved_variant not in {"256k", "full"}:
+            resolved_variant = "full" if params.target_context > 262144 else "256k"
         scenario_obj: dict[str, Any] = {
             "name": params.scenario_name,
-            "variant": params.variant or ("256k" if params.target_context >= 131072 else "full"),
-            "max_context_length": params.target_context,
+            "variant": resolved_variant,
+            "max_context_length": effective_max_ctx,
         }
         if params.degraded:
             scenario_obj["mode"] = params.degraded_mode
@@ -963,10 +1003,16 @@ class EvalScopeEngine(Engine):
             "如需任务级指标请使用独立 Agent 评测流程。"
         )
         if params.degraded:
-            notes.append(
-                f"检测到可用上下文 {params.context_detected or '未知'} < {params.target_context}，"
-                "已切换 smoke 模式；smoke 指标不可与标准 256K 结果直接比较。"
-            )
+            if params.degraded_reason == "force_smoke":
+                notes.append(
+                    "已手动启用强制降级 smoke 模式（agent.force_smoke: true）；"
+                    "smoke 指标仅用于流程冒烟，不可与标准 256K 结果直接比较。"
+                )
+            else:
+                notes.append(
+                    f"检测到可用上下文 {params.context_detected or '未知'} < {params.target_context}，"
+                    "已切换 smoke 模式；smoke 指标不可与标准 256K 结果直接比较。"
+                )
         status = str(metrics.get("status") or "completed")
         if status != "completed":
             notes.append(f"AgentX 运行状态为 {status}；该结果不可用于验收结论。")
@@ -975,10 +1021,11 @@ class EvalScopeEngine(Engine):
         if completion is None:
             notes.append("未能从 AgentX 输出中解析成功率，请核对 EvalScope 版本与结果目录。")
         detail = AgentDetail(
-            dataset_name="AgentX-claudecode",
+            dataset_name=str(self.config.get("agent.dataset_name", "AgentX-claudecode") or "AgentX-claudecode"),
             context_required=params.target_context,
             context_detected=params.context_detected,
             degraded=params.degraded,
+            degraded_reason=params.degraded_reason,
             completion_rate=completion,
             avg_steps=avg_steps,
             sessions=sessions,
@@ -1021,7 +1068,7 @@ class EvalScopeEngine(Engine):
                 "context": params.target_context,
             }
         )
-        override = self._override_argv("perf", mapping)
+        override = self._override_argv("sla", mapping)
         if override:
             return override
         if not str(params.tokenizer_path or "").strip():
@@ -1052,6 +1099,7 @@ class EvalScopeEngine(Engine):
             str(params.output_tokens),
             "--max-tokens",
             str(params.output_tokens),
+            "--stream",
             "--sla-auto-tune",
             "--sla-variable",
             params.variable,
@@ -1093,7 +1141,8 @@ class EvalScopeEngine(Engine):
         points = parse_sla_output(output_dir, result.text)
         selection = parse_sla_selection(result.text)
         recommended = selection.get("recommended_concurrency")
-        target_point = next((point for point in points if point.concurrency == params.upper), None)
+        effective_target = params.target_concurrency or params.upper
+        target_point = next((point for point in points if point.concurrency == effective_target), None)
 
         def _point_meets(point: Any) -> bool:
             mapping = {
@@ -1117,20 +1166,20 @@ class EvalScopeEngine(Engine):
             if passing:
                 recommended = max(point.concurrency for point in passing)
         if recommended is not None:
-            target_met = recommended >= params.upper
+            target_met = recommended >= effective_target
         else:
             target_met = bool(target_point and _point_meets(target_point))
         best = None
         if recommended is not None:
             best = next((point for point in points if point.concurrency == recommended), None)
         gaps: list[str] = []
-        if recommended is not None and recommended < params.upper:
+        if recommended is not None and recommended < effective_target:
             gaps.append(
-                f"EvalScope 原生建议并发 {recommended} 低于目标 {params.upper}，目标并发未达标"
+                f"EvalScope 原生建议并发 {recommended} 低于目标 {effective_target}，目标并发未达标"
             )
         if target_point is None and not target_met:
             gaps.append(
-                f"EvalScope 未探测目标并发 {params.upper}；原生建议并发为 "
+                f"EvalScope 未探测目标并发 {effective_target}；原生建议并发为 "
                 f"{recommended if recommended is not None else '无'}"
             )
         detail = SlaDetail(
@@ -1139,7 +1188,7 @@ class EvalScopeEngine(Engine):
                 output_tokens=params.output_tokens,
                 prefix_ratio=params.prefix_ratio,
                 prefix_count=params.prefix_count,
-                concurrency=params.upper,
+                concurrency=effective_target,
                 thresholds=params.thresholds,
             ),
             strategy="native",

@@ -52,13 +52,20 @@ def test_agent_traces_falls_back_to_full(config: Config, tmp_path: Path):
     assert any("256k" in m and "full" in m for m in messages), messages
 
 
-def test_agent_traces_uses_full_for_small_target(config: Config, tmp_path: Path):
-    """目标上下文 <128K 本来就该用 full 变体。"""
+def test_agent_traces_uses_full_1m_for_large_target(config: Config, tmp_path: Path):
+    """目标上下文 >256K（如 512K / 1M）按长度自动选用 full（1M 全量版）；≤256K 用 256k 版。"""
     hub = _make_hub(tmp_path / "hub", full=True, k256=True)
     orch = _orchestrator(config, hub)
-    path, variant = orch._agent_traces(65536)
-    assert variant == "full"
-    assert FULL_REPO in path
+    path_1m, variant_1m = orch._agent_traces(1048576)
+    assert variant_1m == "full"
+    assert FULL_REPO in path_1m
+    path_small, variant_small = orch._agent_traces(65536)
+    assert variant_small == "256k"
+    assert K256_REPO in path_small
+    # 支持 1m 作为 full 的友好别名
+    path_alias, variant_alias = orch._agent_traces(262144, preferred_variant="1m")
+    assert variant_alias == "full"
+    assert FULL_REPO in path_alias
 
 
 def test_agent_traces_empty_hub_returns_blank(config: Config, tmp_path: Path):
@@ -93,19 +100,29 @@ def test_engine_uses_explicit_variant(tmp_path: Path, config: Config, fake_evals
 def test_engine_defaults_variant_from_context(tmp_path: Path, config: Config, fake_evalscope: Path):
     config.set("evalscope.executable", str(fake_evalscope))
     engine = EvalScopeEngine(config)
-    params = AgentParams(
+    ep = Endpoint(base_url="http://127.0.0.1:8801/v1", model="m")
+    params_256k = AgentParams(
         target_context=262144,
         context_detected=262144,
         parallel=4,
         duration_s=900,
         degraded=False,
     )
-    argv = engine._agent_argv(
-        Endpoint(base_url="http://127.0.0.1:8801/v1", model="m"), params, tmp_path / "agent"
-    )
+    argv = engine._agent_argv(ep, params_256k, tmp_path / "agent")
     scenario = json.loads(argv[argv.index("--scenario") + 1])
     assert scenario["variant"] == "256k"
     assert "--dataset-path" not in argv
+
+    params_1m = AgentParams(
+        target_context=1048576,
+        context_detected=1048576,
+        parallel=4,
+        duration_s=900,
+        degraded=False,
+    )
+    argv_1m = engine._agent_argv(ep, params_1m, tmp_path / "agent-1m")
+    scenario_1m = json.loads(argv_1m[argv_1m.index("--scenario") + 1])
+    assert scenario_1m["variant"] == "full"
 
 
 def _hub_with_tokenizer(root: Path, name: str) -> Path:

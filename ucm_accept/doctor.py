@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
 import shutil
@@ -14,8 +13,9 @@ from .config import Config
 from .engine.base import Endpoint
 from .engine.chat import ChatClient
 from .engine.evalscope_engine import probe_evalscope_version, resolve_evalscope_command
+from .metrics import probe_metrics_backend
 from .tokenizer import has_chat_template
-from .utils import compare_versions
+from .utils import compare_versions, sha256_file
 
 
 @dataclass
@@ -70,7 +70,7 @@ def _manifest_checks(config: Config) -> list[CheckResult]:
             continue
         expected = asset.get("sha256")
         if expected:
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            actual = sha256_file(path)
             if actual != expected:
                 mismatched += 1
                 results.append(_fail("离线资产", f"校验和不一致：{asset.get('path')}"))
@@ -79,7 +79,7 @@ def _manifest_checks(config: Config) -> list[CheckResult]:
     return results
 
 
-def _asset_hub_checks(config: Config) -> list[CheckResult]:
+def _asset_hub_checks(config: Config, *, fast_manifest: bool = False) -> list[CheckResult]:
     """统一资产包检查：来源、manifest 校验、数据集缓存。"""
     configured = ""
     try:
@@ -100,7 +100,7 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
         results.extend(_manifest_checks(config))
         return results
     results.append(_ok("资产包", assets_hub.describe(hub)))
-    total, problems = assets_hub.verify_manifest(hub)
+    total, problems = assets_hub.verify_manifest(hub, check_hash=not fast_manifest)
     if total == 0 and problems:
         results.append(_warn("资产包清单", problems[0], "用 scripts/prepare_assets.py 生成 manifest.json"))
     elif problems:
@@ -114,7 +114,12 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
             )
         )
     else:
-        results.append(_ok("资产包清单", f"{total} 项资产 SHA256 校验通过"))
+        label = (
+            f"{total} 项资产快速完整性校验通过（文件与体积一致）"
+            if fast_manifest
+            else f"{total} 项资产 SHA256 校验通过"
+        )
+        results.append(_ok("资产包清单", label))
     cache = assets_hub.cache_env(hub)
     if cache:
         detail = "；".join(f"{var}={Path(path)}" for var, path in cache.items())
@@ -127,10 +132,10 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
                 "精度与 Agent 数据集需在构建机预热后放入；否则 evalscope 首次运行会尝试联网下载",
             )
         )
-    # 离线 AgentX traces 快照就绪情况
+    # 离线 AgentX traces 快照就绪情况（256k = ≤256K 版，full = 1M 全量版）
     trace_repos = {
-        "256k": "evalscope/cc-traces-weka-062126-256k",
-        "full": "evalscope/cc-traces-weka-062126",
+        "256k (≤256K)": "evalscope/cc-traces-weka-062126-256k",
+        "full (1M 全量)": "evalscope/cc-traces-weka-062126",
     }
     found_variants = [
         name for name, repo in trace_repos.items() if assets_hub.find_sdk_snapshot(hub, repo)
@@ -141,31 +146,64 @@ def _asset_hub_checks(config: Config) -> list[CheckResult]:
         results.append(
             _warn(
                 "AgentX traces",
-                "资产包内未发现 AgentX traces 快照（256k / full）",
+                "资产包内未发现 AgentX traces 快照（256k / full 1M）",
                 "离线运行 Agent 场景需提前导入含 AgentX traces 的资源包",
             )
         )
-    # 精度数据集离线缓存就绪情况（避免自检通过但内网运行时仍需联网下载）
+    # 精度数据集离线缓存就绪情况（优先 datasets/accuracy/<name>/ 物化镜像，其次 modelscope-cache 快照）
     if "accuracy" in config.run_items():
         missing_acc = []
+        ready_acc = []
         for key, item in config.enabled_accuracy_datasets().items():
             ds_id = str(item.get("dataset", key))
-            if not assets_hub.find_sdk_snapshot(hub, ds_id):
-                missing_acc.append(str(item.get("label", key)))
+            label = str(item.get("label", key))
+            if assets_hub.find_accuracy_dataset_dir(hub, ds_id):
+                ready_acc.append(label)
+            else:
+                missing_acc.append(label)
         if missing_acc:
             results.append(
                 _warn(
                     "精度离线快照",
-                    f"未在 modelscope-cache 发现完整快照：{'、'.join(missing_acc)}",
-                    "若 evalscope-cache 中也未预热，离线环境跑精度测试会尝试联网下载",
+                    f"未发现本地镜像/快照：{'、'.join(missing_acc)}",
+                    "离线环境跑精度测试需导入完整资产包，否则会尝试联网下载",
                 )
             )
         else:
-            results.append(_ok("精度离线快照", "所选精度数据集快照均已就绪"))
+            results.append(_ok("精度离线快照", f"已就绪（{len(ready_acc)} 项：{'、'.join(ready_acc)}）"))
+    # 多轮 ShareGPT 离线数据就绪情况
+    if "multiturn" in config.run_items():
+        mt_presets = config.get("multiturn.scenarios", {}) or {}
+        missing_sg = []
+        ready_sg = []
+        for key, preset in mt_presets.items():
+            ds_name = str(preset.get("dataset", "") or "")
+            if ds_name in assets_hub.SHAREGPT_FILES:
+                label = str(preset.get("label", key))
+                if assets_hub.find_sharegpt_file(hub, ds_name):
+                    ready_sg.append(label)
+                else:
+                    missing_sg.append(label)
+        if missing_sg:
+            results.append(
+                _warn(
+                    "多轮 ShareGPT 离线数据",
+                    f"未发现离线文件：{'、'.join(missing_sg)}",
+                    "离线运行 ShareGPT 场景需包含 swift/sharegpt 快照，否则会尝试联网下载",
+                )
+            )
+        elif ready_sg:
+            results.append(_ok("多轮 ShareGPT 离线数据", f"已就绪（{'、'.join(ready_sg)}）"))
     return results
 
 
-def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> list[CheckResult]:
+def run_doctor(
+    config: Config,
+    *,
+    probe: bool = False,
+    mock: bool = False,
+    fast_manifest: bool = False,
+) -> list[CheckResult]:
     results: list[CheckResult] = []
     version = sys.version_info
     if version >= (3, 10):
@@ -204,7 +242,7 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
                     result = _warn(
                         "EvalScope 版本",
                         f"{version} 低于要求的 {minimum}",
-                        "p90_ttft/p90_tpot 原生 SLA 参数与 --prefix-count 需要 EvalScope >= 1.15；"
+                        "avg / P99 原生 SLA 参数与 --prefix-count 需要 EvalScope >= 1.15；"
                         "打包版已内置验证过的版本，源码运行请升级现场环境",
                     )
                 results.append(result)
@@ -232,7 +270,7 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
     else:
         results.append(_ok("GUI 依赖", "fastapi / uvicorn 已安装"))
 
-    results.extend(_asset_hub_checks(config))
+    results.extend(_asset_hub_checks(config, fast_manifest=fast_manifest))
 
     tokenizer = str(config.get("perf.tokenizer_path", "") or "").strip()
     hub = assets_hub.find_assets_root(str(config.get("app.assets_dir", "") or "") or None)
@@ -341,6 +379,8 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
             api_key=str(config.get("endpoint.api_key", "") or ""),
             timeout_s=float(config.get("endpoint.timeout_s", 180)),
             connect_timeout_s=float(config.get("endpoint.connect_timeout_s", 8)),
+            verify_ssl=bool(config.get("endpoint.verify_ssl", False)),
+            no_proxy=bool(config.get("endpoint.no_proxy", True)),
             probe_mode=str(config.get("endpoint.probe_mode", "auto")),
         )
         result = ChatClient(endpoint).probe()
@@ -354,6 +394,15 @@ def run_doctor(config: Config, *, probe: bool = False, mock: bool = False) -> li
         ):
             tc_ok, tc_msg = ChatClient(endpoint).probe_tool_calling()
             results.append(_ok("工具调用", tc_msg) if tc_ok else _warn("工具调用", tc_msg))
+        if result.connected and bool(config.get("endpoint.metrics_enabled", True)):
+            m_ok, _m_be, m_msg = probe_metrics_backend(
+                endpoint.base_url,
+                config.get("endpoint.metrics_endpoints", []) or None,
+                timeout_s=min(5.0, endpoint.connect_timeout_s),
+                no_proxy=endpoint.no_proxy,
+                verify_ssl=endpoint.verify_ssl,
+            )
+            results.append(_ok("缓存命中指标", m_msg) if m_ok else _warn("缓存命中指标", m_msg))
 
     if importlib.util.find_spec("aiperf"):
         results.append(_ok("AgentX 依赖", "aiperf 已安装"))

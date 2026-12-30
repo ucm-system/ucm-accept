@@ -304,10 +304,15 @@ class MockEngine(Engine):
             "AgentX 不提供任务质量分；本工具不自行计算任务完成率/工具成功率。",
         ]
         if degraded:
-            notes.append(
-                f"可用上下文 {params.context_detected or 0} < {params.target_context}，"
-                "已切换 smoke 模式；smoke 结果不可与标准 256K 结果直接比较。"
-            )
+            if params.degraded_reason == "force_smoke":
+                notes.append(
+                    "已手动启用强制降级 smoke 模式；smoke 结果不可与标准 256K 结果直接比较。"
+                )
+            else:
+                notes.append(
+                    f"可用上下文 {params.context_detected or 0} < {params.target_context}，"
+                    "已切换 smoke 模式；smoke 结果不可与标准 256K 结果直接比较。"
+                )
         completion = 0.992 if not degraded else 1.0
         sessions = 4 if not degraded else 1
         requests = 58 if not degraded else 12
@@ -381,6 +386,7 @@ class MockEngine(Engine):
             context_required=params.target_context,
             context_detected=params.context_detected or self.context_window,
             degraded=degraded,
+            degraded_reason=params.degraded_reason,
             completion_rate=completion,
             avg_steps=round(requests / sessions, 1) if sessions else None,
             sessions=sessions,

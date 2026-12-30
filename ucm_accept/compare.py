@@ -19,9 +19,9 @@ def _esc(value: Any) -> str:
 
 
 def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
-                     width: int = 760, height: int = 260) -> str:
+                     width: int = 760, height: int = 280) -> str:
     """多序列折线图：series = [{label, color, points: [(x, y), ...]}]。"""
-    left, right, top, bottom = 64, 24, 18, 42
+    left, right, top, bottom = 64, 24, 20, 62
     plot_w, plot_h = width - left - right, height - top - bottom
     all_xy = [(x, y) for s in series for x, y in s["points"]]
     if not all_xy:
@@ -43,7 +43,7 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
 
     parts = [f'<svg viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg" '
              f'font-family="-apple-system,Segoe UI,sans-serif" font-size="11">']
-    parts.append(f'<text x="{width / 2}" y="10" text-anchor="middle" font-weight="600">{_esc(title)}</text>')
+    parts.append(f'<text x="{width / 2}" y="12" text-anchor="middle" font-weight="600">{_esc(title)}</text>')
     for tick in range(5):
         value = y_min + (y_max - y_min) * tick / 4
         y = sy(value)
@@ -53,7 +53,7 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
         value = x_min + (x_max - x_min) * tick / 3
         x = sx(value)
         parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
-        parts.append(f'<text x="{x:.1f}" y="{height - 22}" text-anchor="middle" fill="#86868b">{value:.0f}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{top + plot_h + 16}" text-anchor="middle" fill="#86868b">{value:.0f}</text>')
     for s in series:
         if len(s["points"]) > 1:
             path = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in s["points"])
@@ -61,12 +61,13 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
         for x, y in s["points"]:
             parts.append(f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="4" fill="#fff" '
                          f'stroke="{s["color"]}" stroke-width="2"/>')
+    parts.append(f'<text x="{left + plot_w / 2}" y="{top + plot_h + 32}" text-anchor="middle" fill="#94a3b8">并发</text>')
     legend_x = left
+    legend_y = height - 8
     for s in series:
-        parts.append(f'<rect x="{legend_x}" y="{height - 14}" width="10" height="10" rx="2" fill="{s["color"]}"/>')
-        parts.append(f'<text x="{legend_x + 14}" y="{height - 5}" fill="#1d1d1f">{_esc(s["label"])}</text>')
-        legend_x += 14 + 6 + len(s["label"]) * 11 + 14
-    parts.append(f'<text x="{left + plot_w / 2}" y="{height - 4}" text-anchor="middle" fill="#94a3b8">并发</text>')
+        parts.append(f'<rect x="{legend_x}" y="{legend_y - 9}" width="10" height="10" rx="2" fill="{s["color"]}"/>')
+        parts.append(f'<text x="{legend_x + 14}" y="{legend_y}" fill="#1d1d1f">{_esc(s["label"])}</text>')
+        legend_x += 14 + 6 + len(str(s["label"])) * 10 + 14
     parts.append(f'<text x="13" y="{top + plot_h / 2}" fill="#94a3b8" '
                  f'transform="rotate(-90 13 {top + plot_h / 2})">{_esc(unit)}</text>')
     parts.append("</svg>")
@@ -116,6 +117,16 @@ def build_compare_html(entries: list[dict]) -> str:
         except (TypeError, ValueError):
             return '<span class="muted">—</span>'
 
+    def _cache_text(cm: dict | None) -> str:
+        if not isinstance(cm, dict) or not cm.get("available"):
+            return '<span class="muted">—</span>'
+        parts = []
+        if cm.get("hbm_hit_rate") is not None:
+            parts.append(f"HBM {float(cm['hbm_hit_rate']) * 100:.1f}%")
+        if cm.get("external_available") and cm.get("external_hit_rate") is not None:
+            parts.append(f"外部 {float(cm['external_hit_rate']) * 100:.1f}%")
+        return _esc(" / ".join(parts)) if parts else '<span class="muted">—</span>'
+
     # ---------- perf ----------
     perf_rows = []
     for label_of_row, key, digits, scale, suffix in (
@@ -130,6 +141,12 @@ def build_compare_html(entries: list[dict]) -> str:
         for entry in entries:
             point = _primary_point(detail_of(entry, "perf"))
             value = point.get(key)
+            if key == "success_rate" and value is None and point:
+                reqs = point.get("requests")
+                if reqs:
+                    value = (point.get("success_requests") or 0) / reqs
+                elif point.get("concurrency"):
+                    value = 1.0
             if value is None or value == "":
                 cells.append(fmt(None, digits, suffix))
             else:
@@ -138,6 +155,10 @@ def build_compare_html(entries: list[dict]) -> str:
                 except (TypeError, ValueError):
                     cells.append(fmt(None, digits, suffix))
         perf_rows.append(row(label_of_row, cells))
+    if any((detail_of(e, "perf").get("cache_metrics") or {}).get("available") for e in entries):
+        perf_rows.append(row("缓存命中（HBM / 外部）", [
+            _cache_text(detail_of(e, "perf").get("cache_metrics")) for e in entries
+        ]))
 
     # ---------- multiturn ----------
     mt_rows = []
@@ -150,6 +171,10 @@ def build_compare_html(entries: list[dict]) -> str:
         for entry in entries:
             detail = detail_of(entry, "multiturn")
             value = detail.get(key)
+            if key == "completion_rate" and value is None and detail:
+                tot = detail.get("load_total_conversations")
+                if tot:
+                    value = (detail.get("load_success_conversations") or 0) / tot
             if value is None or value == "":
                 cells.append(fmt(None, digits, suffix))
             else:
@@ -158,6 +183,10 @@ def build_compare_html(entries: list[dict]) -> str:
                 except (TypeError, ValueError):
                     cells.append(fmt(None, digits, suffix))
         mt_rows.append(row(label_of_row, cells))
+    if any((detail_of(e, "multiturn").get("cache_metrics") or {}).get("available") for e in entries):
+        mt_rows.append(row("服务侧缓存命中（HBM / 外部）", [
+            _cache_text(detail_of(e, "multiturn").get("cache_metrics")) for e in entries
+        ]))
 
     # ---------- sla ----------
     sla_rows = []
@@ -224,19 +253,74 @@ def build_compare_html(entries: list[dict]) -> str:
                 if str(ds.get("label") or ds.get("key")) == name:
                     scores = [r.get("score") for r in (ds.get("runs") or []) if r.get("score") is not None]
                     score = sum(scores) / len(scores) if scores else None
-            cells.append(fmt(score, 3, ""))
+            cells.append(fmt(score * 100, 2, "%") if score is not None else fmt(None))
         acc_rows.append(row(name, cells))
+    if any((detail_of(e, "accuracy").get("cache_metrics") or {}).get("available") for e in entries):
+        acc_rows.append(row("缓存命中汇总（HBM / 外部）", [
+            _cache_text(detail_of(e, "accuracy").get("cache_metrics")) for e in entries
+        ]))
 
-    # ---------- perf 叠加曲线 ----------
+    # ---------- agent ----------
+    agent_rows = []
+    if any(detail_of(entry, "agent") for entry in entries):
+        agent_rows.append(row("服务级成功率", [
+            fmt(detail_of(entry, "agent").get("completion_rate") * 100, 1, "%")
+            if detail_of(entry, "agent").get("completion_rate") is not None else fmt(None)
+            for entry in entries
+        ]))
+        agent_rows.append(row("每会话请求数", [
+            fmt(detail_of(entry, "agent").get("avg_steps"), 1)
+            for entry in entries
+        ]))
+        agent_rows.append(row("会话 / 请求数", [
+            (
+                f"{int(detail_of(entry, 'agent').get('sessions') or 0)} / "
+                f"{int(detail_of(entry, 'agent').get('requests') or 0)}"
+                if detail_of(entry, "agent") else '<span class="muted">—</span>'
+            )
+            for entry in entries
+        ]))
+        agent_rows.append(row("模式 / 上下文", [
+            (
+                f"{'降级 smoke' if detail_of(entry, 'agent').get('degraded') else '标准 256K'} · "
+                f"{_esc(detail_of(entry, 'agent').get('context_display') or detail_of(entry, 'agent').get('context_label') or '未知')}"
+                if detail_of(entry, "agent") else '<span class="muted">—</span>'
+            )
+            for entry in entries
+        ]))
+        agent_rows.append(row("提交有效性", [
+            (
+                "有效" if detail_of(entry, "agent").get("submission_valid") is True
+                else ("无效/降级" if detail_of(entry, "agent").get("submission_valid") is False else "—")
+            )
+            if detail_of(entry, "agent") else '<span class="muted">—</span>'
+            for entry in entries
+        ]))
+        if any((detail_of(e, "agent").get("cache_metrics") or {}).get("available") for e in entries):
+            agent_rows.append(row("缓存命中（HBM / 外部）", [
+                _cache_text(detail_of(e, "agent").get("cache_metrics")) for e in entries
+            ]))
+
+    # ---------- perf 叠加曲线（按 (结果, 压测组) 分线，避免多组同并发锯齿） ----------
     def perf_series(field: str, scale: float) -> list[dict]:
         out = []
         for entry in entries:
             points = (detail_of(entry, "perf").get("points") or [])
-            pts = [(float(p.get("concurrency", 0)), float(p.get(field, 0) or 0) / scale)
-                   for p in points if p.get("concurrency") is not None]
-            pts.sort()
-            if pts:
-                out.append({"label": entry["label"], "color": entry["color"], "points": pts})
+            grouped: dict[tuple[int, str], list[tuple[float, float]]] = {}
+            for p in points:
+                if p.get("concurrency") is None:
+                    continue
+                g_idx = int(p.get("group_index") or 1)
+                g_label = str(p.get("group_label") or "")
+                grouped.setdefault((g_idx, g_label), []).append(
+                    (float(p.get("concurrency", 0)), float(p.get(field, 0) or 0) / scale)
+                )
+            multi = len(grouped) > 1
+            for (_g_idx, g_label), pts in grouped.items():
+                pts.sort()
+                if pts:
+                    lbl = f"{entry['label']} ({g_label})" if multi and g_label else entry["label"]
+                    out.append({"label": lbl, "color": entry["color"], "points": pts})
         return out
 
     charts = (
@@ -257,6 +341,32 @@ def build_compare_html(entries: list[dict]) -> str:
     meta_cells = "\n".join(
         f"<td class='mono'>{_esc(entry['report'].run_id)}<br>"
         f"<span class='muted'>{_esc(entry['report'].mode)} · {_esc(entry['report'].started_at)}</span></td>"
+        for entry in entries
+    )
+    env_cells = "\n".join(
+        (
+            lambda rep: (
+                f"<td>{_esc((rep.endpoint or {}).get('model', '—'))}"
+                + (
+                    "<br><span class='muted'>"
+                    + _esc(" · ".join(
+                        v for v in (
+                            ((rep.config_snapshot or {}).get("report") or {}).get("environment", {}).get("hardware"),
+                            ((rep.config_snapshot or {}).get("report") or {}).get("environment", {}).get("inference_engine"),
+                            ((rep.config_snapshot or {}).get("report") or {}).get("environment", {}).get("ucm_version"),
+                        )
+                        if v
+                    ))
+                    + "</span>"
+                    if any(
+                        ((rep.config_snapshot or {}).get("report") or {}).get("environment", {}).get(k)
+                        for k in ("hardware", "inference_engine", "ucm_version")
+                    )
+                    else ""
+                )
+                + "</td>"
+            )
+        )(entry["report"])
         for entry in entries
     )
     conclusion_cells = "\n".join(
@@ -314,15 +424,19 @@ td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
 .charts-2{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}
 .chart{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px}}
 .chart svg{{width:100%;height:auto;display:block}}
-@media print {{ body{{background:#fff}} .card{{box-shadow:none;border:1px solid var(--line)}} }}
+@media print {{ body{{background:#fff}} .card{{box-shadow:none;border:1px solid var(--line)}} .no-print{{display:none!important}} }}
+.print-btn{{border:1px solid var(--line);background:#fff;color:#0071e3;border-radius:999px;padding:7px 16px;font-size:12.5px;font-weight:600;cursor:pointer}}
 </style>
 </head>
 <body>
 <main>
-  <div class="hero">
-    <h1>验收结果对比</h1>
-    <p>{len(entries)} 份结果并排对比 · 生成自 UCM 推理加速验收工具</p>
-    <div class="legend-bar">{legend}</div>
+  <div class="hero" style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div>
+      <h1>验收结果对比</h1>
+      <p>{len(entries)} 份结果并排对比 · 生成自 UCM 推理加速验收工具</p>
+      <div class="legend-bar">{legend}</div>
+    </div>
+    <button class="print-btn no-print" onclick="window.print()">打印 / 另存为 PDF</button>
   </div>
 
   <div class="card">
@@ -331,6 +445,7 @@ td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
       <thead><tr><th style="width:220px"></th>{header_cells}</tr></thead>
       <tbody>
         <tr><td>任务编号</td>{meta_cells}</tr>
+        <tr><td>模型与环境</td>{env_cells}</tr>
         <tr><td>验收结论</td>{conclusion_cells}</tr>
         <tr><td>各项状态（性能 · 多轮 · SLA · 精度 · Agent）</td>{status_cells}</tr>
       </tbody></table></div>
@@ -340,7 +455,8 @@ td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
   <div class="card">{charts}</div>
   {two_col_table("多轮对话", "".join(mt_rows))}
   {two_col_table("SLA 自动调优", "".join(sla_rows))}
-  {two_col_table("精度得分（两轮均值）", "".join(acc_rows) or "<tr><td class='muted'>无精度数据</td></tr>")}
+  {two_col_table("精度得分（均值）", "".join(acc_rows) or "<tr><td class='muted'>无精度数据</td></tr>")}
+  {two_col_table("Agent 场景", "".join(agent_rows)) if agent_rows else ""}
 
   <p class="muted" style="font-size:11.5px">各结果的完整数据请下载对应 run 目录（打包下载），或查看单份验收报告。</p>
 </main>

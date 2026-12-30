@@ -84,7 +84,13 @@ docker run --rm \
   ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --items perf,multiturn,sla,accuracy,agent \
   --report /data/report-final.html 2>&1 | tee /data/ucm/accept-console.log
 
-# 5) 取结果：/data/ucm/outputs/runs/{run_id}/{report.html,report.json,summary.json} 与 /data/ucm/report-final.html
+# 5) 常用进阶命令（按需选用）
+#    - 快速冒烟（2 分钟验证链路）：加 --smoke
+#    - 打包完整归档 zip：加 --bundle /data/outputs/bundle.zip
+#    - 补跑失败项并合并：--items accuracy --rerun-from <旧任务号>
+#    - 非交互对比两份报告：--compare <任务号A>,<任务号B> --report /data/compare.html
+#    - PD 分离多节点缓存命中率：--metrics-endpoints 10.0.0.1:8000,10.0.0.2:8000
+# 6) 取结果：/data/ucm/outputs/runs/{run_id}/{report.html,report.json,summary.json} 与 /data/ucm/report-final.html
 ```
 
 ## 第一步：把镜像包和资源包下到服务器

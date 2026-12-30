@@ -44,12 +44,12 @@ RUN apt-get update \
     && mkdir -p /opt/ucm-accept /etc/ucm-accept /data/outputs \
     && chown -R ucm:ucm /data
 
-COPY --from=builder /opt/venv /opt/venv
-COPY assets/ /opt/ucm-accept/assets/
+COPY --from=builder --chown=ucm:ucm /opt/venv /opt/venv
+COPY --chown=ucm:ucm assets/ /opt/ucm-accept/assets/
 COPY packaging/config.offline.yaml /etc/ucm-accept/config.yaml
 COPY packaging/entrypoint.sh /usr/local/bin/ucm-accept-entrypoint
 RUN chmod +x /usr/local/bin/ucm-accept-entrypoint \
-    && chown -R ucm:ucm /opt/ucm-accept /opt/venv
+    && chown -R ucm:ucm /opt/ucm-accept
 
 USER ucm
 WORKDIR /data

@@ -1,8 +1,15 @@
 # UCM 推理加速验收工具
 
-面向客户现网环境的 LLM 推理加速验收工具。对 OpenAI 兼容推理服务（vLLM / SGLang / TGI 等）执行性能、多轮对话、SLA、精度、Agent 五项验收测试，生成自包含 HTML 验收报告。测试由 [EvalScope](https://github.com/modelscope/evalscope) 原生执行，工具负责参数编排、执行与结果呈现。
+面向客户现网环境的 LLM 推理加速验收工具。对 OpenAI 兼容推理服务（vLLM / SGLang / TGI 等）执行**基础性能、多轮对话、SLA 自动调优、精度一致性、Agent 长会话**五项验收测试，自动采集每一项 / 每一轮测试前后的 **HBM 与外部缓存命中率**，生成自包含 HTML 验收报告与多版本对比报告。测试由 [EvalScope](https://github.com/modelscope/evalscope) 原生执行，工具负责参数编排、离线资产调度、执行监控与结果呈现。
 
-支持离线部署：工具、依赖、tokenizer 与数据集可全部预置于安装包内。
+支持 100% 离线部署（含 Docker 只读挂载 `:ro` 资产包）：工具、依赖、tokenizer 与数据集可全部预置于交付包内。
+
+### 核心能力速览
+
+- **三形态一致体验**：容器 + 浏览器 GUI（推荐）、Windows 纯界面 exe、纯 CLI（交互菜单 + 非交互脚本参数与 GUI 100% 对齐）。
+- **逐项 / 逐轮缓存命中率**：自动识别 vLLM / SGLang `/metrics`（支持 PD 分离多节点 `--metrics-endpoints`），精度测试每一轮、每一个数据集均独立记录 HBM 与外部缓存命中率。
+- **AgentX 256K / 1M 自动适配**：支持按目标上下文长度自动选择 `256k`（≤256K）或 `full`（1M 全量）traces 变体，也支持手工指定。
+- **失败补跑与多结果对比**：支持基于历史报告仅补跑失败/待执行项并自动合并（GUI「补跑失败项」/ CLI `--rerun-from`），以及 2–5 份验收结果一键对比（GUI 对比页 / CLI `--compare`）。
 
 ![UCM 验收工具 GUI](docs/gui-preview.png)
 
@@ -30,20 +37,19 @@ FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScop
 服务器（Linux x86_64，Docker 20.10+）上一条命令起 GUI，工作台浏览器访问，服务器无需桌面环境：
 
 ```bash
-docker load -i ucm-accept-1.6.4-amd64.tar.gz
+docker load -i ucm-accept-1.6.5-amd64.tar.gz
 docker run --rm -it -p 8080:8080 \
-  -v /data/ucm-assets:/opt/ucm-accept/assets \
+  --add-host=host.docker.internal:host-gateway \
+  -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
-  ucm-accept:1.6.4 --gui --host 0.0.0.0 --port 8080
+  ucm-accept:1.6.5 --gui --host 0.0.0.0 --port 8080
 ```
 
-在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包解压到 `/data/ucm-assets`（目录需 uid 999 可写，见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
+在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包目录支持 **只读挂载（`:ro`）**，仅 `/data/outputs` 需要容器内 uid 999 可写（详见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
 
-> **代理环境注意**：宿主设置了 `HTTP_PROXY/HTTPS_PROXY` 时，容器内验收会继承代理导致
-> 连本机 mock/内网服务失败（502/超时）。运行容器时显式清除：
-> `docker run ... -e HTTP_PROXY= -e HTTPS_PROXY= -e http_proxy= -e https_proxy=`
+> **代理环境提示**：工具默认对被测端点启用 `endpoint.no_proxy: true`（自动绕过 `HTTP_PROXY`/`HTTPS_PROXY`），同时若宿主机代理指向不可达地址，仍建议在 `docker run` 时清除代理环境变量，避免影响容器内其他探测。
 
 ### 1.2 Windows
 
@@ -61,10 +67,10 @@ ucm-accept.exe --gui
 
 ```bash
 # deb 包（麒麟 V10 / Ubuntu / Debian）
-sudo dpkg -i ucm-accept_1.6.4_amd64.deb
+sudo dpkg -i ucm-accept_1.6.5_amd64.deb
 
 # rpm 包（openEuler / 麒麟）
-sudo rpm -ivh ucm-accept-1.6.4-1.x86_64.rpm
+sudo rpm -ivh ucm-accept-1.6.5-1.x86_64.rpm
 
 # portable tar 包（无需管理员权限）
 tar -xzf ucm-accept-linux-amd64.tar.gz
@@ -78,9 +84,9 @@ deb/rpm 安装后会在桌面创建「UCM 验收工具」入口，亦可直接�
 `ucm-accept-offline-tooling-<版本>-<架构>.tar.gz` 内含验收工具、全部依赖 wheel、离线配置模板与本文档：
 
 ```bash
-tar -xzf ucm-accept-offline-tooling-1.6.4-amd64.tar.gz -C offline && cd offline
+tar -xzf ucm-accept-offline-tooling-1.6.5-amd64.tar.gz -C offline && cd offline
 python -m venv .venv && source .venv/bin/activate
-pip install --no-index --find-links wheelhouse "ucm-accept==1.6.4" "evalscope[perf,service]>=1.15,<2"
+pip install --no-index --find-links wheelhouse "ucm-accept==1.6.5" "evalscope[perf,service]>=1.15,<2"
 ucm-accept --doctor --probe
 ```
 
@@ -110,7 +116,7 @@ ucm-accept --doctor --probe
 
 ### 2.3 测试范围
 
-默认执行全部五项测试。可在以下位置调整：
+默认执行三项核心测试（`perf`、`multiturn`、`accuracy`）；SLA 与 AgentX 默认关闭，可按需在以下位置开启或调整：
 
 - GUI：「验收项目」每项右侧的开关；
 - CLI：`--items perf,sla`（支持名称或编号，如 `--items 1,3`）；
@@ -134,10 +140,21 @@ ucm-accept --doctor --probe
 
 **GUI**：在「验收项目」用开关选好本次范围，点击「执行勾选的验收测试」按范围顺序执行。
 
-**CLI**：
+**CLI 常用命令**：
 
 ```bash
-ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
+# 按默认范围执行验收并打包归档 zip
+ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名> --bundle
+
+# 2 分钟快速冒烟验证链路（小上下文 / 抽样 5 条 / Agent smoke）
+ucm-accept --smoke --all --base-url http://<IP>:<端口>/v1 --model <模型名>
+
+# 仅补跑失败项并合并到历史报告；对比两份历史报告
+ucm-accept --items accuracy --rerun-from <旧任务号> --base-url http://<IP>:<端口>/v1 --model <模型名>
+ucm-accept --compare <任务号A>,<任务号B> --report compare.html
+
+# PD 分离多 P 节点采集 HBM / 外部缓存命中率
+ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名> --metrics-endpoints 10.0.0.1:8000,10.0.0.2:8000
 ```
 
 执行过程中输出实时进度与 EvalScope 日志摘要。五项全跑约 2~2.5 小时（SLA 实测量级 60 分钟以上，建议排期按半天）；各项预计耗时见第 7 节。
@@ -148,7 +165,7 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 |---|---|
 | 浏览器页面被关闭 | 测试在后台继续执行，结果正常落盘；重新打开页面后工具自动加载最近一次报告 |
 | 应用进程被关闭（`Ctrl+C` / 关闭终端 / `kill`） | 当前测试项被终止（EvalScope 子进程一并终止），该项标记为「已取消」，报告与已完成项的原始数据立即落盘到 `<报告目录>/runs/<任务号>/` |
-| 单项失败 / 中断后再执行 | 重新执行同一项会覆盖该项结果并重算结论；其余项结果保留 |
+| 单项失败 / 中断后再执行 | 每次执行独立生成新 `<任务号>` 目录，避免覆盖原数据；GUI 报告工具栏提供「补跑失败项」、CLI 提供 `--rerun-from <旧任务号> --items <失败项>`，可仅补跑失败项并自动沿用原报告中已通过项生成合并后的新报告 |
 
 报告目录中每次执行独立成 `<任务号>` 目录，包含 `report.html`、`report.json` 与各项原始数据，可直接归档。
 
@@ -232,4 +249,4 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名>
 - **资产包构建**：[docs/offline-build.md](docs/offline-build.md)（统一资产包一次构建，Docker / deb / rpm / exe / wheel 四形态共用）。
 - **打包流水线**：[docs/packaging-pipeline.md](docs/packaging-pipeline.md)。产物：wheel/sdist、Windows exe、Linux deb/rpm/portable tar、amd64/arm64 Docker 镜像、离线 wheelhouse、SHA256SUMS。
 - **开发**：`pip install -e ".[dev,gui]"`；`ruff check ucm_accept tests scripts && pytest -q`。
-- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.4。
+- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.5。

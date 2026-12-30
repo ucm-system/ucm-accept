@@ -133,6 +133,7 @@ class AgentParams:
     parallel: int
     duration_s: int
     degraded: bool
+    degraded_reason: str = ""
     degraded_mode: str = "smoke"
     degraded_parallel: int = 1
     scenario_name: str = "agentx"
@@ -152,6 +153,8 @@ class SlaNativeParams:
     number: int
     num_runs: int
     number_multiplier: float
+    # 目标验收并发（缺省等于 upper）；用于判定推荐并发是否满足合同目标
+    target_concurrency: int | None = None
     # 压测口径与达标阈值（avg/p99 任意档位组合；ttft 单位秒，tpot 单位毫秒）
     output_tokens: int = 512
     prefix_ratio: float = 0.9

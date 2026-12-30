@@ -132,10 +132,6 @@ class ChatClient:
                     return found
         if len(entries) == 1:
             return _extract_context(entries[0])
-        for entry in entries:
-            found = _extract_context(entry)
-            if found:
-                return found
         return None
 
     # ------------------------------------------------------------------ chat

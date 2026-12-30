@@ -167,4 +167,98 @@ def test_state_exposes_report_meta_and_agent_variants(tmp_path):
     assert data["accuracy"]["eval_batch_size"] == 16
     assert "available_variants" in data["agent"]
     assert set(data["agent"]["available_variants"]) == {"256k", "full"}
+    # perf.groups 的 prefix_ratio 必须转成 0-100 百分比给前端展示
+    assert data["perf"]["groups"][0]["prefix_ratio"] == 90
+    assert data["perf"]["timeout_s"] == 21600
+
+
+def test_config_save_applies_payload_and_preserves_untouched_limit(tmp_path):
+    client, service = _client(tmp_path)
+    service.config.set("accuracy.datasets.gsm8k.limit", 25)
+    target = tmp_path / "saved-from-ui.yaml"
+    payload = {
+        "items": ["perf", "accuracy"],
+        "endpoint": {"base_url": "http://10.9.9.9:8000/v1", "model": "qwen3-32b", "no_proxy": False},
+        "tokenizer": {"use_builtin": False, "custom": "/models/qwen3"},
+        "perf": {
+            "groups": [
+                {"parallel": "4,8", "number": 16, "input": 4096, "output": 256, "prefix_ratio": 1, "prefix_count": 4}
+            ],
+            "timeout_s": 7200,
+        },
+        "accuracy": {
+            "datasets": ["gsm8k"],
+            "runs": 2,
+            "eval_batch_size": 8,
+            "limit": 0,
+            "limit_touched": False,
+        },
+        "report": {
+            "title": "定制验收报告",
+            "company": "测试客户",
+            "operator": "王五",
+            "environment": {"hardware": "8x910B", "ucm_version": "UCM 1.6"},
+        },
+    }
+    r = client.post("/api/config/save", json={"path": str(target), "payload": payload})
+    assert r.status_code == 200
+    reloaded = Config.load(target)
+    assert reloaded.get("endpoint.base_url") == "http://10.9.9.9:8000/v1"
+    assert reloaded.get("endpoint.no_proxy") is False
+    # 1% 命中率必须保存为 0.01，而非 1.0（100%）
+    assert reloaded.get("perf.groups")[0]["prefix_ratio"] == 0.01
+    # perf 超时应写入 perf.request_timeout_s
+    assert reloaded.get("perf.request_timeout_s") == 7200
+    # 未触碰 acc-limit 时不能清空已有数据集的 limit
+    assert reloaded.get("accuracy.datasets.gsm8k.limit") == 25
+    assert reloaded.get("report.environment.hardware") == "8x910B"
+
+
+def test_defaults_and_doctor_endpoints(tmp_path):
+    client, _ = _client(tmp_path)
+    r_def = client.get("/api/defaults")
+    assert r_def.status_code == 200
+    assert r_def.json()["perf"]["groups"][0]["input"] == 32768
+    r_doc = client.get("/api/doctor")
+    assert r_doc.status_code == 200
+    body = r_doc.json()
+    assert "items" in body and isinstance(body["items"], list)
+
+
+def test_report_auto_refresh_signature_and_no_store_header(tmp_path):
+    import time
+
+    client, service = _client(tmp_path)
+    payload = {
+        "items": ["perf"],
+        "endpoint": {
+            "base_url": "http://127.0.0.1:8801/v1",
+            "model": "m",
+            "metrics_enabled": True,
+            "metrics_endpoints": "127.0.0.1:8801, 127.0.0.2:8801",
+        },
+        "tokenizer": {"use_builtin": False, "custom": "/models/tokenizer"},
+        "perf": {
+            "groups": [
+                {"parallel": "2", "number": 4, "input": 512, "output": 64, "prefix_ratio": 90, "prefix_count": 2}
+            ]
+        },
+    }
+    r = client.post("/api/run", json={"payload": payload})
+    assert r.status_code == 200
+    assert service.config.get("endpoint.metrics_endpoints") == ["127.0.0.1:8801", "127.0.0.2:8801"]
+    for _ in range(120):
+        st = client.get("/api/state").json()
+        if not st["running"]:
+            break
+        time.sleep(0.05)
+    st = client.get("/api/state").json()
+    assert st["report"]["conclusion"] == "通过"
+    assert "perf:passed" in st["report"]["signature"]
+    rep = client.get(f"/api/report?run_id={st['report']['run_id']}")
+    assert rep.status_code == 200
+    assert rep.headers.get("cache-control") == "no-store"
+    assert "HBM 缓存命中率" in rep.text
+
+
 

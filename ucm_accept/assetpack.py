@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import tarfile
@@ -15,7 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .assets import builtin_tokenizers, verify_manifest
+from .assets import ENV_VAR, builtin_tokenizers, verify_manifest
+from .utils import clean_user_path
 
 PART_SUFFIX = ".part-"
 PACK_SUFFIXES = (".tar.xz", ".txz", ".tar.gz", ".tgz")
@@ -107,23 +109,38 @@ def merge_parts(source: Path, progress: ProgressFn = _noop_progress) -> Path:
             "请确认全部分卷已下载完整并放在同一目录后重试。"
         )
     total_bytes = sum(part.stat().st_size for part in parts)
-    if merged.exists():
+    # 源目录可能只读（如 U 盘或 Docker -v ...:ro 挂载）：若不可写则写到可写暂存目录
+    write_target = merged
+    staged = False
+    if not merged.exists():
+        try:
+            probe = source.parent / ".ucm-merge-write-probe"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+        except OSError:
+            staging_dir = default_extract_dir() / ".merge-staging"
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            write_target = staging_dir / merged.name
+            staged = True
+    if write_target.exists():
         # 复用前校验：如果上次合并中断留下半截文件（大小或 SHA256 不符），自动重合
-        size_ok = merged.stat().st_size == total_bytes
+        size_ok = write_target.stat().st_size == total_bytes
         if size_ok:
             try:
-                _verify_merged_checksum(merged, progress)
-                progress("merge", f"已存在完整合并文件，直接复用：{merged.name}")
-                return merged
+                _verify_merged_checksum(write_target, progress, checksum_dir=source.parent)
+                progress("merge", f"已存在完整合并文件，直接复用：{write_target.name}")
+                return write_target
             except ValueError:
-                progress("merge", f"已有合并文件校验失败，重新合并：{merged.name}")
+                progress("merge", f"已有合并文件校验失败，重新合并：{write_target.name}")
         else:
-            progress("merge", f"已有合并文件大小不符（疑似上次合并中断），重新合并：{merged.name}")
-            merged.unlink(missing_ok=True)
+            progress("merge", f"已有合并文件大小不符（疑似上次合并中断），重新合并：{write_target.name}")
+            write_target.unlink(missing_ok=True)
+    if staged:
+        progress("merge", f"分卷所在目录只读，改在暂存目录合并：{write_target}")
     progress("merge", f"开始合并 {len(parts)} 个分卷，共 {human_size(total_bytes)}")
     copied = 0
     next_report = _MERGE_REPORT_STEP
-    with open(merged, "wb") as out:
+    with open(write_target, "wb") as out:
         for part in parts:
             with open(part, "rb") as chunk:
                 while block := chunk.read(_COPY_BLOCK):
@@ -133,14 +150,18 @@ def merge_parts(source: Path, progress: ProgressFn = _noop_progress) -> Path:
                         next_report += _MERGE_REPORT_STEP
                         percent = copied * 100 // max(total_bytes, 1)
                         progress("merge", f"合并进度 {percent}%（{human_size(copied)}）")
-    progress("merge", f"合并完成：{merged.name}（{human_size(total_bytes)}）")
-    _verify_merged_checksum(merged, progress)
-    return merged
+    progress("merge", f"合并完成：{write_target.name}（{human_size(total_bytes)}）")
+    _verify_merged_checksum(write_target, progress, checksum_dir=source.parent)
+    return write_target
 
 
-def _verify_merged_checksum(merged: Path, progress: ProgressFn) -> None:
+def _verify_merged_checksum(
+    merged: Path, progress: ProgressFn, *, checksum_dir: Path | None = None
+) -> None:
     """同级存在 ``<name>.sha256`` 时校验合并产物；不匹配则给出下载损坏指引。"""
-    checksum_file = merged.with_name(merged.name + ".sha256")
+    checksum_file = (checksum_dir or merged.parent) / (merged.name + ".sha256")
+    if not checksum_file.exists():
+        checksum_file = merged.with_name(merged.name + ".sha256")
     if not checksum_file.exists():
         return
     expected = ""
@@ -169,6 +190,15 @@ def _verify_tar_member(member: tarfile.TarInfo, dest: Path) -> None:
     if not target.is_relative_to(dest):
         # is_relative_to 而非 startswith：避免 "out" 误放过 "outside.txt" 这类同前缀路径
         raise tarfile.TarError(f"压缩包内路径越界：{member.name}")
+    if member.issym() or member.islnk():
+        link_raw = Path(member.linkname)
+        link_target = (
+            (dest / link_raw).resolve()
+            if link_raw.is_absolute() or member.islnk()
+            else (target.parent / link_raw).resolve()
+        )
+        if link_raw.is_absolute() or not link_target.is_relative_to(dest):
+            raise tarfile.TarError(f"压缩包内链接越界：{member.name} -> {member.linkname}")
 
 
 def safe_extract(tar_path: Path, dest: Path, progress: ProgressFn = _noop_progress) -> Path:
@@ -232,6 +262,14 @@ def _disk_pack_identity(hub: Path) -> str:
         return ""
 
 
+def _activate_hub(config: Any, hub: Path) -> None:
+    """写入 app.assets_dir 并在设置了旧 UCM_ASSETS_DIR 时同步更新当前进程环境变量。"""
+    resolved = str(hub)
+    config.set("app.assets_dir", resolved)
+    if os.environ.get(ENV_VAR):
+        os.environ[ENV_VAR] = resolved
+
+
 def import_asset_pack(
     config: Any, raw: str, progress: ProgressFn = _noop_progress
 ) -> dict[str, Any]:
@@ -242,13 +280,18 @@ def import_asset_pack(
     返回 ``{"hub", "total", "problems", "summary", "reused"}``；problems 非空表示校验
     未通过。progress(stage, message) 依次上报 merge / extract / verify 阶段。
     """
-    source = Path(str(raw).strip()).expanduser()
-    if not source.exists():
+    cleaned = clean_user_path(raw)
+    source = Path(cleaned).expanduser()
+    if not cleaned or not source.exists():
         raise FileNotFoundError(f"路径不存在：{source}")
     hub: Path
     if PART_SUFFIX in source.name and source.is_file():
         merged = merge_parts(source, progress)
-        return _import_from_tar(config, merged, progress)
+        try:
+            return _import_from_tar(config, merged, progress)
+        finally:
+            if merged.parent.name == ".merge-staging":
+                merged.unlink(missing_ok=True)
     if source.is_dir():
         hub = source
     elif source.is_file() and source.name.endswith(PACK_SUFFIXES):
@@ -257,7 +300,7 @@ def import_asset_pack(
         raise ValueError("不支持的类型：请提供 tar.xz / tar.gz / part-00 分卷 / 已解压目录")
     total, problems = _verify_hub(hub, progress)
     if not problems:
-        config.set("app.assets_dir", str(hub))
+        _activate_hub(config, hub)
     summary = summarize_pack(hub)
     return {"hub": str(hub), "total": total, "problems": problems, "summary": summary, "reused": False}
 
@@ -282,7 +325,7 @@ def _import_from_tar(config: Any, tar_path: Path, progress: ProgressFn) -> dict[
         hub = safe_extract(tar_path, dest, progress)
     total, problems = _verify_hub(hub, progress)
     if not problems:
-        config.set("app.assets_dir", str(hub))
+        _activate_hub(config, hub)
         try:
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(

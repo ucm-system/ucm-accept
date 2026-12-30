@@ -23,16 +23,33 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
 from pathlib import Path
 
+from .utils import sha256_file
+
 ENV_VAR = "UCM_ASSETS_DIR"
 DEFAULT_LINUX_ROOT = Path("/opt/ucm-accept/assets")
 PACK_HINT_DIRS = ("tokenizers", "datasets", "evalscope-cache", "modelscope-cache",
                   "hf-cache")
+
+# EvalScope 精度数据集短名 → ModelScope 仓库 ID（与 scripts/fetch_datasets.py 保持一致）
+ACCURACY_REPO_IDS: dict[str, str] = {
+    "gpqa_diamond": "AI-ModelScope/gpqa_diamond",
+    "gsm8k": "AI-ModelScope/gsm8k",
+    "longbench_v2": "ZhipuAI/LongBench-v2",
+    "general_fc": "evalscope/GeneralFunctionCall-Test",
+}
+
+# EvalScope 多轮 ShareGPT 场景 → swift/sharegpt 仓库内的离线 JSONL 文件名
+SHAREGPT_FILES: dict[str, str] = {
+    "share_gpt_zh_multi_turn": "common_zh_70k.jsonl",
+    "share_gpt_en_multi_turn": "common_en_70k.jsonl",
+    "share_gpt_zh": "common_zh_70k.jsonl",
+    "share_gpt_en": "common_en_70k.jsonl",
+}
 
 
 def candidate_roots(configured: str | None = None) -> list[Path]:
@@ -126,8 +143,17 @@ def evalscope_dataset_dir(root: Path) -> str:
     return ""
 
 
-def verify_manifest(root: Path, *, limit_problems: int = 5) -> tuple[int, list[str]]:
-    """按 manifest.json 校验资产包；返回 (文件总数, 问题列表)。"""
+def verify_manifest(
+    root: Path,
+    *,
+    limit_problems: int = 5,
+    check_hash: bool = True,
+) -> tuple[int, list[str]]:
+    """按 manifest.json 校验资产包；返回 (文件总数, 问题列表)。
+
+    ``check_hash=False`` 时仅核对文件是否存在及体积是否与清单一致（6GB+ 资产包
+    毫秒级完成，供 Web GUI 状态面板与快速自检使用）；导入与完整自检仍执行 SHA256。
+    """
     manifest_path = root / "manifest.json"
     if not manifest_path.exists():
         return 0, ["缺少 manifest.json（用 scripts/prepare_assets.py 生成）"]
@@ -145,10 +171,21 @@ def verify_manifest(root: Path, *, limit_problems: int = 5) -> tuple[int, list[s
             problems.append(f"缺失：{asset.get('path')}")
             continue
         expected = asset.get("sha256")
-        if expected:
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if check_hash and expected:
+            actual = sha256_file(path)
             if actual != expected:
                 problems.append(f"哈希不一致：{asset.get('path')}")
+        elif not check_hash:
+            expected_size = asset.get("size")
+            if expected_size is not None:
+                try:
+                    actual_size = path.stat().st_size
+                    if actual_size != int(expected_size):
+                        problems.append(
+                            f"体积不一致：{asset.get('path')}（实际 {actual_size} / 清单 {expected_size}）"
+                        )
+                except OSError:
+                    problems.append(f"无法读取：{asset.get('path')}")
         if len(problems) >= limit_problems:
             break
     return len(assets), problems
@@ -164,22 +201,70 @@ def describe(root: Path | None) -> str:
 def find_sdk_snapshot(root: Path, dataset_id: str) -> str:
     """定位资产包内 ModelScope SDK snapshot（``modelscope download --dataset`` 的产物）。
 
-    dataset_id 形如 ``AI-ModelScope/gsm8k``，SDK 布局为
+    dataset_id 可传完整仓库 ID（如 ``AI-ModelScope/gsm8k``）或已知 EvalScope 短名
+    （如 ``gsm8k``，自动通过 ``ACCURACY_REPO_IDS`` 映射）；SDK 布局为
     ``<MODELSCOPE_CACHE>/datasets/AI-ModelScope--gsm8k/snapshots/<revision>``。
     root 可传资产包根（自动下钻 modelscope-cache）或 MODELSCOPE_CACHE 本身。
     返回 snapshot 目录（仓库根内容），未找到返回空串。
     """
-    repo_dir_name = dataset_id.replace("/", "--")
+    resolved_id = ACCURACY_REPO_IDS.get(dataset_id, dataset_id)
+    repo_dir_name = resolved_id.replace("/", "--")
     candidates = [root / "modelscope-cache", root]
     for base in candidates:
-        snapshots = base / "datasets" / repo_dir_name / "snapshots"
-        if not snapshots.is_dir():
+        ds_root = base / "datasets"
+        if not ds_root.is_dir():
             continue
-        revisions = sorted((p for p in snapshots.iterdir() if p.is_dir()), reverse=True)
-        for revision_dir in revisions:
-            if any(revision_dir.iterdir()):
-                return str(revision_dir.resolve())
+        dir_candidates = [ds_root / repo_dir_name]
+        # 未指定 org 前缀时兼容匹配 *--<dataset_id>
+        if "/" not in resolved_id:
+            suffix = f"--{resolved_id}".lower()
+            dir_candidates.extend(
+                sorted(p for p in ds_root.iterdir() if p.is_dir() and p.name.lower().endswith(suffix))
+            )
+        for repo_dir in dir_candidates:
+            snapshots = repo_dir / "snapshots"
+            if not snapshots.is_dir():
+                continue
+            revisions = sorted((p for p in snapshots.iterdir() if p.is_dir()), reverse=True)
+            for revision_dir in revisions:
+                if any(revision_dir.iterdir()):
+                    return str(revision_dir.resolve())
     return ""
+
+
+def find_accuracy_dataset_dir(root: Path, dataset: str) -> str:
+    """定位资产包内精度数据集本地目录（优先物化镜像 ``datasets/accuracy/<name>/``，
+    其次回退 ``modelscope-cache`` 内的 SDK snapshot）。未找到返回空串。
+    """
+    materialized = root / "datasets" / "accuracy" / dataset
+    if materialized.is_dir() and any(materialized.iterdir()):
+        return str(materialized.resolve())
+    return find_sdk_snapshot(root, dataset)
+
+
+def find_sharegpt_file(root: Path, dataset_name: str) -> Path | None:
+    """定位资产包内 ShareGPT 离线数据文件（``common_zh_70k.jsonl`` / ``common_en_70k.jsonl``）。
+
+    先查 ``datasets/multiturn/<file>``，再查 ``modelscope-cache`` 中 ``swift/sharegpt`` 的
+    SDK snapshot 与平铺缓存目录；传给 ``evalscope perf --dataset-path`` 后可零网络秒级加载。
+    """
+    filename = SHAREGPT_FILES.get(str(dataset_name or "").strip())
+    if not filename:
+        return None
+    direct_candidates = [
+        root / "datasets" / "multiturn" / filename,
+        root / "modelscope-cache" / "datasets" / "swift" / "sharegpt" / filename,
+    ]
+    snap = find_sdk_snapshot(root, "swift/sharegpt")
+    if snap:
+        direct_candidates.insert(1, Path(snap) / filename)
+    for candidate in direct_candidates:
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate.resolve()
+        except OSError:
+            continue
+    return None
 
 
 def builtin_tokenizers(root: Path) -> list[str]:

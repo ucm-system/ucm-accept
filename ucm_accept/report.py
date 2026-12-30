@@ -62,7 +62,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 56px}
 .verdict-badge .value{font-size:27px;font-weight:800;line-height:1.25;margin-top:3px}
 .verdict h2{font-size:17px;margin:0 0 6px}
 .verdict ul{margin:4px 0 0;padding-left:20px;color:var(--muted)}
-.verdict li{margin:2px 0}
+.verdict li{margin:2px 0;overflow-wrap:anywhere;word-break:normal}
 .section{background:var(--card);border:none;border-radius:24px;padding:24px 28px;
   margin-top:20px;box-shadow:0 4px 12px rgba(0,0,0,.04);page-break-inside:avoid}
 .section>h2{font-size:19px;margin:0 0 4px;display:flex;align-items:center;gap:9px}
@@ -81,7 +81,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 56px}
 .metric .v{font-size:24px;font-weight:750;color:var(--brand2);margin-top:2px;line-height:1.2}
 .metric .s{font-size:11.5px;color:var(--muted);margin-top:3px}
 table{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:12.8px}
-th,td{border-bottom:1px solid var(--line);padding:8px 9px;text-align:left;vertical-align:top}
+th,td{border-bottom:1px solid var(--line);padding:8px 9px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:normal}
 th{background:var(--bg);color:#6e6e73;font-weight:600;white-space:nowrap}
 tbody tr:last-child td{border-bottom:none}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -261,11 +261,22 @@ def svg_line_chart(
         y = sy(value)
         parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{width-right}" y2="{y:.1f}" stroke="#e6ebf2"/>')
         parts.append(_svg_text(left - 8, y + 3.5, _axis_label(value), **{"text-anchor": "end"}))
-    for tick in range(5):
-        value = x_min + (x_max - x_min) * tick / 4
-        x = sx(value)
-        parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
-        parts.append(_svg_text(x, height - 22, f"{value:.0f}"))
+    if len(set(xs)) == 1:
+        x_val = xs[0]
+        cx = sx(x_val)
+        parts.append(f'<line x1="{cx:.1f}" y1="{top}" x2="{cx:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
+        parts.append(_svg_text(cx, height - 22, f"{x_val:.0f}"))
+    else:
+        seen_x: set[str] = set()
+        for tick in range(5):
+            value = x_min + (x_max - x_min) * tick / 4
+            label_x = f"{value:.0f}"
+            if label_x in seen_x:
+                continue
+            seen_x.add(label_x)
+            x = sx(value)
+            parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
+            parts.append(_svg_text(x, height - 22, label_x))
     if threshold is not None:
         y = sy(threshold)
         parts.append(
@@ -287,10 +298,98 @@ def svg_line_chart(
     return "".join(parts)
 
 
+def svg_multi_line_chart(
+    series: Sequence[dict[str, Any]],
+    *,
+    title: str,
+    unit: str,
+    threshold: float | None = None,
+    threshold_label: str = "",
+    width: int = 760,
+    height: int = 265,
+) -> str:
+    """多组折线图：每组压测口径单独成线并带图例，避免多组同并发点连成锯齿。"""
+    valid_series = [s for s in series if s.get("points")]
+    if not valid_series:
+        return f'<div class="empty">暂无可绘制的{esc(title)}数据</div>'
+    all_xy = [(x, y) for s in valid_series for x, y in s["points"]]
+    left, right, top, bottom = 58, 22, 18, 56
+    plot_w, plot_h = width - left - right, height - top - bottom
+    xs = [item[0] for item in all_xy]
+    ys = [item[1] for item in all_xy]
+    x_min, x_max = min(xs), max(xs)
+    if x_max == x_min:
+        x_min, x_max = max(0.0, x_min * 0.8), x_max * 1.2 or 1.0
+    y_max = max(ys) * 1.12 or 1.0
+    if threshold is not None:
+        y_max = max(y_max, threshold * 1.18)
+    y_min = 0.0
+
+    def sx(value: float) -> float:
+        return left + (value - x_min) / (x_max - x_min) * plot_w
+
+    def sy(value: float) -> float:
+        return top + plot_h - (value - y_min) / (y_max - y_min) * plot_h
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{esc(title)}">',
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff" rx="6"/>',
+    ]
+    for tick in range(5):
+        value = y_min + (y_max - y_min) * tick / 4
+        y = sy(value)
+        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{width-right}" y2="{y:.1f}" stroke="#e6ebf2"/>')
+        parts.append(_svg_text(left - 8, y + 3.5, _axis_label(value), **{"text-anchor": "end"}))
+    if len(set(xs)) == 1:
+        x_val = xs[0]
+        cx = sx(x_val)
+        parts.append(f'<line x1="{cx:.1f}" y1="{top}" x2="{cx:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
+        parts.append(_svg_text(cx, top + plot_h + 15, f"{x_val:.0f}"))
+    else:
+        seen_x = set()
+        for tick in range(5):
+            value = x_min + (x_max - x_min) * tick / 4
+            label_x = f"{value:.0f}"
+            if label_x in seen_x:
+                continue
+            seen_x.add(label_x)
+            x = sx(value)
+            parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
+            parts.append(_svg_text(x, top + plot_h + 15, label_x))
+    if threshold is not None:
+        y = sy(threshold)
+        parts.append(
+            f'<line x1="{left}" y1="{y:.1f}" x2="{width-right}" y2="{y:.1f}" '
+            f'stroke="#d97706" stroke-width="1.4" stroke-dasharray="6 4"/>'
+        )
+        label = threshold_label or f"目标 {threshold:g}{unit}"
+        parts.append(_svg_text(width - right - 4, y - 7, label, **{"text-anchor": "end", "fill": "#b45309"}))
+    for s in valid_series:
+        pts = sorted(s["points"], key=lambda item: item[0])
+        color = s["color"]
+        if len(pts) > 1:
+            path = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in pts)
+            parts.append(f'<polyline points="{path}" fill="none" stroke="{color}" stroke-width="2.2"/>')
+        for x, y in pts:
+            parts.append(f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="4.0" fill="#fff" stroke="{color}" stroke-width="2"/>')
+            val_label = f"{y:.2f}" if abs(y) < 10 else f"{y:.1f}"
+            parts.append(_svg_text(sx(x), sy(y) - 8, val_label, fill=color, **{"font-weight": "600"}))
+    parts.append(_svg_text(left + plot_w / 2, top + plot_h + 30, "并发", fill="#94a3b8"))
+    legend_x = left
+    legend_y = height - 8
+    for s in valid_series:
+        label = str(s.get("label", ""))
+        parts.append(f'<rect x="{legend_x}" y="{legend_y - 9}" width="9" height="9" rx="2" fill="{s["color"]}"/>')
+        parts.append(_svg_text(legend_x + 13, legend_y, label, **{"text-anchor": "start"}))
+        legend_x += 22 + len(label) * 9 + 14
+    parts.append(_svg_text(13, top + plot_h / 2, unit, fill="#94a3b8", transform=f"rotate(-90 13 {top + plot_h / 2})"))
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def svg_accuracy_bars(
     labels: Sequence[str],
-    run1: Sequence[float | None],
-    run2: Sequence[float | None],
+    series_list: Sequence[Sequence[float | None]],
     *,
     width: int = 760,
     height: int = 250,
@@ -299,12 +398,15 @@ def svg_accuracy_bars(
         return '<div class="empty">暂无精度数据</div>'
     left, right, top, bottom = 58, 22, 18, 46
     plot_w, plot_h = width - left - right, height - top - bottom
-    colors = ["#0071e3", "#ff9500"]
+    colors = ["#0071e3", "#ff9500", "#34c759", "#af52de", "#30b0c7"]
+    n_series = max(1, len(series_list))
     groups = len(labels)
     group_w = plot_w / max(1, groups)
-    bar_w = min(30, group_w * 0.26)
+    bar_w = min(28, (group_w * 0.72) / n_series)
+    gap = 4
+    total_w = n_series * bar_w + (n_series - 1) * gap
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="精度两次结果对比">',
+        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="精度各遍结果对比">',
         '<rect width="100%" height="100%" fill="#ffffff" rx="6"/>',
     ]
     for tick in range(5):
@@ -315,48 +417,125 @@ def svg_accuracy_bars(
     for index, label in enumerate(labels):
         center = left + group_w * (index + 0.5)
         parts.append(_svg_text(center, height - 20, label))
-        for series_index, series in enumerate((run1, run2)):
+        start_x = center - total_w / 2
+        for series_index, series in enumerate(series_list):
             value = series[index] if index < len(series) else None
             if value is None:
                 continue
             value = max(0.0, min(1.0, float(value)))
-            x = center - bar_w - 2 + series_index * (bar_w + 4)
+            x = start_x + series_index * (bar_w + gap)
             y = top + plot_h - value * plot_h
+            color = colors[series_index % len(colors)]
             parts.append(
-                f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w}" height="{top+plot_h-y:.1f}" '
-                f'rx="3" fill="{colors[series_index]}" opacity="0.88"/>'
+                f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{top+plot_h-y:.1f}" '
+                f'rx="3" fill="{color}" opacity="0.88"/>'
             )
-            parts.append(_svg_text(x + bar_w / 2, y - 5, f"{value*100:.1f}", fill=colors[series_index]))
+            parts.append(_svg_text(x + bar_w / 2, y - 5, f"{value*100:.1f}", fill=color))
     legend_y = height - 4
-    for index, name in enumerate(("第 1 遍", "第 2 遍")):
+    for index in range(n_series):
         x = left + index * 86
-        parts.append(f'<rect x="{x}" y="{legend_y-9}" width="9" height="9" rx="2" fill="{colors[index]}"/>')
-        parts.append(_svg_text(x + 13, legend_y, name, **{"text-anchor": "start"}))
+        color = colors[index % len(colors)]
+        parts.append(f'<rect x="{x}" y="{legend_y-9}" width="9" height="9" rx="2" fill="{color}"/>')
+        parts.append(_svg_text(x + 13, legend_y, f"第 {index + 1} 遍", **{"text-anchor": "start"}))
     parts.append("</svg>")
     return "".join(parts)
 
 
 # -------------------------------------------------------------------- sections
+def _cache_cell(metrics: dict[str, Any] | None, kind: str) -> str:
+    """格式化 HBM 或外部缓存命中率单元格（含 hit/query token 提示）。"""
+    if not isinstance(metrics, dict) or not metrics.get("available"):
+        return "—"
+    if kind == "hbm":
+        rate = metrics.get("hbm_hit_rate")
+        if rate is None:
+            return "—"
+        if metrics.get("rate_kind") == "gauge":
+            return f"{percent(rate)} <span class='small muted'>(gauge)</span>"
+        h, q = metrics.get("hbm_hits"), metrics.get("hbm_queries")
+        tip = f" title='HBM {int(h):,}/{int(q):,} tokens'" if (h is not None and q is not None) else ""
+        return f"<span{tip}>{percent(rate)}</span>"
+    if not metrics.get("external_available"):
+        return "—"
+    rate = metrics.get("external_hit_rate")
+    if rate is None:
+        return "—"
+    h, q = metrics.get("external_hits"), metrics.get("external_queries")
+    tip = f" title='外部缓存 {int(h):,}/{int(q):,} tokens'" if (h is not None and q is not None) else ""
+    return f"<span{tip}>{percent(rate)}</span>"
+
+
+def _cache_summary_text(metrics: dict[str, Any] | None) -> str:
+    if not isinstance(metrics, dict) or not metrics.get("available"):
+        return "—"
+    parts = []
+    if metrics.get("hbm_hit_rate") is not None:
+        suffix = " (gauge)" if metrics.get("rate_kind") == "gauge" else ""
+        parts.append(f"HBM {percent(metrics['hbm_hit_rate'])}{suffix}")
+    if metrics.get("external_available") and metrics.get("external_hit_rate") is not None:
+        parts.append(f"外部 {percent(metrics['external_hit_rate'])}")
+    if not parts:
+        return "—"
+    be = str(metrics.get("backend") or "")
+    return " / ".join(parts) + (f" ({be})" if be else "")
+
+
+def _cache_cards_html(metrics: dict[str, Any] | None) -> str:
+    """单项指标卡片组中追加的 HBM + 外部缓存命中率卡片（有数据时展示）。"""
+    if not isinstance(metrics, dict) or not metrics.get("available"):
+        return ""
+    be = esc(metrics.get("backend") or "metrics")
+    hbm_rate = percent(metrics.get("hbm_hit_rate"))
+    if metrics.get("rate_kind") == "gauge":
+        hbm_sub = f"{be} · gauge 瞬时值"
+    elif metrics.get("hbm_queries"):
+        hbm_sub = f"{be} · {_fmt_int(metrics.get('hbm_hits'))}/{_fmt_int(metrics.get('hbm_queries'))} tok"
+    else:
+        hbm_sub = be
+    cards = f'<div class="metric"><div class="k">HBM 缓存命中率</div><div class="v">{hbm_rate}</div><div class="s">{hbm_sub}</div></div>'
+    if metrics.get("external_available"):
+        ext_rate = percent(metrics.get("external_hit_rate"))
+        ext_sub = (
+            f"{be} · {_fmt_int(metrics.get('external_hits'))}/{_fmt_int(metrics.get('external_queries'))} tok"
+            if metrics.get("external_queries")
+            else f"{be} · 外部缓存"
+        )
+        cards += f'<div class="metric"><div class="k">外部缓存命中率</div><div class="v">{ext_rate}</div><div class="s">{ext_sub}</div></div>'
+    return cards
+
+
 def _overview(report: AcceptanceReport) -> str:
     items = []
+    has_any_cache = any(
+        isinstance((it.detail or {}).get("cache_metrics"), dict)
+        and (it.detail or {}).get("cache_metrics", {}).get("available")
+        for it in report.items.values()
+    )
     for key in ITEM_KEYS:
         item = report.items.get(key)
         if item:
+            cm = (item.detail or {}).get("cache_metrics")
+            cache_td = f"<td>{esc(_cache_summary_text(cm))}</td>" if has_any_cache else ""
             items.append(
                 "<tr>"
-                f"<td>{esc(item.meta.name)}</td>"
+                f"<td>{esc(ITEM_KEYS.index(key) + 1)}. {esc(item.meta.name)}</td>"
                 f"<td>{_status_pill(item.status)}</td>"
                 f"<td class='num'>{esc(human_duration(item.duration_s))}</td>"
+                f"{cache_td}"
                 f"<td>{esc(item.summary or item.error or '—')}</td>"
                 "</tr>"
             )
         else:
+            cache_td = "<td class='muted'>—</td>" if has_any_cache else ""
             items.append(
                 "<tr>"
                 f"<td>{esc(ITEM_KEYS.index(key) + 1)}. {esc(_item_name(key))}</td>"
                 "<td><span class='pill pending'>待执行</span></td>"
-                "<td class='num'>—</td><td class='muted'>尚未执行</td></tr>"
+                "<td class='num'>—</td>"
+                f"{cache_td}"
+                "<td class='muted'>尚未执行</td></tr>"
             )
+    cache_th = "<th style='width:20%'>缓存命中（HBM / 外部）</th>" if has_any_cache else ""
     endpoint = report.endpoint or {}
     mode_text = "实机验收" if report.mode == "live" else "模拟演示"
     scope = report.selected_keys()
@@ -380,7 +559,7 @@ def _overview(report: AcceptanceReport) -> str:
   </div>
   <div class="table-wrap">
   <table>
-    <thead><tr><th style="width:26%">测试项</th><th style="width:12%">状态</th><th class="num" style="width:13%">耗时</th><th>结论摘要</th></tr></thead>
+    <thead><tr><th style="width:22%">测试项</th><th style="width:11%">状态</th><th class="num" style="width:11%">耗时</th>{cache_th}<th>结论摘要</th></tr></thead>
     <tbody>{''.join(items)}</tbody>
   </table>
   </div>
@@ -446,6 +625,25 @@ def _artifact_link(report: AcceptanceReport, label: str, path: str) -> str:
     return esc(label)
 
 
+def _perf_commands_block(item: ItemResult | None) -> str:
+    if not item:
+        return ""
+    commands = ((item.detail or {}).get("config") or {}).get("commands") or []
+    if commands:
+        blocks = "".join(
+            f"<div class='small muted' style='margin-top:10px'>{esc(entry.get('label', ''))}</div>"
+            f"<pre class='code'>{esc(entry.get('command', ''))}</pre>"
+            for entry in commands
+        )
+        return (
+            '<details class="details"><summary>EvalScope 执行命令（逐组、逐并发点可原样复现）</summary>'
+            f'<div class="body">{blocks}'
+            '<p class="small muted">命令中的 API Key 已脱敏；原始输出目录见报告末尾“原始数据与复核”。</p>'
+            "</div></details>"
+        )
+    return _command_block(item)
+
+
 def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
     body = _empty_item(item)
     if item and item.detail and item.detail.get("points"):
@@ -454,50 +652,116 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         _thr = (_sla_cfg.get("thresholds") or {})
         ttft_target = _thr.get("avg_ttft_s")  # 秒
         tpot_target = _thr.get("avg_tpot_ms")  # 毫秒
-        rows = []
+        # 按压测组切分，避免多组同并发画成锯齿线且表格中清晰标注所属组别
+        grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
         for point in points:
-            rows.append(
-                "<tr>"
-                f"<td class='num'>{_fmt_int(point.get('concurrency'))}</td>"
-                f"<td class='num'>{_fmt_int(point.get('success_requests'))}/{_fmt_int(point.get('requests'))}</td>"
-                f"<td class='num'>{_fmt(point.get('throughput_tok_s'), 1)}</td>"
-                f"<td class='num'>{_fmt(point.get('ttft_avg_ms'), 1)}</td>"
-                f"<td class='num'>{_fmt(point.get('ttft_p90_ms'), 1)}</td>"
-                f"<td class='num'>{_fmt(point.get('ttft_p99_ms'), 1)}</td>"
-                f"<td class='num'>{_fmt(point.get('tpot_avg_ms'), 2)}</td>"
-                f"<td class='num'>{_fmt(point.get('tpot_p90_ms'), 2)}</td>"
-                f"<td class='num'>{_fmt(point.get('tpot_p99_ms'), 2)}</td>"
-                f"<td class='num'>{_fmt(point.get('latency_p90_s'), 2)}</td>"
-                f"<td class='num'>{percent(point.get('success_requests', 0) / point.get('requests', 1) if point.get('requests') else 1)}</td>"
-                "</tr>"
+            g_idx = int(point.get("group_index") or 1)
+            g_label = str(point.get("group_label") or "")
+            if not g_label:
+                inp_len = int(point.get("input_length") or 0)
+                g_label = (
+                    f"组{g_idx} · {inp_len // 1024}K"
+                    if inp_len >= 1024 and inp_len % 1024 == 0
+                    else (f"组{g_idx} · {inp_len}" if inp_len else f"组{g_idx}")
+                )
+            grouped.setdefault((g_idx, g_label), []).append(point)
+        multi_group = len(grouped) > 1
+        has_perf_cache = any(
+            isinstance(p.get("cache_metrics"), dict) and p["cache_metrics"].get("available")
+            for p in points
+        )
+        palette = ["#0071e3", "#af52de", "#34c759", "#ff9500", "#ff3b30"]
+        rows = []
+        for (_g_idx, g_label), g_points in grouped.items():
+            for point in g_points:
+                reqs = point.get("requests") or 0
+                sr = (point.get("success_requests", 0) / reqs) if reqs else 1.0
+                group_cell = f"<td>{esc(g_label)}</td>" if multi_group else ""
+                cm = point.get("cache_metrics")
+                cache_cells = (
+                    f"<td class='num'>{_cache_cell(cm, 'hbm')}</td>"
+                    f"<td class='num'>{_cache_cell(cm, 'external')}</td>"
+                    if has_perf_cache
+                    else ""
+                )
+                rows.append(
+                    "<tr>"
+                    f"{group_cell}"
+                    f"<td class='num'>{_fmt_int(point.get('concurrency'))}</td>"
+                    f"<td class='num'>{_fmt_int(point.get('success_requests'))}/{_fmt_int(point.get('requests'))}</td>"
+                    f"<td class='num'>{_fmt(point.get('throughput_tok_s'), 1)}</td>"
+                    f"<td class='num'>{_fmt(point.get('ttft_avg_ms'), 1)}</td>"
+                    f"<td class='num'>{_fmt(point.get('ttft_p90_ms'), 1)}</td>"
+                    f"<td class='num'>{_fmt(point.get('ttft_p99_ms'), 1)}</td>"
+                    f"<td class='num'>{_fmt(point.get('tpot_avg_ms'), 2)}</td>"
+                    f"<td class='num'>{_fmt(point.get('tpot_p90_ms'), 2)}</td>"
+                    f"<td class='num'>{_fmt(point.get('tpot_p99_ms'), 2)}</td>"
+                    f"<td class='num'>{_fmt(point.get('latency_p90_s'), 2)}</td>"
+                    f"<td class='num'>{percent(sr)}</td>"
+                    f"{cache_cells}"
+                    "</tr>"
+                )
+
+        def _chart_for(value_fn, *, title: str, unit: str, color: str, threshold: float | None = None, threshold_label: str = "") -> str:
+            if multi_group:
+                series = []
+                for idx, ((_g_idx, g_label), g_points) in enumerate(grouped.items()):
+                    pts = [
+                        (float(p.get("concurrency")), float(value_fn(p)))
+                        for p in g_points
+                        if p.get("concurrency") is not None and value_fn(p) is not None
+                    ]
+                    series.append({"label": g_label, "color": palette[idx % len(palette)], "points": pts})
+                return svg_multi_line_chart(
+                    series,
+                    title=title,
+                    unit=unit,
+                    threshold=threshold,
+                    threshold_label=threshold_label,
+                )
+            return svg_line_chart(
+                points,
+                value_fn,
+                title=title,
+                unit=unit,
+                threshold=threshold,
+                threshold_label=threshold_label,
+                color=color,
             )
+
+        ttft_thr_val = float(ttft_target) if ttft_target else None
+        tpot_thr_val = float(tpot_target) if tpot_target else None
         charts = (
             '<div class="charts-2">'
-            f'<div class="chart"><h3>TTFT.P90（秒）</h3><p>首字延迟 P90 随并发变化；虚线为 SLA 的 TTFT avg 目标（如配置）</p>'
-            f'{svg_line_chart(points, lambda p: (p.get("ttft_p90_ms") or 0) / 1000, title="TTFT.P90", unit="秒", threshold=(ttft_target / 1000 if ttft_target else None), threshold_label=f"目标 {ttft_target/1000:.1f}s" if ttft_target else "", color="#0071e3")}</div>'
-            f'<div class="chart"><h3>TPOT.P90（毫秒）</h3><p>逐字延迟 P90 随并发变化；虚线为 SLA 的 TPOT avg 目标（如配置）</p>'
-            f'{svg_line_chart(points, lambda p: p.get("tpot_p90_ms"), title="TPOT.P90", unit="毫秒", threshold=tpot_target, threshold_label=f"目标 {tpot_target:.0f}ms" if tpot_target else "", color="#ff9500")}</div>'
+            f'<div class="chart"><h3>TTFT avg（秒）</h3><p>首字延迟均值随并发变化；虚线为 SLA 的 TTFT avg 目标（如配置）</p>'
+            f'{_chart_for(lambda p: (p.get("ttft_avg_ms") or 0) / 1000, title="TTFT avg", unit="秒", threshold=ttft_thr_val, threshold_label=f"目标 {ttft_thr_val:g}s" if ttft_thr_val else "", color="#0071e3")}</div>'
+            f'<div class="chart"><h3>TPOT avg（毫秒）</h3><p>逐字延迟均值随并发变化；虚线为 SLA 的 TPOT avg 目标（如配置）</p>'
+            f'{_chart_for(lambda p: p.get("tpot_avg_ms"), title="TPOT avg", unit="毫秒", threshold=tpot_thr_val, threshold_label=f"目标 {tpot_thr_val:g}ms" if tpot_thr_val else "", color="#ff9500")}</div>'
             "</div>"
             f'<div class="chart"><h3>输出吞吐（tok/s）</h3><p>不同并发下的稳态输出吞吐</p>'
-            f'{svg_line_chart(points, lambda p: p.get("throughput_tok_s"), title="输出吞吐", unit="tok/s", color="#7c3aed")}</div>'
+            f'{_chart_for(lambda p: p.get("throughput_tok_s"), title="输出吞吐", unit="tok/s", color="#7c3aed")}</div>'
         )
+        group_th = "<th>组别 / 口径</th>" if multi_group else ""
+        cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_perf_cache else ""
+        perf_cache_cards = _cache_cards_html(item.detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
-          <div class="metric"><div class="k">验收并发点</div><div class="v">{_fmt_int(max(p.get('concurrency', 0) for p in points))}</div><div class="s">并发数</div></div>
-          <div class="metric"><div class="k">输出吞吐</div><div class="v">{_fmt(max(p.get('throughput_tok_s', 0) for p in points), 0)}</div><div class="s">tok/s</div></div>
-          <div class="metric"><div class="k">TTFT.P90</div><div class="v">{_fmt(max(p.get('ttft_p90_ms', 0) for p in points) / 1000, 2)}</div><div class="s">秒</div></div>
-          <div class="metric"><div class="k">TPOT.P90</div><div class="v">{_fmt(max(p.get('tpot_p90_ms', 0) for p in points), 1)}</div><div class="s">毫秒</div></div>
+          <div class="metric"><div class="k">最高并发</div><div class="v">{_fmt_int(max(p.get('concurrency', 0) for p in points))}</div><div class="s">{'共 ' + str(len(grouped)) + ' 组压测口径' if multi_group else '并发数'}</div></div>
+          <div class="metric"><div class="k">峰值输出吞吐</div><div class="v">{_fmt(max(p.get('throughput_tok_s', 0) for p in points), 0)}</div><div class="s">tok/s</div></div>
+          <div class="metric"><div class="k">TTFT avg / P99（最大）</div><div class="v">{_fmt(max(p.get('ttft_avg_ms', 0) for p in points) / 1000, 2)} / {_fmt(max(p.get('ttft_p99_ms', 0) for p in points) / 1000, 2)}</div><div class="s">秒</div></div>
+          <div class="metric"><div class="k">TPOT avg / P99（最大）</div><div class="v">{_fmt(max(p.get('tpot_avg_ms', 0) for p in points), 1)} / {_fmt(max(p.get('tpot_p99_ms', 0) for p in points), 1)}</div><div class="s">毫秒</div></div>
+          {perf_cache_cards}
         </div>
         <div class="table-wrap">
         <table>
-          <thead><tr><th class="num">并发</th><th class="num">成功/请求</th><th class="num">吞吐 tok/s</th>
+          <thead><tr>{group_th}<th class="num">并发</th><th class="num">成功/请求</th><th class="num">吞吐 tok/s</th>
           <th class="num">TTFT 均值</th><th class="num">TTFT P90</th><th class="num">TTFT P99</th>
           <th class="num">TPOT 均值</th><th class="num">TPOT P90</th><th class="num">TPOT P99</th>
-          <th class="num">总延迟 P90(s)</th><th class="num">成功率</th></tr></thead>
+          <th class="num">总延迟 P90(s)</th><th class="num">成功率</th>{cache_ths}</tr></thead>
           <tbody>{''.join(rows)}</tbody>
         </table></div>
         {charts}
-        {_command_block(item)}
+        {_perf_commands_block(item)}
         """
     return f"""
 <section class="section" id="perf">
@@ -506,6 +770,23 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
   {body}
 </section>
 """
+
+
+def _multiturn_commands_block(item: ItemResult | None) -> str:
+    if not item:
+        return ""
+    commands = (item.detail or {}).get("commands") or []
+    if commands:
+        blocks = "".join(
+            f"<div class='small muted' style='margin-top:10px'>{esc(entry.get('label', ''))}</div>"
+            f"<pre class='code'>{esc(entry.get('command', ''))}</pre>"
+            for entry in commands
+        )
+        return (
+            '<details class="details"><summary>EvalScope 执行命令（逐场景可原样复现）</summary>'
+            f'<div class="body">{blocks}<p class="small muted">API Key 已脱敏。</p></div></details>'
+        )
+    return _command_block(item)
 
 
 def _multiturn_section(report: AcceptanceReport, item: ItemResult | None) -> str:
@@ -517,21 +798,71 @@ def _multiturn_section(report: AcceptanceReport, item: ItemResult | None) -> str
             if detail.get("load_total_conversations")
             else 0
         )
+        scenarios_list = detail.get("scenarios") or []
+        label_text = detail.get("label") or ("、".join(str(s.get("label", s.get("key", ""))) for s in scenarios_list) if scenarios_list else "—")
+        scenario_sub = detail.get("scenario") or (", ".join(str(s.get("key", "")) for s in scenarios_list))
+        parallel_val = detail.get("parallel") or (
+            (scenarios_list[0].get("detail") or {}).get("parallel", 0) if scenarios_list else 0
+        )
+        breakdown_html = ""
+        if scenarios_list:
+            has_sc_cache = any(
+                isinstance((sc.get("detail") or {}).get("cache_metrics"), dict)
+                and (sc.get("detail") or {}).get("cache_metrics", {}).get("available")
+                for sc in scenarios_list
+            )
+            sc_rows = []
+            for sc in scenarios_list:
+                sd = sc.get("detail") or {}
+                s_tot = sd.get("load_total_conversations", 0) or 0
+                s_ok = sd.get("load_success_conversations", 0) or 0
+                s_comp = (s_ok / s_tot) if s_tot else 0.0
+                sc_cm = sd.get("cache_metrics")
+                sc_cache_tds = (
+                    f"<td class='num'>{_cache_cell(sc_cm, 'hbm')}</td>"
+                    f"<td class='num'>{_cache_cell(sc_cm, 'external')}</td>"
+                    if has_sc_cache
+                    else ""
+                )
+                sc_rows.append(
+                    "<tr>"
+                    f"<td><strong>{esc(sc.get('label', sc.get('key', '')))}</strong><div class='small muted'>{esc(sc.get('key', ''))}</div></td>"
+                    f"<td>{_status_pill(sc.get('status', 'pending'))}</td>"
+                    f"<td class='num'>{esc(s_ok)}/{esc(s_tot)} ({percent(s_comp)})</td>"
+                    f"<td class='num'>{_fmt_int(sd.get('total_turns'))}</td>"
+                    f"<td class='num'>{_fmt((sd.get('avg_latency_ms') or 0) / 1000, 2)} s</td>"
+                    f"<td class='num'>{percent(sd.get('cache_hit_rate'))}</td>"
+                    f"{sc_cache_tds}"
+                    f"<td>{esc(sc.get('summary') or '—')}</td>"
+                    "</tr>"
+                )
+            sc_cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_sc_cache else ""
+            breakdown_html = (
+                '<div class="table-wrap"><table>'
+                '<thead><tr><th>场景</th><th>状态</th><th class="num">完成会话</th>'
+                f'<th class="num">总轮次</th><th class="num">平均延迟</th><th class="num">EvalScope 缓存</th>{sc_cache_ths}<th>摘要</th></tr></thead>'
+                f"<tbody>{''.join(sc_rows)}</tbody></table></div>"
+            )
+        note_text = detail.get("note") or ""
+        note_html = f'<div class="callout info">{esc(note_text)}</div>' if note_text else ""
+        mt_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
-          <div class="metric"><div class="k">场景</div><div class="v" style="font-size:20px">{esc(detail.get('label', '—'))}</div><div class="s">{esc(detail.get('scenario', ''))}</div></div>
+          <div class="metric"><div class="k">场景</div><div class="v" style="font-size:18px">{esc(label_text)}</div><div class="s">{esc(scenario_sub)}</div></div>
           <div class="metric"><div class="k">会话完成率</div><div class="v">{percent(completion)}</div><div class="s">{esc(detail.get('load_success_conversations', 0))}/{esc(detail.get('load_total_conversations', 0))} 组</div></div>
-          <div class="metric"><div class="k">总轮次</div><div class="v">{_fmt_int(detail.get('total_turns'))}</div><div class="s">{esc(detail.get('parallel', 0))} 并发</div></div>
+          <div class="metric"><div class="k">总轮次</div><div class="v">{_fmt_int(detail.get('total_turns'))}</div><div class="s">{esc(parallel_val)} 并发</div></div>
           <div class="metric"><div class="k">平均请求延迟</div><div class="v">{_fmt((detail.get('avg_latency_ms') or 0) / 1000, 2)}</div><div class="s">秒</div></div>
           <div class="metric"><div class="k">缓存命中</div><div class="v">{percent(detail.get('cache_hit_rate'))}</div><div class="s">历史 token 占比</div></div>
+          {mt_cache_cards}
         </div>
-        <div class="callout info">{esc(detail.get('note') or '')}</div>
-        {_command_block(item)}
+        {breakdown_html}
+        {note_html}
+        {_multiturn_commands_block(item)}
         """
     return f"""
 <section class="section" id="multiturn">
   <h2><span class="num">03</span>多轮对话 <span class="small muted" style="font-weight:400">EvalScope multi-turn</span></h2>
-  <p class="lead">由 EvalScope <code>perf --multi-turn</code> 直接执行“对话 / 代码 / 办公”预设，统计上下文增长下的会话完成率、延迟与缓存命中。</p>
+  <p class="lead">由 EvalScope <code>perf --multi-turn</code> 执行内置/预构建多轮场景（ShareGPT / SWE-smith / Trie 轨迹等），统计上下文增长下的会话完成率、延迟与缓存命中。</p>
   {body}
 </section>
 """
@@ -566,7 +897,7 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         probes = detail.get("probes") or []
         strategy = detail.get("strategy", "native")
         target_point = next((p for p in probes if p.get("concurrency") == target.get("concurrency")), None)
-        if target_point is None and strategy == "auto_tune" and detail.get("recommended_concurrency") == target.get("concurrency"):
+        if target_point is None and strategy in {"auto_tune", "native"} and detail.get("recommended_concurrency") == target.get("concurrency"):
             target_point = detail.get("best")
         if detail.get("target_met"):
             status, cls, color = "达标", "good", "#15803d"
@@ -605,8 +936,8 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             gap_html = f'<div class="callout bad"><strong>差距：</strong>{esc("；".join(detail["gaps"]))}</div>'
         probe_rows = []
         for point in probes:
-            ok = all(
-                (point.get(field) or 0) / scale <= thresholds.get(key)
+            ok = bool(active) and all(
+                (point.get(field) is not None and float(point.get(field)) > 0 and float(point.get(field)) / scale <= thresholds.get(key))
                 for key, _label, field, scale, _unit in active
                 if thresholds.get(key)
             )
@@ -625,20 +956,22 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         charts = ""
         if probes and active:
             cells = ""
-            for (key, label, field, scale, unit), color in zip(
+            for (key, label, field, scale, unit), chart_color in zip(
                 active, ["#0071e3", "#ff9500", "#af52de", "#30b0c7"], strict=False
             ):
                 cells += (
                     f'<div class="chart"><h3>{label}（{unit}）</h3>'
-                    f'{svg_line_chart(probes, lambda p, f=field, s=scale: (p.get(f) or 0)/s, title=label, unit=unit, threshold=(thresholds.get(key) or 0), threshold_label="目标", color=color)}</div>'
+                    f'{svg_line_chart(probes, lambda p, f=field, s=scale: (p.get(f) or 0)/s, title=label, unit=unit, threshold=(thresholds.get(key) or 0), threshold_label="目标", color=chart_color)}</div>'
                 )
             charts = '<div class="charts-2">' + cells + "</div>"
         recommended = detail.get("recommended_concurrency")
+        sla_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">结论</div><div class="v" style="font-size:21px;color:{color}">{esc(status)}</div><div class="s">{'目标并发下满足' if detail.get('target_met') else '目标并发下未满足'}</div></div>
           <div class="metric"><div class="k">目标并发</div><div class="v">{_fmt_int(target.get('concurrency'))}</div><div class="s">{esc(target.get('input_length'))} 输入 · {esc(target.get('output_tokens'))} 输出</div></div>
           <div class="metric"><div class="k">建议并发</div><div class="v">{_fmt_int(recommended)}</div><div class="s">EvalScope 原生搜索结果</div></div>
+          {sla_cache_cards}
         </div>
         <div class="table-wrap">
         <table><thead><tr><th>指标</th><th class="num">目标（≤）</th><th class="num">实测（{_fmt_int(target.get('concurrency'))} 并发）</th><th>判定</th></tr></thead>
@@ -662,62 +995,133 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
 
 def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
     body = _empty_item(item)
+    runs_per_dataset = 2
     if item and item.detail and item.detail.get("datasets"):
         datasets = item.detail["datasets"]
+        runs_per_dataset = max(
+            int(item.detail.get("runs_per_dataset") or 2),
+            max((len(d.get("runs") or []) for d in datasets), default=1),
+        )
         rows = []
         for dataset in datasets:
             runs = dataset.get("runs") or []
             run_cells = []
-            for index in range(2):
+            for index in range(runs_per_dataset):
                 run = runs[index] if index < len(runs) else None
                 if run is None:
                     run_cells.append("<td class='num'>—</td>")
                 elif run.get("score") is None:
-                    run_cells.append("<td class='num' title='执行失败'>—</td>")
+                    err_tip = esc(run.get("error") or "执行失败")
+                    run_cells.append(f"<td class='num' title='{err_tip}'>失败</td>")
                 else:
                     run_cells.append(f"<td class='num'>{_fmt(run.get('score') * 100, 2)}%</td>")
+            mean = dataset.get("mean")
+            std = dataset.get("std")
             delta = dataset.get("delta")
             stable = dataset.get("stable")
-            verdict = (
-                '<span class="pill passed">稳定</span>'
-                if stable
-                else '<span class="pill warning">超差</span>'
-            )
+            any_failed = (not runs) or any(r.get("score") is None for r in runs)
+            if any_failed:
+                verdict = '<span class="pill failed">失败</span>'
+            elif runs_per_dataset < 2:
+                verdict = '<span class="pill warning">单轮</span>'
+            elif stable:
+                verdict = '<span class="pill passed">稳定</span>'
+            else:
+                verdict = '<span class="pill warning">超差</span>'
+            mean_cell = f"{_fmt(mean * 100, 2)}%" if mean is not None else "—"
+            std_cell = _fmt(std * 100, 2) if std is not None else "—"
+            delta_cell = f"{_fmt(delta * 100, 2)} pp" if delta is not None else "—"
             rows.append(
                 "<tr>"
                 f"<td><strong>{esc(dataset.get('label'))}</strong><div class='small muted'>{esc(dataset.get('dataset'))}"
                 f"{(' · ' + esc(dataset.get('subset'))) if dataset.get('subset') else ''}</div></td>"
                 f"{''.join(run_cells)}"
-                f"<td class='num'>{_fmt((dataset.get('mean') or 0) * 100, 2)}%</td>"
-                f"<td class='num'>{_fmt((dataset.get('std') or 0) * 100, 2)}</td>"
-                f"<td class='num'>{_fmt((delta or 0) * 100, 2)} pp</td>"
+                f"<td class='num'>{mean_cell}</td>"
+                f"<td class='num'>{std_cell}</td>"
+                f"<td class='num'>{delta_cell}</td>"
                 f"<td>{verdict}</td>"
                 "</tr>"
             )
         labels = [str(dataset.get("label")) for dataset in datasets]
-        run1 = [((dataset.get("runs") or [{}])[0].get("score") if dataset.get("runs") else None) for dataset in datasets]
-        run2 = [
-            ((dataset.get("runs") or [None, None])[1].get("score") if len(dataset.get("runs") or []) > 1 else None)
-            for dataset in datasets
+        series_list = [
+            [
+                ((dataset.get("runs") or [])[r_idx].get("score") if r_idx < len(dataset.get("runs") or []) else None)
+                for dataset in datasets
+            ]
+            for r_idx in range(runs_per_dataset)
         ]
+        run_headers = "".join(f"<th class='num'>第 {i + 1} 遍</th>" for i in range(runs_per_dataset))
+        ds_summary = " / ".join(labels[:6]) + (" …" if len(labels) > 6 else "")
+        valid_deltas = [d.get("delta") for d in datasets if d.get("delta") is not None]
+        max_delta_text = _fmt(max(valid_deltas) * 100, 2) if valid_deltas else "—"
+        # 逐轮 × 逐数据集缓存命中率明细表（验证第 2 轮 KVCache / 外部缓存命中提升）
+        acc_cache_rows = []
+        for dataset in datasets:
+            for run in (dataset.get("runs") or []):
+                cm = run.get("cache_metrics")
+                if not isinstance(cm, dict) or not cm.get("available"):
+                    continue
+                h_detail = (
+                    "gauge"
+                    if cm.get("rate_kind") == "gauge"
+                    else f"{_fmt_int(cm.get('hbm_hits'))}/{_fmt_int(cm.get('hbm_queries'))}"
+                )
+                e_detail = (
+                    f"{_fmt_int(cm.get('external_hits'))}/{_fmt_int(cm.get('external_queries'))}"
+                    if cm.get("external_available")
+                    else "—"
+                )
+                acc_cache_rows.append(
+                    "<tr>"
+                    f"<td><strong>{esc(dataset.get('label'))}</strong> <span class='small muted'>第 {esc(run.get('index'))} 遍</span></td>"
+                    f"<td>{esc(cm.get('backend') or '—')}</td>"
+                    f"<td class='num'>{_cache_cell(cm, 'hbm')}</td>"
+                    f"<td class='num'>{h_detail}</td>"
+                    f"<td class='num'>{_cache_cell(cm, 'external')}</td>"
+                    f"<td class='num'>{e_detail}</td>"
+                    "</tr>"
+                )
+        acc_cache_table = (
+            '<h3 style="font-size:15px;margin:18px 0 4px">逐轮 / 逐数据集缓存命中率（HBM 与外部缓存）</h3>'
+            '<p class="small muted" style="margin:0 0 6px">每个数据集每遍执行前后分别抓取推理服务 <code>/metrics</code> 计算增量差分；对比第 1 遍与第 2 遍可直观核验 KV Cache 复用效果。</p>'
+            '<div class="table-wrap"><table>'
+            '<thead><tr><th>数据集 · 轮次</th><th>后端</th><th class="num">HBM 命中率</th><th class="num">HBM (hit/query)</th>'
+            '<th class="num">外部缓存命中率</th><th class="num">外部缓存 (hit/query)</th></tr></thead>'
+            f"<tbody>{''.join(acc_cache_rows)}</tbody></table></div>"
+            if acc_cache_rows
+            else ""
+        )
+        acc_cache_cards = _cache_cards_html(item.detail.get("cache_metrics"))
+        has_acc_failures = any(
+            any(r.get("score") is None for r in (ds.get("runs") or []))
+            for ds in datasets
+        )
+        if has_acc_failures:
+            cons_label, cons_color = "部分失败", "#c21b17"
+        elif item.detail.get("all_stable"):
+            cons_label, cons_color = "稳定", "#15803d"
+        else:
+            cons_label, cons_color = "需关注", "#b45309"
         body = f"""
         <div class="grid">
-          <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">GPQA / GSM8K / LongBench / 工具调用</div></div>
-          <div class="metric"><div class="k">执行遍数</div><div class="v">{esc(item.detail.get('runs_per_dataset', 2))}</div><div class="s">每项独立执行</div></div>
-          <div class="metric"><div class="k">一致性</div><div class="v" style="font-size:20px;color:{'#15803d' if item.detail.get('all_stable') else '#b45309'}">{'稳定' if item.detail.get('all_stable') else '需关注'}</div><div class="s">阈值 {_fmt((item.detail.get('stability_threshold') or 0)*100, 1)} pp</div></div>
-          <div class="metric"><div class="k">最大偏差</div><div class="v">{_fmt(max(((d.get('delta') or 0) for d in datasets), default=0)*100, 2)}</div><div class="s">百分点</div></div>
+          <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">{esc(ds_summary)}</div></div>
+          <div class="metric"><div class="k">执行遍数</div><div class="v">{esc(runs_per_dataset)}</div><div class="s">每项独立执行</div></div>
+          <div class="metric"><div class="k">一致性</div><div class="v" style="font-size:20px;color:{cons_color}">{cons_label}</div><div class="s">阈值 {_fmt((item.detail.get('stability_threshold') or 0)*100, 1)} pp</div></div>
+          <div class="metric"><div class="k">最大偏差</div><div class="v">{max_delta_text}</div><div class="s">百分点</div></div>
+          {acc_cache_cards}
         </div>
         <div class="table-wrap">
-        <table><thead><tr><th>数据集</th><th class="num">第 1 遍</th><th class="num">第 2 遍</th><th class="num">均值</th><th class="num">标准差</th><th class="num">偏差</th><th>判定</th></tr></thead>
+        <table><thead><tr><th>数据集</th>{run_headers}<th class="num">均值</th><th class="num">标准差</th><th class="num">偏差</th><th>判定</th></tr></thead>
         <tbody>{''.join(rows)}</tbody></table></div>
-        <div class="chart"><h3>两次结果对比</h3><p>重点观察同一数据集两遍得分的差异，以验证 KVCache 落盘/读取一致性。</p>{svg_accuracy_bars(labels, run1, run2)}</div>
+        {acc_cache_table}
+        <div class="chart"><h3>各遍结果对比</h3><p>重点观察同一数据集多遍得分的差异，以验证 KVCache 落盘/读取一致性。</p>{svg_accuracy_bars(labels, series_list)}</div>
         <div class="callout info">{esc(item.detail.get('note') or '')}</div>
         {_accuracy_commands(item)}
         """
     return f"""
 <section class="section" id="accuracy">
-  <h2><span class="num">05</span>精度测试 <span class="small muted" style="font-weight:400">每项两遍</span></h2>
-  <p class="lead">GPQA、GSM8K、LongBench-v2（short）、General-FC（工具调用）各执行两遍；两遍差异用于核验 KVCache 落盘一致性。</p>
+  <h2><span class="num">05</span>精度测试 <span class="small muted" style="font-weight:400">每项 {esc(runs_per_dataset)} 遍</span></h2>
+  <p class="lead">对所选精度数据集逐项执行并核验多遍得分一致性，以验证 KVCache 落盘与读取未引入精度退化。</p>
   {body}
 </section>
 """
@@ -832,12 +1236,20 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
     if item and item.detail:
         detail = item.detail
         degraded = detail.get("degraded")
-        degraded_html = (
-            '<div class="callout"><strong>降级执行：</strong>被测服务可用上下文小于 256K，'
-            "已使用 EvalScope AgentX smoke 模式；smoke 指标不可与标准 256K 结果直接比较。</div>"
-            if degraded
-            else '<div class="callout good">按标准 256K 上下文执行，未触发降级。</div>'
-        )
+        degraded_reason = str(detail.get("degraded_reason") or "")
+        req_k = _fmt_int((detail.get("context_required") or 262144) / 1024)
+        if degraded and degraded_reason == "force_smoke":
+            degraded_html = (
+                '<div class="callout"><strong>降级执行（强制 smoke）：</strong>已手动勾选强制降级 smoke 模式，'
+                "仅用于流程冒烟验证；smoke 指标不可与标准 256K 结果直接比较。</div>"
+            )
+        elif degraded:
+            degraded_html = (
+                f'<div class="callout"><strong>降级执行：</strong>被测服务可用上下文小于目标 {req_k}K，'
+                "已使用 EvalScope AgentX smoke 模式；smoke 指标不可与标准 256K 结果直接比较。</div>"
+            )
+        else:
+            degraded_html = f'<div class="callout good">按标准 {req_k}K 上下文执行，未触发降级。</div>'
         notes = detail.get("notes") or []
         notes_html = "".join(f"<li>{esc(note)}</li>" for note in notes)
         valid = detail.get("submission_valid")
@@ -874,6 +1286,7 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             f'<div class="small muted" style="margin:8px 0 2px">运行信息：{" · ".join(meta_items)}</div>'
             if meta_items else ""
         )
+        agent_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">服务级成功率</div><div class="v">{percent(detail.get('completion_rate'))}</div><div class="s">AgentX 请求成功率</div></div>
@@ -881,13 +1294,14 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
           <div class="metric"><div class="k">会话数</div><div class="v">{_fmt_int(detail.get('sessions'))}</div><div class="s">{_fmt_int(detail.get('requests'))} 次请求</div></div>
           <div class="metric"><div class="k">可用上下文</div><div class="v" style="font-size:18px">{esc(context_text)}</div><div class="s">目标 {_fmt_int((detail.get('context_required') or 0)/1024)}K</div></div>
           <div class="metric"><div class="k">提交有效性</div><div class="v" style="font-size:19px">{esc(valid_text)}</div><div class="s">EvalScope submission_valid</div></div>
+          {agent_cache_cards}
         </div>
         {degraded_html}
         {meta_html}
         {_agent_metrics_html(detail)}
         {_agent_errors_html(detail)}
         <div class="callout info"><strong>口径说明：</strong>EvalScope AgentX 是 256K 长会话的服务级压测，不是模型任务质量评测。本工具不自行计算任务完成率、平均步数或工具调用成功率；如需这些指标，请使用独立的 Agent 评测任务集。</div>
-        <div class="details"><summary>执行说明与原始口径</summary><div class="body"><ul>{notes_html or '<li>无</li>'}</ul></div></details>
+        <details class="details"><summary>执行说明与原始口径</summary><div class="body"><ul>{notes_html or '<li>无</li>'}</ul></div></details>
         {_command_block(item)}
         """
     return f"""
@@ -905,22 +1319,33 @@ def _criteria_section(report: AcceptanceReport) -> str:
     accuracy = config.get("accuracy", {}) or {}
     agent = config.get("agent", {}) or {}
     perf = config.get("perf", {}) or {}
-    parallel = perf.get("parallel") or [20]
-    perf_text = (
-        f"{_fmt_int(perf.get('max_prompt_length') or 65536)} 上下文 / "
-        f"{esc(','.join(str(item) for item in parallel))} 并发 / "
-        f"{_fmt_int(perf.get('number') or 200)} 请求"
-    )
+    groups = perf.get("groups") or []
+    if groups:
+        parts = []
+        for idx, g in enumerate(groups, 1):
+            p_list = g.get("parallel") or []
+            p_str = "/".join(str(x) for x in p_list) if isinstance(p_list, list) else str(p_list)
+            inp = int(g.get("input") or 0)
+            inp_tag = f"{inp // 1024}K" if inp >= 1024 and inp % 1024 == 0 else str(inp)
+            parts.append(f"组{idx}: {inp_tag}→{g.get('output', 512)} / 并发 {p_str} / {g.get('number', 64)} 请求")
+        perf_text = esc("；".join(parts))
+    else:
+        parallel = perf.get("parallel") or [8]
+        perf_text = (
+            f"{_fmt_int(perf.get('max_prompt_length') or 65536)} 上下文 / "
+            f"{esc(','.join(str(item) for item in parallel))} 并发 / "
+            f"{_fmt_int(perf.get('number') or 64)} 请求"
+        )
     return f"""
 <section class="section" id="criteria">
   <h2><span class="num">07</span>验收口径</h2>
-  <p class="lead">本次执行采用的默认预设；所有参数均外置于 config.yaml，可在现场按合同口径调整。</p>
+  <p class="lead">本次执行采用的实际参数口径；所有参数均外置于 config.yaml，可在现场按合同口径调整。</p>
   <div class="grid">
-    <div class="kv"><div class="k">性能默认</div><div class="v">{perf_text}</div></div>
+    <div class="kv"><div class="k">性能口径</div><div class="v">{perf_text}</div></div>
     <div class="kv"><div class="k">SLA 目标</div><div class="v">{_sla_target_text({"thresholds": sla.get("thresholds")})}</div></div>
-    <div class="kv"><div class="k">SLA 口径</div><div class="v">{_fmt_int(sla.get("auto_tune", {}).get("upper") or sla.get("target", {}).get("concurrency") or 256)} 并发上限 · {_fmt_int(sla.get("input_length") or 65536)} 输入 · {_fmt_int(sla.get("output_tokens") or 512)} 输出</div></div>
-    <div class="kv"><div class="k">SLA 模式</div><div class="v">'EvalScope 原生 auto_tune（avg / P99 口径）'</div></div>
-    <div class="kv"><div class="k">精度</div><div class="v">每项 {esc(accuracy.get('runs', 2))} 遍 · 稳定性阈值 {_fmt((accuracy.get('stability_threshold') or 0.01)*100, 1)}pp</div></div>
+    <div class="kv"><div class="k">SLA 口径</div><div class="v">{_fmt_int(sla.get("target", {}).get("concurrency") or sla.get("auto_tune", {}).get("upper") or 256)} 目标并发（上限 {_fmt_int(sla.get("auto_tune", {}).get("upper") or 256)}） · {_fmt_int(sla.get("input_length") or 65536)} 输入 · {_fmt_int(sla.get("output_tokens") or 512)} 输出</div></div>
+    <div class="kv"><div class="k">SLA 模式</div><div class="v">EvalScope 原生 auto_tune（avg / P99 口径）</div></div>
+    <div class="kv"><div class="k">精度</div><div class="v">每项 {esc(accuracy.get('runs', 2))} 遍 · 并发 {esc(accuracy.get('eval_batch_size', 16))} · 稳定性阈值 {_fmt((accuracy.get('stability_threshold') or 0.01)*100, 1)}pp</div></div>
     <div class="kv"><div class="k">Agent</div><div class="v">{_fmt_int((agent.get('context_required') or 262144)/1024)}K · 服务级成功率阈值 {percent(agent.get('success_threshold'))} · {esc(agent.get('duration_s', 900))}s</div></div>
     <div class="kv"><div class="k">报告模式</div><div class="v">{'实机' if report.mode == 'live' else '模拟（不作验收依据）'}</div></div>
   </div>
@@ -977,11 +1402,25 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
     report_cfg = (report.config_snapshot or {}).get("report", {}) or {}
     company = str(report_cfg.get("company", "") or "").strip()
     operator = str(report_cfg.get("operator", "") or "").strip()
+    env_cfg = report_cfg.get("environment") or {}
+    hardware = str(env_cfg.get("hardware", "") or "").strip()
+    inf_engine = str(env_cfg.get("inference_engine", "") or "").strip()
+    ucm_version = str(env_cfg.get("ucm_version", "") or "").strip()
+    env_notes = str(env_cfg.get("notes", "") or "").strip()
+    footer_text = str(report_cfg.get("footer", "") or "").strip()
     customer_meta = ""
     if company:
         customer_meta += f"<span>客户/公司 <b>{esc(company)}</b></span>"
     if operator:
         customer_meta += f"<span>测试执行人 <b>{esc(operator)}</b></span>"
+    if hardware:
+        customer_meta += f"<span>硬件/卡型 <b>{esc(hardware)}</b></span>"
+    if inf_engine:
+        customer_meta += f"<span>推理框架 <b>{esc(inf_engine)}</b></span>"
+    if ucm_version:
+        customer_meta += f"<span>UCM 版本 <b>{esc(ucm_version)}</b></span>"
+    if env_notes:
+        customer_meta += f"<span>环境备注 <b>{esc(env_notes)}</b></span>"
     sections = [
         _overview(report),
         _perf_section(report, report.items.get("perf")),
@@ -1034,7 +1473,7 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
 </main>
 <footer>
   <p>{esc(report.title)} · 版本 {esc(report.version)} · 任务 {esc(report.run_id)}</p>
-  <p>本报告为离线自包含 HTML，可直接归档。若需 PDF，请使用浏览器打印功能，或在安装 WeasyPrint/Chromium 后使用工具的导出功能。</p>
+  <p>{esc(footer_text or '本报告为离线自包含 HTML，可直接归档。若需 PDF，请使用浏览器打印功能，或在安装 WeasyPrint/Chromium 后使用工具的导出功能。')}</p>
 </footer>
 </body>
 </html>

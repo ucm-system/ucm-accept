@@ -12,17 +12,17 @@ from .engine.evalscope_engine import EvalScopeEngine
 from .engine.mock import MockEngine
 from .errors import UCMAcceptError
 from .events import ProgressCallback
-from .models import AcceptanceReport, ItemResult
+from .models import ITEM_BY_KEY, ITEM_KEYS, AcceptanceReport, ItemResult, Status
 from .orchestrator import Orchestrator
-from .report import export_pdf
+from .report import export_pdf, render_report
 from .utils import find_latest_report
 
 
 class AcceptanceService:
     """GUI / CLI 共用的会话式验收服务。
 
-    - 同一会话内多次单项运行会累积到同一份报告；
-    - 修改服务地址/高级参数后自动开启新的一份报告；
+    - 每次执行独立生成新 run_id 与报告目录，避免多次运行互相覆盖；
+    - 支持基于历史 run 补跑失败/指定项并合并生成新报告（rerun_from）；
     - 同一时刻只允许一个验收任务。
     """
 
@@ -45,6 +45,8 @@ class AcceptanceService:
         self.outputs_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._orchestrator: Orchestrator | None = None
+        self._loaded_report: AcceptanceReport | None = None
+        self._loaded_progress: dict[str, Any] | None = None
         self._engine = None
         self._config_fingerprint = self._fingerprint()
         self._running = False
@@ -57,12 +59,18 @@ class AcceptanceService:
             "base_url": endpoint.get("base_url"),
             "model": endpoint.get("model"),
             "api_key": endpoint.get("api_key"),
+            "no_proxy": endpoint.get("no_proxy"),
+            "verify_ssl": endpoint.get("verify_ssl"),
+            "timeout_s": endpoint.get("timeout_s"),
+            "assets_dir": self.config.get("app.assets_dir", ""),
             "outputs": str(self.outputs_root),
             "perf": self.config.get("perf", {}),
             "sla": self.config.get("sla", {}),
             "accuracy": self.config.get("accuracy", {}),
             "agent": self.config.get("agent", {}),
             "multiturn": self.config.get("multiturn", {}),
+            "evalscope": self.config.get("evalscope", {}),
+            "report": self.config.get("report", {}),
         }
         return repr(relevant)
 
@@ -160,18 +168,52 @@ class AcceptanceService:
         self,
         progress: ProgressCallback | None = None,
         keys: list[str] | None = None,
+        *,
+        skip_preflight: bool = False,
+        merge_from_run_id: str | None = None,
     ) -> AcceptanceReport:
-        """执行验收；keys 为空时使用配置 run.items 声明的测试范围。"""
+        """执行验收；keys 为空时使用配置 run.items 声明的测试范围。
+
+        指定 merge_from_run_id 时：仅执行 keys，完成后从该历史报告继承其余已完成的测试项
+        结果，生成一份包含完整测试范围的新验收报告（用于失败单项补跑）。
+        """
         if not self._lock.acquire(blocking=False):
             raise UCMAcceptError("已有验收任务正在执行，请等待完成")
         self._running = True
         try:
-            self.preflight_live(keys)
+            base_report: AcceptanceReport | None = None
+            if merge_from_run_id:
+                base_json = self.outputs_root / "runs" / merge_from_run_id / "report.json"
+                if not base_json.is_file():
+                    raise UCMAcceptError(f"找不到要补跑合并的历史报告：{merge_from_run_id}")
+                try:
+                    base_report = AcceptanceReport.load_json(base_json)
+                except Exception as exc:  # noqa: BLE001
+                    raise UCMAcceptError(f"读取历史报告失败：{exc}") from exc
+            if not skip_preflight:
+                self.preflight_live(keys)
             # 每次执行都使用全新的 run（新 run_id/目录/报告），避免多次执行互相覆盖
             self._orchestrator = None
             self._engine = None
+            self._loaded_report = None
+            self._loaded_progress = None
             orchestrator = self._ensure_orchestrator(progress)
-            return orchestrator.run_all(keys)
+            report = orchestrator.run_all(keys)
+            if base_report is not None:
+                merged_selected = [
+                    key for key in ITEM_KEYS
+                    if key in set(base_report.selected_keys()) | set(report.selected_keys())
+                ]
+                for key, old_item in base_report.items.items():
+                    if key not in report.items and key in merged_selected:
+                        inherited = ItemResult.from_dict(old_item.to_dict())
+                        note = f"（沿用自 {base_report.run_id}）"
+                        if note not in (inherited.summary or ""):
+                            inherited.summary = (inherited.summary or "").rstrip() + note
+                        report.items[key] = inherited
+                report.selected = merged_selected
+                orchestrator.write_outputs()
+            return report
         finally:
             self._running = False
             self._lock.release()
@@ -193,6 +235,7 @@ class AcceptanceService:
     def load_latest_report(self) -> bool:
         """从输出目录加载最近一次报告（页面重开 / 进程重启后恢复现场）。
 
+        不创建新的 Orchestrator 或空 run 目录，避免每次重启都在 runs/ 下留下幽灵目录。
         成功返回 True；无报告、读取失败或任务执行中返回 False。
         """
         if self._running:
@@ -204,15 +247,65 @@ class AcceptanceService:
             report = AcceptanceReport.load_json(path)
         except Exception:  # noqa: BLE001 - 报告损坏时静默回退到空现场
             return False
-        orchestrator = self._ensure_orchestrator(None)
-        orchestrator.report = report
-        orchestrator.sync_progress_from_report()
+        if not report.output_dir:
+            report.output_dir = str(path.parent)
+        self._loaded_report = report
+        selected = report.selected_keys()
+        items = []
+        for key in ITEM_KEYS:
+            item = report.items.get(key)
+            meta = ITEM_BY_KEY[key]
+            if item is not None:
+                items.append(
+                    {
+                        "key": key,
+                        "name": meta.name,
+                        "short": meta.short,
+                        "selected": key in selected,
+                        "status": item.status.value,
+                        "summary": item.summary or item.error or "",
+                        "fraction": 1.0,
+                        "duration_s": item.duration_s,
+                    }
+                )
+            else:
+                chosen = key in selected
+                items.append(
+                    {
+                        "key": key,
+                        "name": meta.name,
+                        "short": meta.short,
+                        "selected": chosen,
+                        "status": Status.PENDING.value if chosen else Status.SKIPPED.value,
+                        "summary": "" if chosen else "未纳入本次范围",
+                        "fraction": 0.0,
+                        "duration_s": None,
+                    }
+                )
+        self._loaded_progress = {
+            "run_id": report.run_id,
+            "running": False,
+            "selected": list(selected),
+            "current_item": "",
+            "current_index": 0,
+            "total_items": len(selected),
+            "step": "任务结束",
+            "message": "",
+            "fraction": 1.0 if report.conclusion != "未完成" else 0.0,
+            "overall": 1.0 if report.conclusion != "未完成" else 0.0,
+            "started_at": report.started_at,
+            "updated_at": report.finished_at or report.started_at,
+            "elapsed_s": 0.0,
+            "items": items,
+        }
         return True
 
     def reset(self) -> None:
         if self._running:
             raise UCMAcceptError("任务执行中，无法重置")
         self._orchestrator = None
+        self._loaded_report = None
+        self._loaded_progress = None
         self._engine = None
 
     def update_endpoint(
@@ -252,39 +345,45 @@ class AcceptanceService:
         return self._orchestrator
 
     def current_report(self) -> AcceptanceReport | None:
-        if self._orchestrator is None:
-            return None
-        return self._orchestrator.current_report()
+        if self._orchestrator is not None:
+            return self._orchestrator.current_report()
+        return self._loaded_report
 
     def progress_snapshot(self) -> dict[str, Any] | None:
         """结构化进度快照（GUI /api/state、/api/progress 使用）。"""
-        if self._orchestrator is None:
-            return None
-        try:
-            return self._orchestrator.progress_snapshot()
-        except Exception:  # noqa: BLE001 - 进度读取失败不应影响状态接口
-            return None
+        if self._orchestrator is not None:
+            try:
+                return self._orchestrator.progress_snapshot()
+            except Exception:  # noqa: BLE001 - 进度读取失败不应影响状态接口
+                return None
+        return dict(self._loaded_progress) if self._loaded_progress else None
 
     def current_report_html(self) -> str:
-        if self._orchestrator is None:
+        path = self.report_path()
+        if path is None:
             return ""
-        path = self._orchestrator.run_dir / "report.html"
         try:
             return path.read_text(encoding="utf-8")
         except OSError:
             return ""
 
     def report_path(self) -> Path | None:
-        if self._orchestrator is None:
-            return None
-        path = self._orchestrator.run_dir / "report.html"
-        return path if path.exists() else None
+        if self._orchestrator is not None:
+            path = self._orchestrator.run_dir / "report.html"
+            return path if path.exists() else None
+        if self._loaded_report is not None and self._loaded_report.output_dir:
+            path = Path(self._loaded_report.output_dir) / "report.html"
+            return path if path.exists() else None
+        return None
 
     def report_json_path(self) -> Path | None:
-        if self._orchestrator is None:
-            return None
-        path = self._orchestrator.run_dir / "report.json"
-        return path if path.exists() else None
+        if self._orchestrator is not None:
+            path = self._orchestrator.run_dir / "report.json"
+            return path if path.exists() else None
+        if self._loaded_report is not None and self._loaded_report.output_dir:
+            path = Path(self._loaded_report.output_dir) / "report.json"
+            return path if path.exists() else None
+        return None
 
     def latest_report(self) -> Path | None:
         return find_latest_report(self.outputs_root)
@@ -292,7 +391,16 @@ class AcceptanceService:
     def export_pdf(self) -> Path:
         path = self.report_path()
         if path is None:
-            path = self.latest_report()
+            latest_json = self.latest_report()
+            if latest_json is not None:
+                candidate = latest_json.with_name("report.html")
+                if not candidate.exists() and latest_json.suffix.lower() == ".json":
+                    report = AcceptanceReport.load_json(latest_json)
+                    candidate.write_text(
+                        render_report(report, report_dir=latest_json.parent),
+                        encoding="utf-8",
+                    )
+                path = candidate if candidate.exists() else None
         if path is None:
             raise UCMAcceptError("暂无可用报告，请先执行验收测试")
         return export_pdf(path)

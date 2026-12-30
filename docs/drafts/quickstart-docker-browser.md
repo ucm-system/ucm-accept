@@ -19,7 +19,7 @@
 | 磁盘 | 至少留 12GB：镜像 tar 约 900MB、导入后的镜像约 876MB、资源包 tar.xz 约 0.6–1GB（1.6.0 实测 641MiB）、解压后约 7.2GB、agent 项还会往资源包里写约 600MB 派生缓存，再加上报告输出 |
 | 网络 | 服务器能连到被测推理服务；能访问 GitHub Release，直连不稳就挂 ghfast.top 代理镜像 |
 | 工作台 | 任意浏览器，能访问服务器的 8080 端口 |
-| 挂载目录权限 | 容器里跑的不是 root，是 uid=999 的 ucm 用户。Linux 上挂进去的两个目录必须让 999 能读写，否则容器一启动就抛 PermissionError。用 Docker Desktop（Windows/macOS）时 bind mount 没有这个限制 |
+| 挂载目录权限 | 容器里跑的不是 root，是 uid=999 的 ucm 用户。离线资源包支持**只读挂载（`:ro`）**，仅 `/data/outputs` 需要 uid 999 可写（`chown -R 999:999 /data/ucm-outputs`）。用 Docker Desktop（Windows/macOS）时 bind mount 没有这个限制 |
 | 预计耗时 | 准备阶段是下载和解压两个大文件（资源包解压后约 7.2GB），起容器是一条命令。执行时长取决于勾了几项：SLA 那一项实测跑了 71 分钟，排期不按文档里写的 8 分钟算 |
 
 > **内存不足时的操作建议**：在低内存服务器或 Windows 工作机上，先只勾选低并发 perf（例如并发 8/16，不要选 32 以上）和精度小样本；**不要勾选 AgentX 与 SLA 高并发**。工具会在 AgentX 执行前自动检查可用内存，低于 12GB 时给出可读提示并拒绝标准 256K 运行；也可在配置里设置 `agent.force_smoke: true` 只跑 smoke 冒烟，并按可用内存自动调低 `WEKA_PARALLEL_WORKERS`。

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.5 — 2026-12-30
+
+### Added
+
+- **逐项 / 逐组 / 逐轮 HBM 与外部缓存命中率统计（`ucm_accept/metrics.py`）**：
+  - 自动识别推理服务 `/metrics` 后端类型（vLLM / SGLang / GPT-Zero，支持 PD 分离多节点 `endpoint.metrics_endpoints` / `--metrics-endpoints`）；
+  - 在每一项测试、性能每个并发点、多轮每个场景以及**精度测试的每一轮、每一个数据集**前后分别抓取增量差分，完整展示在 HTML 验收报告与多结果对比页中。
+- **AgentX 1M (`full`) 与 `256k` 变体按上下文长度自动选择**：`agent.dataset_variant` 支持 `auto`（≤256K 选 `256k`、>256K 选 `full` 1M 全量）/ `256k` / `full`（别名 `1m`），GUI 与 CLI 均支持选择，资产包清单明确声明双变体。
+- **CLI 与 GUI 功能全面对齐**：
+  - 非交互新增 `--smoke`（快速冒烟预设）、`--compare RUN1,RUN2...`（多报告对比）、`--bundle [PATH]`（zip 打包归档）、`--agent-variant`、`--force-smoke`、`--metrics-endpoints`、`--no-metrics`、`--verify-ssl`、`--use-proxy`、`--company`/`--operator`/`--hardware`/`--inference-engine`/`--ucm-version`；修复 `--item --rerun-from` 合并；
+  - 交互菜单补齐多组压测增删改（`[C]->[1]`）、恢复标准默认（`[C]->[R]`）、保存 YAML（`[C]->[W]`）、服务/指标/环境署名与即时探活（`[S]`）、Agent 完整参数（`[C]->[5]`）、历史补跑合并（`[M]`）及任意历史报告导出（`[E]`）。
+- **CI 离线资源包直链复用**：`packaging/assets-manifest.json` 增加 `assets_version` 锚定版本，数据集未变更时 `release.yml` 直接链接复用历史 Release 资源包（零下载、零重复上传，发布耗时从 60+ 分钟降至秒级）；`assets.yml` 改为手动触发；`Dockerfile` 改用 `COPY --chown` 消除 `/opt/venv` 镜像层重复（减重约 413 MB）。
+
+### Fixed
+
+- **只读挂载（`:ro`）与 100% 离线加载修复**：
+  - 精度测试优先定位资产包内 `datasets/accuracy/<name>/` 物化镜像（及 `ACCURACY_REPO_IDS` 快照映射），布置到运行目录临时可写区（Linux 零拷贝符号链接、跳过 `dataset_infos.json`、为 `general_fc` 自动补 `default_test.jsonl`），并将 `--dataset-dir` 与 `HF_DATASETS_CACHE` 指向运行期可写缓存、跑完自动清理，彻底解决 Docker `-v assets:/opt/ucm-accept/assets:ro` 报 `Errno 30 Read-only file system` / `PermissionError` 以及打包 zip 膨胀问题；
+  - 多轮 ShareGPT 场景自动解析资产包内 `swift--sharegpt` 离线 JSONL 传入 `--dataset-path`，零网络秒级加载。
+- **报告自动刷新与多轮精度展示**：修复任务结束后前端报告未自动刷新的竞态；精度报告支持任意轮数（不再硬编码仅显示前两轮）；修复部分数据集失败时一致性卡片误标「需关注」的问题。
+- **进度条倒退与表格行吞没**：收紧 `parse_tqdm_progress()` 避免将 EvalScope 汇总表行尾 `100.0%|` 误判为 `0%` 进度条，并强制单步进度单调递增。
+- **GUI 响应速度与排版打磨**：`/api/assets/status`、`/api/doctor` 及 CLI `[P]` 菜单默认采用毫秒级快速体积校验（6.4 GiB 资产包从 15s+ 降至 <30ms），导入与 CLI `--doctor` 保持全量 SHA256；修复 SLA 达标卡片颜色被图表循环覆盖、单点 SVG X 轴刻度重复、报告概览行号不统一、长路径中文断词及按钮换行等细节。
+
 ## 1.6.4 — 2026-12-29
 
 ### Added

@@ -41,13 +41,14 @@ endpoint:
   # 数据集在线下载不受影响（仅端点主机加入 NO_PROXY）。服务必须经代理可达时置 false
   no_proxy: true
   verify_ssl: false
+  # 自动采集每一轮/每个数据集测试前后的 HBM 命中率与外部缓存命中率（自动识别 vLLM / SGLang /metrics）
+  metrics_enabled: true
+  # 留空自动从 base_url 推导 http(s)://<host:port>/metrics；PD 分离多 P 节点可填多个地址（如 ["10.0.0.1:8000", "10.0.0.2:8000"]）
+  metrics_endpoints: []
 
+# 仅当 perf.groups 为空时回退使用的基础口径（默认优先使用下方 perf.groups）
 defaults:
   context_length: 65536
-  concurrency: 8
-  requests: 64
-  input_length: 65536
-  output_length: 512
   hit_rate: 0.9
 
 perf:
@@ -116,7 +117,9 @@ multiturn:
   max_turns: null
   min_tokens: 128
   max_tokens: 512
-  request_timeout_s: 180
+  # EvalScope 多轮 --total-timeout（整个场景总超时，默认 1 小时；避免 180s 导致长多轮中途超时）
+  request_timeout_s: 3600
+  success_threshold: 0.99
   extra_args: []
 
 sla:
@@ -186,7 +189,8 @@ accuracy:
 
 agent:
   dataset_name: AgentX-claudecode
-  # AgentX traces 变体选择：auto（≥128K 用 256k，否则 full）| 256k | full
+  # AgentX traces 变体选择（按目标上下文长度自动选择）：
+  #   auto（≤256K 用 256k 版，>256K 用 full/1M 全量版）| 256k | full（1m 为 full 别名）
   dataset_variant: auto
   # 自定义本地 AgentX traces 快照路径（留空则自动从资产包发现）
   dataset_path: ""
@@ -217,13 +221,13 @@ agent:
 
 evalscope:
   executable: evalscope
-  # p90_ttft / p90_tpot 原生 SLA 参数要求 EvalScope >= 1.15。
+  # avg / P99 原生 SLA 参数与 --prefix-count 要求 EvalScope >= 1.15。
   min_version: "1.15.0"
-  outputs_dir: ./outputs/evalscope
   env:
     EVALSCOPE_LANGUAGE: zh
   # 留空使用内置参数构造器；如需适配客户 EvalScope 版本，可按 argv 列表覆写。
   perf_command: []
+  sla_command: []
   accuracy_command: []
   multiturn_command: []
   agent_command: []
@@ -232,6 +236,10 @@ report:
   title: UCM 推理加速产品验收报告
   company: ""
   operator: ""
+  # 可选交付环境摘要（展示在验收报告头部与多结果对比元信息中，便于归档溯源）
+  environment:
+    hardware: ""
+    inference_engine: ""
+    ucm_version: ""
+    notes: ""
   footer: 本报告由 UCM 推理加速验收工具生成，原始数据可在输出目录中复核。
-  pdf:
-    enabled: true

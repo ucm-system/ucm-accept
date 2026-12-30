@@ -34,12 +34,14 @@ from pydantic import BaseModel
 from . import __version__
 from . import assets as assets_hub
 from .config import Config, ConfigError
+from .doctor import run_doctor
+from .engine.base import Endpoint
 from .errors import UCMAcceptError
 from .events import ProgressEvent
 from .models import ITEM_BY_KEY, ITEM_KEYS, AcceptanceReport
 from .report import render_report
 from .service import AcceptanceService
-from .utils import find_latest_report
+from .utils import clean_user_path, find_latest_report
 
 _WEB_DIR = Path(__file__).resolve().parent / "resources" / "web"
 _ARTIFACT_MEDIA_TYPES = {
@@ -62,14 +64,21 @@ class ProbeBody(BaseModel):
     base_url: str = ""
     model: str = ""
     api_key: str = ""
+    no_proxy: bool | None = None
+    verify_ssl: bool | None = None
+    check_tool_calling: bool | None = None
+    metrics_enabled: bool | None = None
+    metrics_endpoints: str | list[str] | None = None
 
 
 class RunBody(BaseModel):
     payload: dict[str, Any] = {}
+    merge_run_id: str = ""
 
 
 class SaveBody(BaseModel):
     path: str = ""
+    payload: dict[str, Any] | None = None
 
 
 class AssetImportBody(BaseModel):
@@ -82,11 +91,11 @@ def _tokenizer_value(service: AcceptanceService, use_builtin: bool, builtin: str
         if hub is not None:
             return str(hub / "tokenizers" / str(builtin).strip())
         return str(builtin).strip()
-    return str(custom or "").strip()
+    return clean_user_path(custom or "")
 
 
-def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[str]:
-    """前端提交的运行载荷 → 会话配置；校验全部通过后原子提交，返回本次执行范围 keys。"""
+def _build_candidate_config(service: AcceptanceService, payload: dict[str, Any]) -> tuple[Config, list[str]]:
+    """前端提交的运行载荷 → 校验后的配置副本，返回 (candidate, items)。"""
     candidate = service.config.clone()
     endpoint = payload.get("endpoint") or {}
     candidate.apply_endpoint(
@@ -94,6 +103,21 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
         model=str(endpoint.get("model", "") or "").strip(),
         api_key=str(endpoint.get("api_key", "") or ""),
     )
+    if "no_proxy" in endpoint and endpoint.get("no_proxy") is not None:
+        candidate.set("endpoint.no_proxy", bool(endpoint.get("no_proxy")))
+    if "verify_ssl" in endpoint and endpoint.get("verify_ssl") is not None:
+        candidate.set("endpoint.verify_ssl", bool(endpoint.get("verify_ssl")))
+    if "metrics_enabled" in endpoint and endpoint.get("metrics_enabled") is not None:
+        candidate.set("endpoint.metrics_enabled", bool(endpoint.get("metrics_enabled")))
+    if "metrics_endpoints" in endpoint:
+        raw_me = endpoint.get("metrics_endpoints")
+        if isinstance(raw_me, str):
+            me_list = [tok.strip() for tok in raw_me.replace("，", ",").split(",") if tok.strip()]
+        elif isinstance(raw_me, list):
+            me_list = [str(tok).strip() for tok in raw_me if str(tok).strip()]
+        else:
+            me_list = []
+        candidate.set("endpoint.metrics_endpoints", me_list)
 
     tok = payload.get("tokenizer") or {}
     tok_value = _tokenizer_value(service, bool(tok.get("use_builtin")), tok.get("builtin"), tok.get("custom", ""))
@@ -141,7 +165,8 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
                         "number": g_number,
                         "input": g_input,
                         "output": g_output,
-                        "prefix_ratio": max(0.0, min(1.0, ratio / 100 if ratio > 1 else ratio)),
+                        # 前端栏位明确为「命中率 %（0–100）」，统一按百分数除以 100（消除 1% 被误判为 100% 的歧义）
+                        "prefix_ratio": max(0.0, min(1.0, ratio / 100.0)),
                         "prefix_count": g_count,
                     }
                 )
@@ -153,8 +178,14 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
         if "warmup" in perf:
             candidate.set("perf.warmup_num", max(0, int(perf.get("warmup", 0) or 0)))
         if "timeout_s" in perf:
-            timeout_raw = perf.get("timeout_s", 180)
-            candidate.set("endpoint.timeout_s", float(timeout_raw) if timeout_raw not in (None, "", 0) else 180.0)
+            timeout_raw = perf.get("timeout_s", 21600)
+            try:
+                timeout_val = int(float(timeout_raw)) if timeout_raw not in (None, "", 0) else 21600
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("基础性能超时时间必须是正整数（秒）") from exc
+            if timeout_val <= 0:
+                raise UCMAcceptError("基础性能超时时间必须大于 0")
+            candidate.set("perf.request_timeout_s", timeout_val)
 
     if "multiturn" in payload or "multiturn" in items:
         mt = payload.get("multiturn") or {}
@@ -172,9 +203,18 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
                 raise UCMAcceptError("多轮对话会话组数必须是正整数") from exc
             if mt_conv < 1:
                 raise UCMAcceptError("多轮对话会话组数必须大于等于 1")
+            prev_conv = int(candidate.get("multiturn.conversations", 12) or 12)
             candidate.set("multiturn.conversations", mt_conv)
+            if mt.get("conversations_override") or mt_conv != prev_conv:
+                candidate.set("multiturn.conversations_override", True)
         if "parallel" in mt:
-            candidate.set("multiturn.parallel", max(1, int(mt.get("parallel", 4) or 4)))
+            try:
+                mt_par = int(mt.get("parallel"))
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("多轮对话并发会话数必须是正整数") from exc
+            if mt_par < 1:
+                raise UCMAcceptError("多轮对话并发会话数必须大于等于 1")
+            candidate.set("multiturn.parallel", mt_par)
         if "min_turns" in mt:
             mt_min = mt.get("min_turns")
             candidate.set("multiturn.min_turns", int(mt_min) if mt_min not in (None, "", 0) else None)
@@ -196,7 +236,7 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
                 raise UCMAcceptError("SLA 前缀命中率必须是数字（0–100%）") from exc
             if sla_ratio < 0 or sla_ratio > 100:
                 raise UCMAcceptError(f"SLA 前缀命中率需在 0–100% 之间（当前：{sla_ratio:g}）")
-            candidate.set("sla.prefix_ratio", sla_ratio / 100 if sla_ratio > 1 else sla_ratio)
+            candidate.set("sla.prefix_ratio", sla_ratio / 100.0)
         if "prefix_count" in sla:
             candidate.set("sla.prefix_count", max(1, int(sla.get("prefix_count") or 8)))
         if "upper" in sla:
@@ -213,7 +253,13 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
         ):
             if field_name in sla:
                 value = sla.get(field_name)
-                candidate.set(f"sla.thresholds.{key}", float(value) if value not in (None, "", 0) else None)
+                if value in (None, "", 0):
+                    candidate.set(f"sla.thresholds.{key}", None)
+                else:
+                    fval = float(value)
+                    if fval < 0:
+                        raise UCMAcceptError(f"SLA 阈值 {key} 必须大于 0（当前：{fval:g}）")
+                    candidate.set(f"sla.thresholds.{key}", fval)
 
     if "accuracy" in payload or "accuracy" in items:
         acc = payload.get("accuracy") or {}
@@ -223,7 +269,8 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
             chosen = {label_map.get(sel, sel) for sel in (acc.get("datasets") or [])}
             for key, item in datasets_cfg.items():
                 item["enabled"] = key in chosen
-        if "limit" in acc:
+        # 仅当用户修改过样本上限输入框或显式传入正整数时才更新每数据集 limit，避免静默清空 YAML 独立 limit
+        if "limit" in acc and (acc.get("limit_touched", True) or acc.get("limit") not in (None, "", 0)):
             limit_raw = acc.get("limit")
             try:
                 limit = int(limit_raw) if limit_raw not in (None, "", 0) else 0
@@ -256,18 +303,33 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
         agent = payload.get("agent") or {}
         if "context" in agent:
             candidate.set("agent.context_required", int(agent.get("context") or 262144))
-        if "duration" in agent:
-            duration_min = int(agent.get("duration") or 15)
-            if "agent" in items and duration_min < 15:
-                raise UCMAcceptError("Agent 场景 benchmark 模式要求持续时长至少 15 分钟")
-            candidate.set("agent.duration_s", max(900, duration_min * 60))
-        if "variant" in agent:
-            variant = str(agent.get("variant") or "auto").strip().lower()
-            candidate.set("agent.dataset_variant", variant or "auto")
-        if "dataset_path" in agent:
-            candidate.set("agent.dataset_path", str(agent.get("dataset_path") or "").strip())
         if "force_smoke" in agent:
             candidate.set("agent.force_smoke", bool(agent.get("force_smoke")))
+        force_smoke_val = bool(candidate.get("agent.force_smoke", False))
+        if "duration" in agent:
+            duration_min = int(agent.get("duration") or 15)
+            if "agent" in items and not force_smoke_val and duration_min < 15:
+                raise UCMAcceptError("Agent 场景 benchmark 模式要求持续时长至少 15 分钟（smoke 模式请先勾选强制降级 smoke）")
+            candidate.set("agent.duration_s", max(60, duration_min * 60) if force_smoke_val else max(900, duration_min * 60))
+        if "parallel" in agent and agent.get("parallel") not in (None, ""):
+            try:
+                ag_par = int(agent.get("parallel"))
+            except (TypeError, ValueError) as exc:
+                raise UCMAcceptError("Agent 并发数必须是正整数") from exc
+            if ag_par < 1:
+                raise UCMAcceptError("Agent 并发数必须大于等于 1")
+            candidate.set("agent.parallel", ag_par)
+        if "memory_enforce" in agent and agent.get("memory_enforce") is not None:
+            candidate.set("agent.memory.enforce", bool(agent.get("memory_enforce")))
+        if "weka_parallel_workers" in agent and agent.get("weka_parallel_workers") not in (None, ""):
+            candidate.set("agent.weka_parallel_workers", str(agent.get("weka_parallel_workers")).strip() or "auto")
+        if "variant" in agent:
+            variant = str(agent.get("variant") or "auto").strip().lower()
+            if variant == "1m":
+                variant = "full"
+            candidate.set("agent.dataset_variant", variant or "auto")
+        if "dataset_path" in agent:
+            candidate.set("agent.dataset_path", clean_user_path(agent.get("dataset_path") or ""))
         if agent.get("dataset_name"):
             candidate.set("agent.dataset_name", str(agent.get("dataset_name")).strip())
 
@@ -279,9 +341,20 @@ def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[
         candidate.set("report.company", str(report_cfg.get("company", "") or "").strip())
     if "operator" in report_cfg:
         candidate.set("report.operator", str(report_cfg.get("operator", "") or "").strip())
+    env_cfg = report_cfg.get("environment") or {}
+    if isinstance(env_cfg, dict):
+        for env_key in ("hardware", "inference_engine", "ucm_version", "notes"):
+            if env_key in env_cfg:
+                candidate.set(f"report.environment.{env_key}", str(env_cfg.get(env_key, "") or "").strip())
 
     # 统一执行配置校验（包括 Tokenizer 必填、perf.groups、SLA 区间、Agent /v1 等）
     candidate.validate()
+    return candidate, items
+
+
+def _apply_payload(service: AcceptanceService, payload: dict[str, Any]) -> list[str]:
+    """前端提交的运行载荷 → 会话配置；校验全部通过后原子提交，返回本次执行范围 keys。"""
+    candidate, items = _build_candidate_config(service, payload)
     service.replace_config(candidate)
     return items
 
@@ -328,17 +401,26 @@ def create_app(service: AcceptanceService) -> FastAPI:
         report = service.current_report()
         if report is None:
             return {}
+        items_brief = {
+            key: {"status": item.status.value, "summary": item.summary or ""}
+            for key, item in report.items.items()
+        }
+        sig = "|".join([
+            str(report.run_id or ""),
+            str(report.conclusion or ""),
+            str(report.finished_at or ""),
+            ",".join(f"{k}:{v['status']}" for k, v in sorted(items_brief.items())),
+        ])
         return {
             "run_id": report.run_id,
             "conclusion": report.conclusion,
             "reasons": report.reasons,
             "mode": report.mode,
             "started_at": report.started_at,
+            "finished_at": report.finished_at,
+            "signature": sig,
             "output_dir": str(report.output_dir or ""),
-            "items": {
-                key: {"status": item.status.value, "summary": item.summary or ""}
-                for key, item in report.items.items()
-            },
+            "items": items_brief,
         }
 
     def _progress_snapshot() -> dict[str, Any]:
@@ -386,8 +468,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
             "items": items,
         }
 
-    def _state_payload() -> dict[str, Any]:
-        config: Config = service.config
+    def _state_payload(config_override: Config | None = None) -> dict[str, Any]:
+        config: Config = config_override or service.config
         hub = None
         try:
             hub = assets_hub.find_assets_root(str(config.get("app.assets_dir", "") or "") or None)
@@ -404,8 +486,27 @@ def create_app(service: AcceptanceService) -> FastAPI:
             builtin_match = None
         presets = config.get("multiturn.scenarios", {}) or {}
         datasets_cfg = config.get("accuracy.datasets", {}) or {}
-        groups = config.get("perf.groups", []) or []
-        if not groups:
+        raw_groups = config.get("perf.groups", []) or []
+        groups = []
+        if raw_groups:
+            for g in raw_groups:
+                p = g.get("parallel", [8])
+                p_str = ",".join(str(v) for v in p) if isinstance(p, (list, tuple)) else str(p)
+                raw_ratio = float(g.get("prefix_ratio", 0.9) or 0.0)
+                ratio_pct = round(raw_ratio * 100, 2) if raw_ratio <= 1.0 else round(raw_ratio, 2)
+                if ratio_pct == int(ratio_pct):
+                    ratio_pct = int(ratio_pct)
+                groups.append(
+                    {
+                        "parallel": p_str,
+                        "number": int(g.get("number", 64)),
+                        "input": int(g.get("input", 65536)),
+                        "output": int(g.get("output", 512)),
+                        "prefix_ratio": ratio_pct,
+                        "prefix_count": int(g.get("prefix_count", 32)),
+                    }
+                )
+        else:
             groups = [
                 {
                     "parallel": ",".join(str(v) for v in config.get("perf.parallel", [8])),
@@ -417,6 +518,18 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 }
             ]
         selected = [str(k) for k in (config.get("multiturn.scenarios_selected", []) or [])]
+        limits_seen = {
+            item.get("limit")
+            for item in datasets_cfg.values()
+            if item.get("enabled", True) and item.get("limit")
+        }
+        all_have_limit = all(
+            bool(item.get("limit"))
+            for item in datasets_cfg.values()
+            if item.get("enabled", True)
+        )
+        uniform_limit = next(iter(limits_seen)) if (all_have_limit and len(limits_seen) == 1) else None
+        env_meta = config.get("report.environment", {}) or {}
         return {
             "version": __version__,
             "mode": service.mode,
@@ -425,6 +538,10 @@ def create_app(service: AcceptanceService) -> FastAPI:
             "endpoint": {
                 "base_url": str(config.get("endpoint.base_url", "")),
                 "model": str(config.get("endpoint.model", "")),
+                "no_proxy": bool(config.get("endpoint.no_proxy", True)),
+                "verify_ssl": bool(config.get("endpoint.verify_ssl", False)),
+                "metrics_enabled": bool(config.get("endpoint.metrics_enabled", True)),
+                "metrics_endpoints": [str(x) for x in (config.get("endpoint.metrics_endpoints", []) or [])],
                 "probe": None,
             },
             "tokenizer": {
@@ -439,7 +556,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 "groups": groups,
                 "dataset": str(config.get("perf.dataset", "random")),
                 "warmup": int(config.get("perf.warmup_num", 0)),
-                "timeout_s": float(config.get("endpoint.timeout_s", 180)),
+                "timeout_s": int(config.get("perf.request_timeout_s", 21600)),
             },
             "multiturn": {
                 "scenarios": [
@@ -481,10 +598,14 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 ],
                 "runs": int(config.get("accuracy.runs", 2)),
                 "eval_batch_size": int(config.get("accuracy.eval_batch_size", 16) or 16),
+                "limit": uniform_limit,
             },
             "agent": {
                 "context": int(config.get("agent.context_required", 262144)),
                 "duration": max(1, int(config.get("agent.duration_s", 900)) // 60),
+                "parallel": int(config.get("agent.parallel", 4)),
+                "memory_enforce": bool(config.get("agent.memory.enforce", True)),
+                "weka_parallel_workers": str(config.get("agent.weka_parallel_workers", "auto") or "auto"),
                 "dataset_name": str(config.get("agent.dataset_name", "AgentX-claudecode")),
                 "variant": str(config.get("agent.dataset_variant", "auto") or "auto"),
                 "dataset_path": str(config.get("agent.dataset_path", "") or ""),
@@ -498,31 +619,115 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 "title": str(config.get("report.title", "UCM 推理加速产品验收报告") or ""),
                 "company": str(config.get("report.company", "") or ""),
                 "operator": str(config.get("report.operator", "") or ""),
+                "environment": {
+                    "hardware": str(env_meta.get("hardware", "") or ""),
+                    "inference_engine": str(env_meta.get("inference_engine", "") or ""),
+                    "ucm_version": str(env_meta.get("ucm_version", "") or ""),
+                    "notes": str(env_meta.get("notes", "") or ""),
+                },
             },
-            "running": service.running,
+            "running": bool(service.running or state.get("starting")),
             "progress": _progress_snapshot(),
             "report": _report_snapshot(),
         }
 
+    @app.get("/api/defaults")
+    def defaults_api() -> dict[str, Any]:
+        """返回初始标准配置视图（供 GUI「标准验收」一键还原，不受上次冒烟运行影响）。"""
+        base_cfg = Config.load(service.config.source)
+        return _state_payload(base_cfg)
+
+    @app.get("/api/doctor")
+    def doctor_api(probe: bool = False, full_hash: bool = False) -> dict[str, Any]:
+        """GUI 一键环境自检接口（默认快速体积校验资产包，避免 6GB+ 资产包卡顿十余秒）。"""
+        results = run_doctor(
+            service.config,
+            probe=probe,
+            mock=(service.mode == "mock"),
+            fast_manifest=not full_hash,
+        )
+        return {
+            "items": [
+                {"name": r.name, "status": r.status, "detail": r.detail, "hint": r.hint}
+                for r in results
+            ],
+            "failures": sum(1 for r in results if r.status == "fail"),
+            "warnings": sum(1 for r in results if r.status == "warn"),
+        }
+
     @app.post("/api/probe")
     def probe(body: ProbeBody) -> dict[str, Any]:
-        try:
-            service.update_endpoint(
-                base_url=body.base_url.strip(), model=body.model.strip(), api_key=body.api_key
-            )
-        except (UCMAcceptError, ConfigError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        result = service.check_connection()
-        tc_supported = None
-        tc_message = ""
-        if (
-            service.mode == "live"
-            and result.connected
-            and "general_fc" in service.config.enabled_accuracy_datasets()
-        ):
+        base_url = body.base_url.strip().rstrip("/")
+        model = body.model.strip()
+        if not base_url or not (base_url.startswith("http://") or base_url.startswith("https://")):
+            raise HTTPException(status_code=400, detail="服务地址必须以 http:// 或 https:// 开头")
+        if not model:
+            raise HTTPException(status_code=400, detail="模型名称不能为空")
+        no_proxy = (
+            bool(body.no_proxy)
+            if body.no_proxy is not None
+            else bool(service.config.get("endpoint.no_proxy", True))
+        )
+        verify_ssl = (
+            bool(body.verify_ssl)
+            if body.verify_ssl is not None
+            else bool(service.config.get("endpoint.verify_ssl", False))
+        )
+        # 仅在空闲时顺带同步端点到会话配置；任务运行中不阻塞连通探测
+        if not service.running:
+            try:
+                service.update_endpoint(base_url=base_url, model=model, api_key=body.api_key)
+                service.config.set("endpoint.no_proxy", no_proxy)
+                service.config.set("endpoint.verify_ssl", verify_ssl)
+            except (UCMAcceptError, ConfigError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        ep = Endpoint(
+            base_url=base_url,
+            model=model,
+            api_key=body.api_key,
+            timeout_s=float(service.config.get("endpoint.timeout_s", 180)),
+            connect_timeout_s=float(service.config.get("endpoint.connect_timeout_s", 8)),
+            verify_ssl=verify_ssl,
+            no_proxy=no_proxy,
+            probe_mode=str(service.config.get("endpoint.probe_mode", "auto")),
+        )
+        if service.mode == "mock":
+            from .engine.mock import MockEngine
+
+            result = MockEngine(profile=service.mock_profile, delay_ms=0).probe(ep)
+        else:
             from .engine.chat import ChatClient
 
-            tc_supported, tc_message = ChatClient(service._endpoint()).probe_tool_calling()
+            result = ChatClient(ep).probe()
+        tc_supported = None
+        tc_message = ""
+        want_tc = (
+            body.check_tool_calling
+            if body.check_tool_calling is not None
+            else ("general_fc" in service.config.enabled_accuracy_datasets())
+        )
+        if service.mode == "live" and result.connected and want_tc:
+            from .engine.chat import ChatClient
+
+            tc_supported, tc_message = ChatClient(ep).probe_tool_calling()
+        metrics_backend = ""
+        metrics_message = ""
+        want_metrics = (
+            bool(body.metrics_enabled)
+            if body.metrics_enabled is not None
+            else bool(service.config.get("endpoint.metrics_enabled", True))
+        )
+        if service.mode == "live" and result.connected and want_metrics:
+            from .metrics import probe_metrics_backend
+
+            m_eps = body.metrics_endpoints if body.metrics_endpoints is not None else service.config.get("endpoint.metrics_endpoints", [])
+            _m_ok, metrics_backend, metrics_message = probe_metrics_backend(
+                base_url,
+                m_eps,
+                timeout_s=min(5.0, ep.connect_timeout_s),
+                no_proxy=no_proxy,
+                verify_ssl=verify_ssl,
+            )
         return {
             "connected": result.connected,
             "message": result.message,
@@ -531,17 +736,19 @@ def create_app(service: AcceptanceService) -> FastAPI:
             "context_window": result.context_window,
             "tool_calling_supported": tc_supported,
             "tool_calling_message": tc_message,
+            "metrics_backend": metrics_backend,
+            "metrics_message": metrics_message,
         }
 
     @app.get("/api/assets/status")
-    def assets_status() -> dict[str, Any]:
+    def assets_status(verify: str = "fast") -> dict[str, Any]:
         hub = assets_hub.find_assets_root(
             str(service.config.get("app.assets_dir", "") or "") or None
         )
         if hub is None:
             return {"configured": False, "path": "", "description": "未发现资产包",
                     "manifest_total": 0, "problems": [], "tokenizers": []}
-        total, problems = assets_hub.verify_manifest(hub)
+        total, problems = assets_hub.verify_manifest(hub, check_hash=(verify == "full"))
         return {
             "configured": True,
             "path": str(hub),
@@ -631,7 +838,22 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 state["starting"] = False
             raise
 
-        events: queue.Queue = queue.Queue()
+        events: queue.Queue = queue.Queue(maxsize=256)
+
+        def _push_event(ev: dict[str, Any]) -> None:
+            # 有界队列：无人消费 SSE 时丢弃最旧事件，避免长跑任务内存无界增长
+            try:
+                events.put_nowait(ev)
+            except queue.Full:
+                try:
+                    events.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    events.put_nowait(ev)
+                except queue.Full:
+                    pass
+
         with state["lock"]:
             state["events"] = events
             state["error"] = None
@@ -646,7 +868,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                     state["last_progress"] = snapshot
             if event.level == "progress":
                 # 子进程心跳进度：只刷新进度，不产生日志行
-                events.put({"type": "progress", "progress": snapshot})
+                _push_event({"type": "progress", "progress": snapshot})
                 return
             meta = ITEM_BY_KEY.get(event.item)
             item_label = meta.short if meta else event.item
@@ -665,13 +887,20 @@ def create_app(service: AcceptanceService) -> FastAPI:
             with state["lock"]:
                 state["log_lines"].append(line)
                 state["log_entries"].append(entry)
-            events.put({"type": "log", "line": line, "entry": entry})
-            events.put({"type": "status"})
+            _push_event({"type": "log", "line": line, "entry": entry})
+            _push_event({"type": "status"})
+
+        merge_run_id = str(body.merge_run_id or "").strip() or None
 
         def runner() -> None:
             try:
-                report: AcceptanceReport = service.run_all(keys=items, progress=on_progress)
-                events.put({"type": "done", "conclusion": report.conclusion, "run_id": report.run_id})
+                report: AcceptanceReport = service.run_all(
+                    keys=items,
+                    progress=on_progress,
+                    skip_preflight=True,
+                    merge_from_run_id=merge_run_id,
+                )
+                _push_event({"type": "done", "conclusion": report.conclusion, "run_id": report.run_id})
             except Exception as exc:  # noqa: BLE001 - 执行异常转为 SSE 事件
                 with state["lock"]:
                     state["error"] = str(exc)
@@ -681,7 +910,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                          "level": "error", "overall": None, "fraction": None,
                          "step": "", "message": str(exc)}
                     )
-                events.put({"type": "error", "message": str(exc)})
+                _push_event({"type": "error", "message": str(exc)})
             finally:
                 with state["lock"]:
                     state["starting"] = False
@@ -744,7 +973,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
             "total": len(lines),
             "lines": new_lines,
             "entries": new_entries,
-            "running": service.running,
+            "running": bool(service.running or state.get("starting")),
             "progress": _progress_snapshot(),
         }
 
@@ -797,6 +1026,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                     "conclusion": report.conclusion,
                     "mode": report.mode,
                     "started_at": report.started_at,
+                    "selected": report.selected_keys(),
                     "items": items,
                 })
         return out
@@ -876,7 +1106,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 html_text = html_text.replace("<head>", f"<head>\n{base_tag}", 1)
             else:
                 html_text = base_tag + html_text
-        return HTMLResponse(html_text)
+        return HTMLResponse(html_text, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/report/download")
     def report_download(run_id: str = "") -> Response:
@@ -891,9 +1121,17 @@ def create_app(service: AcceptanceService) -> FastAPI:
 
     @app.post("/api/config/save")
     def config_save(body: SaveBody) -> dict[str, Any]:
-        target = body.path.strip() or "./ucm-accept.user.yaml"
+        target = clean_user_path(body.path) or "./ucm-accept.user.yaml"
+        cfg_to_save = service.config
+        if body.payload:
+            try:
+                cfg_to_save, _ = _build_candidate_config(service, body.payload)
+                if not service.running:
+                    service.replace_config(cfg_to_save)
+            except (UCMAcceptError, ConfigError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"配置校验失败：{exc}") from exc
         try:
-            saved = service.config.save(target)
+            saved = cfg_to_save.save(target)
         except (OSError, ConfigError) as exc:
             raise HTTPException(status_code=400, detail=f"保存失败：{exc}") from exc
         return {"saved": str(saved)}
@@ -930,6 +1168,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
             for file_path in sorted(run_dir.rglob("*")):
+                if "_local_dataset" in file_path.parts or "_evalscope_cache" in file_path.parts:
+                    continue
                 if file_path.is_file() and not file_path.is_symlink():
                     zf.write(file_path, file_path.relative_to(run_dir.parent))
         filename = f"ucm-accept-run-{run_dir.name}.zip"

@@ -6,9 +6,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（不带 v，例如 1.1.0）"
+        description: "版本号（不带 v，例如 1.6.5）"
         required: true
-        default: "1.1.0"
+        default: "1.6.5"
+      rebuild_assets:
+        description: "强制重新下载并打包离线资源包（默认数据集未变时直接链接复用旧版）"
+        required: false
+        type: boolean
+        default: false
+      reuse_assets_from:
+        description: "显式指定复用某个历史 Release 的离线资源包（如 v1.6.4；留空自动检测）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -260,51 +269,92 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     timeout-minutes: 150
+    outputs:
+      reused: ${{ steps.reuse.outputs.reuse }}
+      assets_tag: ${{ steps.reuse.outputs.assets_tag }}
+      assets_tar_size: ${{ steps.reuse.outputs.assets_tar_size }}
+      assets_parted: ${{ steps.reuse.outputs.assets_parted }}
+      has_manifest: ${{ steps.reuse.outputs.has_manifest }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Try reuse previous asset pack when asset inputs unchanged
+      - name: Try reuse previous asset pack by direct link (zero re-download)
         id: reuse
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          FORCE_REBUILD: ${{ inputs.rebuild_assets == true && 'true' || 'false' }}
+          EXPLICIT_REUSE: ${{ inputs.reuse_assets_from || '' }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
           reuse=false
-          PREV=$(gh release list --exclude-drafts --limit 30 --json tagName --jq '.[].tagName' \
-            | grep -v "^v${VERSION}$" | head -n 1 || true)
-          if [ -n "$PREV" ]; then
-            echo "previous release: $PREV"
-            git fetch --depth=1 origin "refs/tags/${PREV}:refs/tags/${PREV}" >/dev/null 2>&1 || true
-            # 只有资源包构建输入（清单/下载脚本/模板）都没变时才复用：
-            # 避免纯 GUI/报告/文档小版本重复下载 600MB+ 资源并压缩 60 分钟。
-            if git diff --quiet "${PREV}^{commit}" HEAD -- \
-                 packaging/assets-manifest.json scripts/fetch_datasets.py scripts/prepare_assets.py \
-                 scripts/build_multiturn_assets.py ucm_accept/tokenizer.py \
-                 ucm_accept/resources/chat_templates .github/workflows/assets.yml; then
-              mkdir -p reuse
-              if gh release download "$PREV" --pattern 'ucm-assets-*.tar.xz*' --dir reuse; then
-                TAR=$(find reuse -maxdepth 1 -name 'ucm-assets-*.tar.xz' -print -quit)
-                SHA=$(find reuse -maxdepth 1 -name 'ucm-assets-*.tar.xz.sha256' -print -quit)
-                if [ -n "$TAR" ] && [ -n "$SHA" ]; then
-                  EXPECTED=$(awk '{print $1}' "$SHA")
-                  ACTUAL=$(sha256sum "$TAR" | awk '{print $1}')
-                  if [ "$EXPECTED" != "$ACTUAL" ]; then
-                    echo "::warning::复用前校验失败：$TAR，回退为重新构建资源包"
-                    TAR=""
+          assets_tag="v${VERSION}"
+          assets_tar_size=0
+          assets_parted=false
+          has_manifest=false
+
+          if [ "$FORCE_REBUILD" != "true" ]; then
+            CANDIDATE=""
+            # 1) 手动显式指定复用 tag
+            if [ -n "$EXPLICIT_REUSE" ]; then
+              CANDIDATE="$EXPLICIT_REUSE"
+            else
+              # 2) packaging/assets-manifest.json 中的 assets_version 指向已有资源包版本
+              PINNED=$(python3 -c 'import json; print(json.load(open("packaging/assets-manifest.json")).get("assets_version",""))' 2>/dev/null || true)
+              if [ -n "$PINNED" ] && [ "v${PINNED}" != "v${VERSION}" ]; then
+                CANDIDATE="v${PINNED}"
+              fi
+            fi
+
+            # 3) 若未显式指定或 pinned，则向历史 Release 回溯查找最近一个带 ucm-assets-*.tar.xz 的版本并比对输入变更
+            if [ -z "$CANDIDATE" ]; then
+              for TAG in $(gh release list --exclude-drafts --limit 30 --json tagName --jq '.[].tagName' | grep -v "^v${VERSION}$" || true); do
+                HAS_PACK=$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(startswith("ucm-assets-") and (endswith(".tar.xz") or contains(".tar.xz.part-")))] | length' 2>/dev/null || echo 0)
+                if [ "${HAS_PACK:-0}" -gt 0 ]; then
+                  git fetch --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}" >/dev/null 2>&1 || true
+                  if git diff --quiet "${TAG}^{commit}" HEAD -- \
+                       packaging/assets-manifest.json scripts/fetch_datasets.py scripts/prepare_assets.py \
+                       scripts/build_multiturn_assets.py ucm_accept/tokenizer.py \
+                       ucm_accept/resources/chat_templates .github/workflows/assets.yml; then
+                    CANDIDATE="$TAG"
                   fi
+                  break
                 fi
-                if [ -n "$TAR" ]; then
-                  mv "$TAR" "ucm-assets-${VERSION}.tar.xz"
-                  sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
-                  tar -xJf "ucm-assets-${VERSION}.tar.xz" -O ./manifest.json > "ucm-assets-manifest-${VERSION}.json"
+              done
+            fi
+
+            # 校验候选 Release 确实包含离线资源包，直接读取体积/分卷元信息（零下载 600MB+ 大包）
+            if [ -n "$CANDIDATE" ]; then
+              ASSETS_JSON=$(gh release view "$CANDIDATE" --json assets 2>/dev/null || true)
+              if [ -n "$ASSETS_JSON" ]; then
+                TAR_SIZE=$(echo "$ASSETS_JSON" | python3 -c 'import json,sys; a=json.load(sys.stdin).get("assets",[]); hits=[x for x in a if x["name"].startswith("ucm-assets-") and x["name"].endswith(".tar.xz")]; print(hits[0]["size"] if hits else 0)')
+                PART_CNT=$(echo "$ASSETS_JSON" | python3 -c 'import json,sys; a=json.load(sys.stdin).get("assets",[]); print(sum(1 for x in a if x["name"].startswith("ucm-assets-") and ".tar.xz.part-" in x["name"]))')
+                if [ "${TAR_SIZE:-0}" -gt 0 ] || [ "${PART_CNT:-0}" -gt 0 ]; then
                   reuse=true
-                  echo "复用 ${PREV} 的离线资源包（构建输入未变化）"
+                  assets_tag="$CANDIDATE"
+                  assets_tar_size="${TAR_SIZE:-0}"
+                  if [ "${PART_CNT:-0}" -gt 0 ]; then
+                    assets_parted=true
+                  fi
+                  # 仅拉取 ~150KB 的 manifest JSON（若旧版附带），用于生成 release notes 内容速览
+                  if gh release download "$CANDIDATE" --pattern 'ucm-assets-manifest-*.json' --dir . 2>/dev/null; then
+                    MFILE=$(find . -maxdepth 1 -name 'ucm-assets-manifest-*.json' -print -quit)
+                    if [ -n "$MFILE" ]; then
+                      mv "$MFILE" "ucm-assets-manifest-${VERSION}.json" 2>/dev/null || true
+                      has_manifest=true
+                    fi
+                  fi
+                  echo "直接链接复用 ${CANDIDATE} 离线资源包（size=${assets_tar_size}, parted=${assets_parted}，跳过 60 分钟下载与重复上传）"
                 fi
               fi
             fi
           fi
+
           echo "reuse=${reuse}" >> "$GITHUB_OUTPUT"
+          echo "assets_tag=${assets_tag}" >> "$GITHUB_OUTPUT"
+          echo "assets_tar_size=${assets_tar_size}" >> "$GITHUB_OUTPUT"
+          echo "assets_parted=${assets_parted}" >> "$GITHUB_OUTPUT"
+          echo "has_manifest=${has_manifest}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         if: steps.reuse.outputs.reuse != 'true'
         with:
@@ -353,22 +403,22 @@ jobs:
           python scripts/prepare_assets.py --assets-dir ucm-assets --output ucm-assets/manifest.json
           python scripts/prepare_assets.py --assets-dir ucm-assets --check
       - name: Pack
+        if: steps.reuse.outputs.reuse != 'true'
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          if [ "${{ steps.reuse.outputs.reuse }}" != "true" ]; then
-            XZ_OPT="-T0 -6" tar -cJf "ucm-assets-${VERSION}.tar.xz" -C ucm-assets .
-            sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
-            # manifest 单独随 artifact 传出，供 release notes 生成真实内容速览
-            cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
-          fi
+          XZ_OPT="-T0 -6" tar -cJf "ucm-assets-${VERSION}.tar.xz" -C ucm-assets .
+          sha256sum "ucm-assets-${VERSION}.tar.xz" > "ucm-assets-${VERSION}.tar.xz.sha256"
+          # manifest 单独随 artifact 传出并附在 Release 上，供后续版本秒级复用内容速览
+          cp ucm-assets/manifest.json "ucm-assets-manifest-${VERSION}.json"
           ls -lh ucm-assets-*.tar.xz* ucm-assets-manifest-*.json
       - uses: actions/upload-artifact@v4
+        if: steps.reuse.outputs.reuse != 'true' || steps.reuse.outputs.has_manifest == 'true'
         with:
           name: asset-pack
           path: |
             ucm-assets-*.tar.xz*
             ucm-assets-manifest-*.json
-          if-no-files-found: error
+          if-no-files-found: ignore
 
   docker-images:
     name: docker image (${{ matrix.arch }})
@@ -477,6 +527,7 @@ jobs:
           name: python-dist
           path: release-assets/python-dist
       - name: Download asset pack
+        if: needs.asset-pack.outputs.reused != 'true' || needs.asset-pack.outputs.has_manifest == 'true'
         uses: actions/download-artifact@v4
         with:
           name: asset-pack
@@ -544,22 +595,36 @@ jobs:
           head -20 SHA256SUMS
           du -sh .
       - name: Generate release notes (按 OS 徽标下载表)
+        env:
+          ASSETS_TAG: ${{ needs.asset-pack.outputs.assets_tag }}
+          ASSETS_REUSED: ${{ needs.asset-pack.outputs.reused }}
+          ASSETS_TAR_SIZE_OUT: ${{ needs.asset-pack.outputs.assets_tar_size }}
+          ASSETS_PARTED_OUT: ${{ needs.asset-pack.outputs.assets_parted }}
         run: |
           IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/ucm-accept"
           VERSION="${{ needs.prepare.outputs.version }}"
           MANIFEST="release-assets/asset-pack/ucm-assets-manifest-${VERSION}.json"
           [ -f "$MANIFEST" ] || MANIFEST=""
-          # 资源包 tar.xz 实际体积写进合计行；被分卷时（>2GiB）tar 已被删，改走 part-00 口径
-          TAR=$(find release-assets/asset-pack -maxdepth 1 -name 'ucm-assets-*.tar.xz' -print -quit 2>/dev/null || true)
-          if [ -n "$TAR" ]; then
-            TAR_SIZE=$(stat -c %s "$TAR")
+          if [ "$ASSETS_REUSED" = "true" ]; then
+            TAR_SIZE="${ASSETS_TAR_SIZE_OUT:-0}"
             PARTED=""
+            if [ "$ASSETS_PARTED_OUT" = "true" ]; then
+              PARTED="--assets-parted"
+            fi
           else
-            TAR_SIZE=0
-            PARTED="--assets-parted"
+            # 资源包 tar.xz 实际体积写进合计行；被分卷时（>2GiB）tar 已被删，改走 part-00 口径
+            TAR=$(find release-assets/asset-pack -maxdepth 1 -name 'ucm-assets-*.tar.xz' -print -quit 2>/dev/null || true)
+            if [ -n "$TAR" ]; then
+              TAR_SIZE=$(stat -c %s "$TAR")
+              PARTED=""
+            else
+              TAR_SIZE=0
+              PARTED="--assets-parted"
+            fi
           fi
           python scripts/gen_release_notes.py \
             --tag "v${VERSION}" \
+            --assets-tag "${ASSETS_TAG:-v${VERSION}}" \
             --repo "$GITHUB_REPOSITORY" \
             --image "$IMAGE" \
             --assets-manifest "$MANIFEST" \
@@ -581,6 +646,7 @@ jobs:
             release-assets/**/*.tar.gz.part-*
             release-assets/**/*.tar.xz
             release-assets/**/*.tar.xz.part-*
+            release-assets/asset-pack/ucm-assets-manifest-*.json
             release-assets/**/*.deb
             release-assets/**/*.rpm
             release-assets/**/*.zip

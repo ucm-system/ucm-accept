@@ -22,6 +22,13 @@ from .engine.base import (
 from .engine.parser import parse_tqdm_progress
 from .errors import AssetError, CancelledError, UCMAcceptError
 from .events import ProgressCallback, emit
+from .metrics import (
+    aggregate_cache_metrics,
+    collect_snapshot,
+    derive_metrics_endpoints,
+    diff_snapshots,
+    mock_cache_metrics,
+)
 from .models import (
     ITEM_BY_KEY,
     ITEM_KEYS,
@@ -41,12 +48,13 @@ from .report import render_report
 from .tokenizer import ensure_chat_template
 from .utils import (
     available_memory_bytes,
+    clean_user_path,
     ensure_dir,
     memory_gb_text,
     new_run_id,
     relative_artifact,
     resolve_weka_workers,
-    sanitize_log_line,
+    sanitize_log_line_utf8,
     set_latest_pointer,
     write_json_atomic,
 )
@@ -151,6 +159,55 @@ class Orchestrator:
             no_proxy=bool(self.config.get("endpoint.no_proxy", True)),
             probe_mode=str(self.config.get("endpoint.probe_mode", "auto")),
         )
+
+    def _cache_metrics_enabled(self) -> bool:
+        return bool(self.config.get("endpoint.metrics_enabled", True))
+
+    def _capture_cache_snapshot(self) -> dict[str, Any] | None:
+        """测试前/后抓取一次推理服务 `/metrics` 快照（mock 模式返回 None，由结束时生成模拟值）。"""
+        if not self._cache_metrics_enabled() or getattr(self.engine, "mode", "live") == "mock":
+            return None
+        endpoints = derive_metrics_endpoints(
+            str(self.config.get("endpoint.base_url", "") or ""),
+            self.config.get("endpoint.metrics_endpoints", []) or None,
+        )
+        if not endpoints:
+            return None
+        return collect_snapshot(
+            endpoints,
+            timeout_s=min(8.0, float(self.config.get("endpoint.connect_timeout_s", 8) or 8)),
+            no_proxy=bool(self.config.get("endpoint.no_proxy", True)),
+            verify_ssl=bool(self.config.get("endpoint.verify_ssl", False)),
+        )
+
+    def _finish_cache_metrics(
+        self,
+        before: dict[str, Any] | None,
+        seed_key: str,
+        *,
+        mock_hbm: float = 0.62,
+        mock_ext: float = 0.28,
+    ) -> dict[str, Any] | None:
+        if not self._cache_metrics_enabled():
+            return None
+        if getattr(self.engine, "mode", "live") == "mock":
+            return mock_cache_metrics(seed_key, hbm_rate=mock_hbm, ext_rate=mock_ext)
+        after = self._capture_cache_snapshot()
+        return diff_snapshots(before, after)
+
+    @staticmethod
+    def _format_cache_brief(metrics: dict[str, Any] | None) -> str:
+        if not isinstance(metrics, dict) or not metrics.get("available"):
+            return ""
+        parts = []
+        if metrics.get("hbm_hit_rate") is not None:
+            parts.append(f"HBM 命中 {percent(metrics['hbm_hit_rate'])}")
+        if metrics.get("external_available") and metrics.get("external_hit_rate") is not None:
+            parts.append(f"外部缓存命中 {percent(metrics['external_hit_rate'])}")
+        if not parts:
+            return ""
+        be = metrics.get("backend") or ""
+        return f"（{' / '.join(parts)}" + (f" · {be}" if be else "") + "）"
 
     def _tokenizer(self) -> str:
         raw = str(self.config.get("perf.tokenizer_path", "") or "").strip()
@@ -294,8 +351,8 @@ class Orchestrator:
         step: str | None = None,
         update_label: bool = True,
     ) -> None:
-        # 日志编码兜底：制表符转 ASCII + GBK 兜底，避免现场终端/查看器乱码
-        message = sanitize_log_line(message)
+        # 日志编码兜底：制表符转 ASCII，保留 UTF-8 符号避免 run.log 与 Web GUI 变成 '?'
+        message = sanitize_log_line_utf8(message)
         if fraction is not None:
             self._fraction = max(0.0, min(1.0, fraction))
         if step is not None:
@@ -479,7 +536,7 @@ class Orchestrator:
 
     def _log_fn(self):
         def log(message: str) -> None:
-            clean = sanitize_log_line(str(message).rstrip()) if message else ""
+            clean = sanitize_log_line_utf8(str(message).rstrip()) if message else ""
             if not clean:
                 return
             current_key = self._current.key if self._current is not None else ""
@@ -529,6 +586,9 @@ class Orchestrator:
                 else:
                     mapped = self._map_tqdm_fraction(desc, pct)
                     fraction = self._step_start + (self._step_end - self._step_start) * mapped
+                    # 同一步骤内 EvalScope 可能先后开启多个 tqdm（加载 → 评测 → 汇总），
+                    # 保持单步内进度单调递增，避免百分比回跳
+                    fraction = max(fraction, self._fraction)
                     phase_desc = desc
                 fraction = max(0.0, min(1.0, fraction))
                 if n is not None and total:
@@ -746,7 +806,7 @@ class Orchestrator:
             self._lock.release()
 
     def current_report(self) -> AcceptanceReport:
-        self.report.finalize()
+        self.report.finalize(update_finished_at=False)
         return self.report
 
     # ---------------------------------------------------------------- execute
@@ -910,6 +970,7 @@ class Orchestrator:
                 level="warning",
             )
         done_points = 0
+        perf_commands: list[dict[str, str]] = []
         for index, group in enumerate(groups):
             try:
                 parallel = [int(v) for v in (group.get("parallel") or [8])]
@@ -923,6 +984,8 @@ class Orchestrator:
             ratio = float(group.get("prefix_ratio", 0.9) or 0)
             prefix_length = round(inp * max(0.0, min(1.0, ratio))) if ratio > 0 else 0
             prefix_count = int(group.get("prefix_count", 32))
+            inp_tag = f"{inp // 1024}K" if inp >= 1024 and inp % 1024 == 0 else str(inp)
+            group_label = f"组{index + 1} · {inp_tag}→{out}"
             # 每个并发点独立执行 + 独立子目录：evalscope 多梯度共用 outputs 目录时
             # 会触发 benchmark_data.db FileExistsError
             for conc in parallel:
@@ -941,16 +1004,54 @@ class Orchestrator:
                         f"命中率 {percent(ratio)}（前缀 {prefix_length} tokens）"
                     ),
                 )
+                conc_dir = ensure_dir(output_dir / f"group{index + 1}" / f"c{conc}")
+                cache_before = self._capture_cache_snapshot()
                 sub = self.engine.run_perf(
                     self._endpoint(), params,
-                    ensure_dir(output_dir / f"group{index + 1}" / f"c{conc}"),
+                    conc_dir,
                     log, self.cancel_event,
                 )
+                point_cache = self._finish_cache_metrics(
+                    cache_before,
+                    f"perf:g{index + 1}:c{conc}",
+                    mock_hbm=0.58 + min(0.25, ratio * 0.2),
+                    mock_ext=0.25 + min(0.2, ratio * 0.15),
+                )
+                for pt in sub.points:
+                    pt.group_index = index + 1
+                    pt.group_label = group_label
+                    pt.input_length = inp
+                    pt.prefix_ratio = ratio
+                    pt.cache_metrics = point_cache
+                if point_cache and point_cache.get("available"):
+                    self._emit(
+                        f"第 {index + 1} 组 · 并发 {conc} 缓存统计{self._format_cache_brief(point_cache)}",
+                        level="info",
+                    )
                 done_points += 1
                 detail.points.extend(sub.points)
                 detail.config.setdefault("source", sub.config.get("source", "evalscope"))
                 detail.config[f"group{index + 1}_c{conc}"] = sub.config
-        self._set_detail(item, detail.to_dict())
+                cmd_file = conc_dir / "command.txt"
+                if cmd_file.exists():
+                    try:
+                        cmd_text = cmd_file.read_text(encoding="utf-8").strip()
+                    except OSError:
+                        cmd_text = ""
+                    if cmd_text:
+                        perf_commands.append(
+                            {"label": f"{group_label} · 并发 {conc}", "command": cmd_text}
+                        )
+        if perf_commands:
+            detail.config["commands"] = perf_commands
+        agg_perf_cache = aggregate_cache_metrics([pt.cache_metrics for pt in detail.points])
+        if agg_perf_cache:
+            detail.config["cache_metrics"] = agg_perf_cache
+        detail_dict = detail.to_dict()
+        if agg_perf_cache:
+            detail_dict["cache_metrics"] = agg_perf_cache
+        write_json_atomic(output_dir / "ucm_perf.json", detail_dict)
+        self._set_detail(item, detail_dict)
         for group_index in range(len(groups)):
             for conc_dir in sorted((output_dir / f"group{group_index + 1}").glob("c*")):
                 self._attach_command(item, conc_dir,
@@ -964,7 +1065,7 @@ class Orchestrator:
         if summary_file.exists():
             item.artifacts["归一化指标"] = relative_artifact(summary_file, self.run_dir)
         self._collect_native_artifacts(item, output_dir)
-        threshold = float(self.config.get("perf.success_threshold", 0.99))
+        threshold = float(self.config.get("perf.success_threshold", 0.95))
         rates = [point.success_rate for point in detail.points]
         primary = detail.primary
         if not detail.points:
@@ -1012,49 +1113,77 @@ class Orchestrator:
             total_success = 0
             worst_completion = 1.0
             cache_hits = []
-            sub_outputs = []
+            weighted_latency_sum = 0.0
+            weighted_latency_count = 0
+            commands: list[dict[str, str]] = []
+            worst_status = Status.PASSED
             # 保留外层 overall 区间，按场景数切分：多场景整体进度连续递增，不再回跳
             outer_base, outer_span = self._overall_base, self._overall_span
             for index, key in enumerate(keys):
+                self._check_cancel()
                 self._overall_base = outer_base + outer_span * index / len(keys)
                 self._overall_span = outer_span / len(keys)
                 self._fraction = 0.0
                 sub_item = ItemResult(key=item.key, name=item.name, status=Status.RUNNING, started_at=iso_now())
                 self._run_single_multiturn(sub_item, key, presets[key])
+                label = str(presets[key].get("label", key))
                 scenario_results.append({
                     "key": key,
-                    "label": str(presets[key].get("label", key)),
+                    "label": label,
                     "status": sub_item.status.value,
                     "summary": sub_item.summary,
                     "detail": sub_item.detail,
                 })
-                total_conversations += sub_item.detail.get("load_total_conversations", 0)
+                sub_convs = sub_item.detail.get("load_total_conversations", 0)
+                total_conversations += sub_convs
                 total_turns += sub_item.detail.get("total_turns", 0)
                 total_success += sub_item.detail.get("load_success_conversations", 0)
+                sub_lat = float(sub_item.detail.get("avg_latency_ms") or 0.0)
+                if sub_lat > 0 and sub_convs > 0:
+                    weighted_latency_sum += sub_lat * sub_convs
+                    weighted_latency_count += sub_convs
                 completion = sub_item.detail.get("completion_rate", 0.0) or 0.0
                 worst_completion = min(worst_completion, completion)
                 if sub_item.detail.get("cache_hit_rate") is not None:
                     cache_hits.append(sub_item.detail["cache_hit_rate"])
-                if sub_item.status in {Status.FAILED, Status.WARNING}:
-                    item.status = sub_item.status
-                sub_outputs.append(str(self.raw_root / "multiturn" / key))
+                if sub_item.detail.get("command"):
+                    commands.append({"label": label, "command": str(sub_item.detail["command"])})
+                if sub_item.status == Status.FAILED:
+                    worst_status = Status.FAILED
+                elif sub_item.status == Status.WARNING and worst_status != Status.FAILED:
+                    worst_status = Status.WARNING
+                for art_label, art_path in sub_item.artifacts.items():
+                    item.artifacts[f"{label} · {art_label}"] = art_path
+            labels = "、".join(str(presets[k].get("label", k)) for k in keys)
+            avg_latency_ms = round(weighted_latency_sum / weighted_latency_count, 1) if weighted_latency_count else 0.0
+            mt_threshold = float(self.config.get("multiturn.success_threshold", 0.99))
+            agg_mt_cache = aggregate_cache_metrics(
+                [(s.get("detail") or {}).get("cache_metrics") for s in scenario_results]
+            )
             item.detail = {
+                "scenario": ",".join(keys),
+                "label": labels,
+                "parallel": int(self.config.get("multiturn.parallel", 4)),
                 "scenarios": scenario_results,
                 "scenario_keys": keys,
                 "load_total_conversations": total_conversations,
                 "total_turns": total_turns,
                 "load_success_conversations": total_success,
+                "avg_latency_ms": avg_latency_ms,
                 "completion_rate": total_success / total_conversations if total_conversations else 0.0,
                 "cache_hit_rate": (sum(cache_hits) / len(cache_hits)) if cache_hits else None,
+                "cache_metrics": agg_mt_cache,
+                "commands": commands,
+                "note": "多场景顺序执行并聚合统计；各场景明细与可复现命令见下表。",
             }
-            labels = "、".join(str(presets[k].get("label", k)) for k in keys)
             completion = item.detail["completion_rate"]
-            if item.status == Status.FAILED:
-                item.summary = "多轮会话全部失败"
-            elif completion <= 0:
+            if worst_status == Status.FAILED or completion <= 0:
                 item.status = Status.FAILED
-                item.summary = "多轮会话全部失败"
-            elif completion < 0.99 or item.status == Status.WARNING:
+                failed_labels = "、".join(
+                    s["label"] for s in scenario_results if s["status"] == Status.FAILED.value
+                )
+                item.summary = f"多轮场景执行失败：{failed_labels or labels}"
+            elif completion < mt_threshold or worst_status == Status.WARNING:
                 item.status = Status.WARNING
                 item.summary = f"多场景（{labels}）完成率 {percent(completion)}"
             else:
@@ -1065,7 +1194,9 @@ class Orchestrator:
                 )
                 if cache_hits:
                     item.summary += f"，缓存命中 {percent(sum(cache_hits) / len(cache_hits))}"
-            item.artifacts["原始输出目录"] = relative_artifact(ensure_dir(self.raw_root / "multiturn"), self.run_dir)
+            mt_root = ensure_dir(self.raw_root / "multiturn")
+            item.artifacts["原始输出目录"] = relative_artifact(mt_root, self.run_dir)
+            self._collect_native_artifacts(item, mt_root)
             self._overall_base, self._overall_span = outer_base, outer_span
             write_json_atomic(self.item_dir / "multiturn.json", item.to_dict())
             self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
@@ -1075,6 +1206,7 @@ class Orchestrator:
         self._run_single_multiturn(item, key, preset)
 
     def _run_single_multiturn(self, item: ItemResult, key: str, preset: dict[str, Any]) -> None:
+        dataset_name = str(preset.get("dataset", "") or "")
         dataset_path = self.config.resolve_asset(preset.get("dataset_path", "")) if preset.get("dataset_path") else None
         if preset.get("dataset_path") and not dataset_path.exists():
             raise AssetError(
@@ -1082,12 +1214,36 @@ class Orchestrator:
                 "datasets/multiturn/ 预构建产物的新资产包（构建机执行 "
                 "scripts/build_multiturn_assets.py 生成）。"
             )
+        # ShareGPT 内置场景自动解析资产包内离线 JSONL（common_zh_70k / common_en_70k），
+        # 避免 EvalScope 忽略 swift--sharegpt 快照重新联网下载 480MB+ 并在内网失败。
+        if dataset_path is None and dataset_name:
+            try:
+                hub = assets_hub.find_assets_root(
+                    str(self.config.get("app.assets_dir", "") or "") or None
+                )
+            except Exception:  # noqa: BLE001
+                hub = None
+            if hub is not None:
+                offline_sharegpt = assets_hub.find_sharegpt_file(hub, dataset_name)
+                if offline_sharegpt is not None:
+                    dataset_path = offline_sharegpt
+                    self._emit(
+                        f"已命中离线多轮数据集：{offline_sharegpt.name}（零网络加载）",
+                        level="info",
+                    )
         extra_args = [str(arg) for arg in (self.config.get("multiturn.extra_args", []) or [])]
-        conversations = int(preset.get("conversations") or self.config.get("multiturn.conversations", 12))
+        # 用户显式修改了会话组数（或应用快速冒烟预设）时优先服从用户设置，
+        # 避免 swe_smith 预设的 256 覆盖用户的冒烟/小规模参数
+        user_override_conv = bool(self.config.get("multiturn.conversations_override", False))
+        cfg_conversations = int(self.config.get("multiturn.conversations", 12))
+        if user_override_conv:
+            conversations = cfg_conversations
+        else:
+            conversations = int(preset.get("conversations") or cfg_conversations)
         params = MultiturnParams(
             scenario_key=key,
             scenario_label=str(preset.get("label", key)),
-            dataset_name=str(preset.get("dataset", "") or ""),
+            dataset_name=dataset_name,
             dataset_path=dataset_path,
             tokenizer_path=self._tokenizer(),
             parallel=int(self.config.get("multiturn.parallel", 4)),
@@ -1096,7 +1252,7 @@ class Orchestrator:
             max_turns=self.config.get("multiturn.max_turns") or None,
             min_tokens=int(self.config.get("multiturn.min_tokens", 128)),
             max_tokens=int(self.config.get("multiturn.max_tokens", 512)),
-            request_timeout_s=int(self.config.get("multiturn.request_timeout_s", 180)),
+            request_timeout_s=int(self.config.get("multiturn.request_timeout_s", 3600)),
             extra_args=extra_args,
         )
         output_dir = ensure_dir(self.raw_root / "multiturn" / key)
@@ -1109,7 +1265,16 @@ class Orchestrator:
                 f"{params.parallel} 并发"
             ),
         )
+        cache_before = self._capture_cache_snapshot()
         detail = self.engine.run_multiturn(self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event)
+        detail.cache_metrics = self._finish_cache_metrics(
+            cache_before, f"multiturn:{key}", mock_hbm=0.55, mock_ext=0.31
+        )
+        if detail.cache_metrics and detail.cache_metrics.get("available"):
+            self._emit(
+                f"多轮场景「{params.scenario_label}」缓存统计{self._format_cache_brief(detail.cache_metrics)}",
+                level="info",
+            )
         self._set_detail(item, detail.to_dict())
         self._attach_command(item, output_dir)
         item.artifacts["原始输出目录"] = relative_artifact(output_dir, self.run_dir)
@@ -1118,12 +1283,13 @@ class Orchestrator:
             item.artifacts["归一化结果"] = relative_artifact(summary_file, self.run_dir)
         self._collect_native_artifacts(item, output_dir)
         completion = detail.completion_rate
+        mt_threshold = float(self.config.get("multiturn.success_threshold", 0.99))
         if completion <= 0:
             item.status = Status.FAILED
             item.summary = "多轮会话全部失败"
-        elif completion < 0.99:
+        elif completion < mt_threshold:
             item.status = Status.WARNING
-            item.summary = f"多轮会话完成率 {percent(completion)}"
+            item.summary = f"多轮会话完成率 {percent(completion)}（低于阈值 {percent(mt_threshold)}）"
         else:
             item.status = Status.PASSED
             item.summary = (
@@ -1170,6 +1336,7 @@ class Orchestrator:
                 number=max(1, int(self.config.get("sla.auto_tune.number", 200))),
                 num_runs=int(self.config.get("sla.auto_tune.num_runs", 1)),
                 number_multiplier=float(self.config.get("sla.auto_tune.number_multiplier", 2)),
+                target_concurrency=target.concurrency,
                 output_tokens=target.output_tokens,
                 prefix_ratio=target.prefix_ratio,
                 prefix_count=target.prefix_count,
@@ -1184,9 +1351,18 @@ class Orchestrator:
                 1.0,
                 message="调用 EvalScope `perf --sla-auto-tune`（avg / p99 口径）…",
             )
+            cache_before = self._capture_cache_snapshot()
             detail = self.engine.run_sla_native(
                 self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event
             )
+            detail.cache_metrics = self._finish_cache_metrics(
+                cache_before, "sla:auto_tune", mock_hbm=0.64, mock_ext=0.26
+            )
+            if detail.cache_metrics and detail.cache_metrics.get("available"):
+                self._emit(
+                    f"SLA 阶段缓存统计{self._format_cache_brief(detail.cache_metrics)}",
+                    level="info",
+                )
         self._set_detail(item, detail.to_dict())
         self._attach_command(item, output_dir)
         item.artifacts["原始输出目录"] = relative_artifact(output_dir, self.run_dir)
@@ -1221,13 +1397,31 @@ class Orchestrator:
         self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
 
     # --------------------------------------------------------------- accuracy
-    def _accuracy_params(self, key: str, cfg: dict[str, Any], run_index: int) -> AccuracyParams:
+    def _accuracy_params(
+        self,
+        key: str,
+        cfg: dict[str, Any],
+        run_index: int,
+        *,
+        local_dataset_dir: str = "",
+    ) -> AccuracyParams:
         # 资产包内 ModelScope 数据集缓存 → evalscope --dataset-dir（离线直读本地）
         try:
             hub = assets_hub.find_assets_root(str(self.config.get("app.assets_dir", "") or "") or None)
         except Exception:  # noqa: BLE001 - 资产发现失败不阻断精度测试
             hub = None
         dataset_dir = assets_hub.evalscope_dataset_dir(hub) if hub is not None else ""
+        dataset_args = dict(cfg.get("dataset_args", {}) or {})
+        if local_dataset_dir and "dataset_id" not in dataset_args and "local_path" not in dataset_args:
+            dataset_args["dataset_id"] = local_dataset_dir
+            # 资产包可能是只读挂载（-v assets:/opt/ucm-accept/assets:ro）；
+            # HuggingFace datasets 会在 --dataset-dir 下写 .lock / arrow 缓存，必须给可写目录。
+            dataset_dir = str(ensure_dir(self.run_dir / "_evalscope_cache"))
+        elif dataset_dir:
+            import os as _os
+
+            if not _os.access(dataset_dir, _os.W_OK):
+                dataset_dir = str(ensure_dir(self.run_dir / "_evalscope_cache"))
         return AccuracyParams(
             key=key,
             label=str(cfg.get("label", key)),
@@ -1239,35 +1433,83 @@ class Orchestrator:
             dataset_dir=dataset_dir,
             request_timeout_s=int(self.config.get("accuracy.request_timeout_s", 14400)),
             extra_args=[str(arg) for arg in (self.config.get("accuracy.extra_args", []) or [])],
-            dataset_args=dict(cfg.get("dataset_args", {}) or {}),
+            dataset_args=dataset_args,
         )
 
-    def _stage_local_snapshot(self, run_dir: Path, dataset: str) -> None:
-        """把资产包内 ModelScope SDK snapshot 布置到精度工作目录。
+    def _stage_local_snapshot(self, run_dir: Path, dataset: str) -> str:
+        """把资产包内精度数据集布置到运行期临时可写目录并返回其路径。
 
-        evalscope 以 ``os.path.exists(dataset_id)``（相对工作目录）判断本地数据集，
-        命中后走 LOCAL 分支完全离线加载，不访问 ModelScope hub。
+        设计要点：
+        1. 优先命中 ``datasets/accuracy/<dataset>/`` 物化镜像，其次回退
+           ``modelscope-cache`` 中的 SDK snapshot（自动映射 ``ACCURACY_REPO_IDS``）。
+        2. 布置到 ``run_dir/_local_dataset``（硬链接优先、回退复制），跳过易被 EvalScope
+           删除或触发旧版 ``Value`` dtype 异常的 ``dataset_infos.json``——绝不修改只读资产包，
+           也不破坏 ``manifest.json`` SHA256。
+        3. ``general_fc`` 本地加载器按 ``<subset>_<split>.jsonl``（``default_test.jsonl``）
+           查找文件，而物化/仓库源内为 ``test.jsonl``；布置时自动补齐 ``default_test.jsonl``
+           别名，确保四项精度数据集均可零网络离线加载。
         """
+        import os as _os
+        import shutil as _shutil
+
+        if getattr(self.engine, "mode", "live") == "mock":
+            return ""
         try:
             hub = assets_hub.find_assets_root(str(self.config.get("app.assets_dir", "") or "") or None)
         except Exception:  # noqa: BLE001 - 布置失败不阻断（联网环境可正常下载）
             hub = None
         if hub is None:
-            return
-        snapshot = assets_hub.find_sdk_snapshot(hub, dataset)
-        if not snapshot:
-            return
-        import os as _os
-
-        target = run_dir / dataset
-        if target.exists():
-            return
-        target.parent.mkdir(parents=True, exist_ok=True)
+            return ""
+        source_dir_str = assets_hub.find_accuracy_dataset_dir(hub, dataset)
+        if not source_dir_str:
+            return ""
+        source_dir = Path(source_dir_str)
+        target = run_dir / "_local_dataset"
         try:
-            _os.symlink(snapshot, str(target), target_is_directory=True)
-            self._emit(f"已布置本地数据集快照：{dataset}", level="info")
+            target.mkdir(parents=True, exist_ok=True)
+            for item in source_dir.rglob("*"):
+                if item.is_dir():
+                    continue
+                rel = item.relative_to(source_dir)
+                # 跳过 legacy dataset_infos.json（EvalScope 加载本地目录会直接尝试 unlink 它，
+                # 只读挂载会报错，且 legacy Value 无 dtype 会触发 datasets>=4.x TypeError）
+                if rel.name == "dataset_infos.json":
+                    continue
+                dest = target / rel
+                if dest.exists():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if _os.name != "nt":
+                    try:
+                        _os.symlink(item, dest)
+                        continue
+                    except OSError:
+                        pass
+                try:
+                    _os.link(item, dest)
+                except OSError:
+                    _shutil.copy2(item, dest)
+            # general_fc 等 LocalDataLoader 按 <subset>_<split>.jsonl 读取（default_test.jsonl）
+            test_jsonl = target / "test.jsonl"
+            default_test = target / "default_test.jsonl"
+            if test_jsonl.is_file() and not default_test.exists():
+                linked = False
+                if _os.name != "nt":
+                    try:
+                        _os.symlink(test_jsonl.resolve(), default_test)
+                        linked = True
+                    except OSError:
+                        pass
+                if not linked:
+                    try:
+                        _os.link(test_jsonl, default_test)
+                    except OSError:
+                        _shutil.copy2(test_jsonl, default_test)
+            self._emit(f"已布置离线精度数据集：{dataset}（零网络加载）", level="info")
+            return str(target.resolve())
         except OSError as exc:
-            self._emit(f"本地数据集快照布置失败：{exc}", level="warning")
+            self._emit(f"离线精度数据集布置失败（回退默认加载）：{exc}", level="warning")
+            return ""
 
     def _run_accuracy(self, item: ItemResult, *, scenario: str | None = None) -> None:
         datasets_cfg: dict[str, Any] = self.config.enabled_accuracy_datasets()
@@ -1304,12 +1546,17 @@ class Orchestrator:
                     message=f"精度测试 第 {run_index}/{runs_per_dataset} 轮 · {dataset.label}",
                 )
                 run_dir = ensure_dir(output_dir / key / f"run{run_index}")
-                # evalscope 子进程 cwd=output_dir，相对路径数据集布置在此处
-                self._stage_local_snapshot(output_dir, dataset=str(cfg.get("dataset", key)))
+                # 布置离线精度数据集到 run_dir/_local_dataset，通过 dataset_args.dataset_id 走 LOCAL 分支
+                local_ds_dir = self._stage_local_snapshot(
+                    run_dir, dataset=str(cfg.get("dataset", key))
+                )
+                cache_before = self._capture_cache_snapshot()
                 try:
                     run = self.engine.run_accuracy(
                         self._endpoint(),
-                        self._accuracy_params(key, cfg, run_index),
+                        self._accuracy_params(
+                            key, cfg, run_index, local_dataset_dir=local_ds_dir
+                        ),
                         run_dir,
                         self._log_fn(),
                         self.cancel_event,
@@ -1319,6 +1566,23 @@ class Orchestrator:
                 except Exception as exc:  # noqa: BLE001 - 单次数据集失败仍继续其余项
                     run = AccuracyRun(index=run_index, error=str(exc))
                     self._emit(f"{dataset.label} 第 {run_index} 轮失败：{exc}", level="error")
+                finally:
+                    if local_ds_dir:
+                        import shutil as _shutil
+
+                        _shutil.rmtree(local_ds_dir, ignore_errors=True)
+                # 每一轮、每一个数据集独立采集前后缓存命中率差分（验证第 2 轮 KVCache 复用）
+                run.cache_metrics = self._finish_cache_metrics(
+                    cache_before,
+                    f"accuracy:{key}:run{run_index}",
+                    mock_hbm=0.18 if run_index == 1 else 0.68,
+                    mock_ext=0.05 if run_index == 1 else 0.27,
+                )
+                if run.cache_metrics and run.cache_metrics.get("available"):
+                    self._emit(
+                        f"{dataset.label} 第 {run_index} 轮缓存统计{self._format_cache_brief(run.cache_metrics)}",
+                        level="info",
+                    )
                 dataset.runs.append(run)
                 command_file = run_dir / "command.txt"
                 if command_file.exists():
@@ -1334,6 +1598,7 @@ class Orchestrator:
                         pass
         for dataset in dataset_objects.values():
             dataset.recompute()
+            dataset.cache_metrics = aggregate_cache_metrics([run.cache_metrics for run in dataset.runs])
             dataset.stable = bool(
                 runs_per_dataset >= 2
                 and dataset.delta is not None
@@ -1342,6 +1607,7 @@ class Orchestrator:
             )
             detail.datasets.append(dataset)
             detail.total_runs += len(dataset.runs)
+        detail.cache_metrics = aggregate_cache_metrics([ds.cache_metrics for ds in detail.datasets])
         detail.all_stable = bool(detail.datasets) and all(dataset.stable for dataset in detail.datasets)
         detail.commands = commands
         missing = [dataset.label for dataset in detail.datasets if any(run.score is None for run in dataset.runs)]
@@ -1372,6 +1638,10 @@ class Orchestrator:
             "每项默认执行两遍；偏差越小，说明 KVCache 落盘/读取引入的精度损失越可控。"
         )
         write_json_atomic(output_dir / "accuracy_summary.json", detail.to_dict())
+        # 清理运行期临时 arrow 缓存，避免增大输出目录或进入导出 zip
+        import shutil as _shutil
+
+        _shutil.rmtree(self.run_dir / "_evalscope_cache", ignore_errors=True)
         self._set_detail(item, detail.to_dict())
         item.artifacts["原始输出目录"] = relative_artifact(output_dir, self.run_dir)
         item.artifacts["归一化结果"] = relative_artifact(
@@ -1381,7 +1651,9 @@ class Orchestrator:
         self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
 
     # ------------------------------------------------------------------ agent
-    # AgentX traces 在 ModelScope 上的两个仓库：目标上下文 ≥128K 用 256k 变体，否则 full
+    # AgentX traces 在 ModelScope 上的两个官方变体：
+    #   - 256k：过滤掉 >256K 请求的子集（适用于目标上下文 ≤256K）
+    #   - full：完整未裁剪长轨迹，最高可达 ~1M tokens（适用于目标上下文 >256K，即 1M 档）
     _AGENT_TRACE_REPOS = {
         "256k": "evalscope/cc-traces-weka-062126-256k",
         "full": "evalscope/cc-traces-weka-062126",
@@ -1391,9 +1663,9 @@ class Orchestrator:
         """定位资源包内随包的 AgentX traces 快照，返回 (dataset_path, variant)。
 
         离线必须直读本地 traces：否则 AgentX 会去 ModelScope 在线解析仓库，内网直接
-        失败（v1.5.6 实测：资源包只随附 full 变体，≥128K 目标选 256k 就去联网）。
-        preferred_variant 为 ``"256k"`` / ``"full"`` 时优先使用指定变体，否则按
-        目标上下文自动推导。资源包缺目标变体时退回可用的那个并明确提示口径变化。
+        失败。preferred_variant 为 ``"256k"`` / ``"full"``（或别名 ``"1m"``）时优先使用
+        指定变体，否则按目标上下文长度自动推导（>256K 用 full/1M 全量版，≤256K 用 256k 版）。
+        资源包缺目标变体时退回可用的那个并明确提示口径变化。
         """
         try:
             hub = assets_hub.find_assets_root(
@@ -1404,7 +1676,9 @@ class Orchestrator:
         if hub is None:
             return "", ""
         pref = str(preferred_variant or "auto").strip().lower()
-        want = pref if pref in {"256k", "full"} else ("256k" if target >= 131072 else "full")
+        if pref == "1m":
+            pref = "full"
+        want = pref if pref in {"256k", "full"} else ("full" if target > 262144 else "256k")
         snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[want])
         if snapshot:
             return snapshot, want
@@ -1428,14 +1702,25 @@ class Orchestrator:
                 detected = self.engine.detect_context(self._endpoint())
             except Exception as exc:  # noqa: BLE001
                 self._emit(f"自动探测上下文失败：{exc}", level="warning")
-        degraded = bool(detected and detected < target) or bool(
-            self.config.get("agent.force_smoke", False))
-        if detected is None:
+        force_smoke = bool(self.config.get("agent.force_smoke", False))
+        context_insufficient = bool(detected and detected < target)
+        degraded = context_insufficient or force_smoke
+        degraded_reason = (
+            "force_smoke"
+            if force_smoke and not context_insufficient
+            else ("context_insufficient" if context_insufficient else "")
+        )
+        if detected is None and not force_smoke:
             self._emit(
                 "无法从 /v1/models 探测 max_model_len，按目标上下文执行，未触发降级",
                 level="warning",
             )
-        elif degraded:
+        elif degraded_reason == "force_smoke":
+            self._emit(
+                "已启用强制降级 smoke 模式（agent.force_smoke: true），仅用于流程冒烟验证",
+                level="warning",
+            )
+        elif context_insufficient:
             self._emit(
                 f"可用上下文 {detected} < 目标 {target}，切换为 EvalScope AgentX smoke 模式",
                 level="warning",
@@ -1482,7 +1767,7 @@ class Orchestrator:
                 level="warning",
             )
             duration_s = 900
-        dataset_path = str(self.config.get("agent.dataset_path", "") or "").strip()
+        dataset_path = clean_user_path(self.config.get("agent.dataset_path", "") or "")
         preferred_variant = str(self.config.get("agent.dataset_variant", "auto") or "auto").strip().lower()
         variant = ""
         if not dataset_path:
@@ -1504,6 +1789,7 @@ class Orchestrator:
             parallel=int(self.config.get("agent.parallel", 4)),
             duration_s=duration_s,
             degraded=degraded,
+            degraded_reason=degraded_reason,
             degraded_mode=str(self.config.get("agent.degraded.mode", "smoke")),
             degraded_parallel=int(self.config.get("agent.degraded.parallel", 1)),
             scenario_name=str(self.config.get("agent.scenario_name", "agentx")),
@@ -1520,7 +1806,16 @@ class Orchestrator:
             1.0,
             message=f"Agent 长会话测试（{'降级 smoke' if degraded else '标准 256K'}）…",
         )
+        cache_before = self._capture_cache_snapshot()
         detail = self.engine.run_agent(self._endpoint(), params, output_dir, self._log_fn(), self.cancel_event)
+        detail.cache_metrics = self._finish_cache_metrics(
+            cache_before, f"agent:{variant or 'auto'}", mock_hbm=0.51, mock_ext=0.39
+        )
+        if detail.cache_metrics and detail.cache_metrics.get("available"):
+            self._emit(
+                f"Agent 场景缓存统计{self._format_cache_brief(detail.cache_metrics)}",
+                level="info",
+            )
         threshold = float(self.config.get("agent.success_threshold", 0.95))
         if detail.completion_rate is None:
             item.status = Status.WARNING
@@ -1530,8 +1825,13 @@ class Orchestrator:
             item.summary = f"AgentX 服务级成功率 {percent(detail.completion_rate)}，低于阈值 {percent(threshold)}"
         elif degraded:
             item.status = Status.WARNING
+            reason_tag = (
+                "已启用强制 smoke"
+                if degraded_reason == "force_smoke"
+                else f"可用上下文 {detail.context_label}"
+            )
             item.summary = (
-                f"降级 smoke 执行：可用上下文 {detail.context_label}；"
+                f"降级 smoke 执行：{reason_tag}；"
                 f"服务级成功率 {percent(detail.completion_rate)}（不可与 256K 标准结果直接比较）"
             )
         elif detail.submission_valid is False:
