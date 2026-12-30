@@ -531,11 +531,22 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         shot("running")
 
         # 8. 结论卡（等待 verdict 出现结论文本）
+        verdict_done = False
+        verdict_text = ""
         for _ in range(300):
-            verdict = page.locator(".verdict").inner_text()
-            if ("通过" in verdict or "未完成" in verdict) and "执行" not in verdict[:6]:
+            verdict_text = page.locator(".verdict").inner_text()
+            if ("通过" in verdict_text or "未完成" in verdict_text) and "执行" not in verdict_text[:6]:
+                verdict_done = True
                 break
             page.wait_for_timeout(1000)
+        if not verdict_done:
+            # 轮询耗尽说明任务未完成甚至未启动（如启动前弹窗/校验被拦截）：
+            # 此时后续 result/report/bundle 截图全是运行态废片，对比面板也只会
+            # 有 CLI 第二跑的 1 个 run。在根因处 fail fast，避免拖到无关步骤报错。
+            raise RuntimeError(
+                f"验收结论 300s 内未出现（当前 verdict：{verdict_text!r}）——"
+                "验收任务可能未启动（弹窗/校验拦截）或仍在执行"
+            )
         page.wait_for_timeout(1500)
         page.locator(".verdict").scroll_into_view_if_needed()
         shot("result")
