@@ -350,11 +350,13 @@ jobs:
             fi
           fi
 
-          echo "reuse=${reuse}" >> "$GITHUB_OUTPUT"
-          echo "assets_tag=${assets_tag}" >> "$GITHUB_OUTPUT"
-          echo "assets_tar_size=${assets_tar_size}" >> "$GITHUB_OUTPUT"
-          echo "assets_parted=${assets_parted}" >> "$GITHUB_OUTPUT"
-          echo "has_manifest=${has_manifest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "reuse=${reuse}"
+            echo "assets_tag=${assets_tag}"
+            echo "assets_tar_size=${assets_tar_size}"
+            echo "assets_parted=${assets_parted}"
+            echo "has_manifest=${has_manifest}"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         if: steps.reuse.outputs.reuse != 'true'
         with:
