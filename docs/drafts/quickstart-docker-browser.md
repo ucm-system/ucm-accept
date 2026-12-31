@@ -633,3 +633,42 @@ docker run --rm <同上> ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 ucm-acc
 - 现象：脚本需要按退出码判断结果。
 - 原因：不同失败类型对应不同退出码。
 - 处理：doctor 失败是 1；`--items` 执行中有选中项失败是 2；全过是 0。
+
+---
+
+## 附录：现网 AI 排障助手与 `pi` / `pi-web` 容器工具箱
+
+无外网客户机房遇到连不通、代理劫持、挂载权限或报错日志不好排查时，可直接复用现网被测 LLM（或单独配置辅助模型）进行离线诊断。
+
+### 1. 浏览器内置「AI 排障助手」（默认即用）
+
+- **默认入口**：页面右下角黑色悬浮按钮 **「AI 排障助手」**，或执行日志栏的 **「AI 诊断日志」**。
+- **核心能力**：
+  - 宽屏/全屏双栏工作台（支持左边缘拖拽调宽），SSE 流式打字机输出、离线 Markdown 表格与代码高亮、一键复制排查命令、支持 `Ctrl+V` / 拖拽报错截图；
+  - 左侧 **「会话」** 自动持久化到 `/data/outputs/diagnostics/sessions/`，刷新不丢记录；
+  - 左侧 **「⚙ 设置」** 可单独配置辅助模型并 **「检测连通与工具支持」**、按需勾选 6 项只读诊断工具（网络拨测、存储挂载、现场自检、日志读取、白名单只读文件、导出 Markdown 记录），以及手动开启默认关闭的 **「允许执行 Bash 命令」**（内置超时与高危指令拦截）。
+- **兼容与防干扰**：验收压测运行中调用同一被测端点会自动提示防干扰；服务端未开 Tool Calling 时自动降级为「本地采集网络 + 存储 + 日志快照 → 单轮诊断」。
+
+<!--FIG:assistant-->
+
+### 2. 开启容器内置 `pi` / `pi-web` 深度排障工具箱
+
+CI 构建的 Docker 镜像默认内置 `pi`、`pi-web`、UCM 排障 Skill，以及常用网络/存储/中间件排障工具（`curl`、`wget`、`ping`、`dig`、`traceroute`、`nc`、`socat`、`nmap`、`tcpdump`、`ssh`/`sshpass`、`redis-cli`、`psql`、`sqlite3`、`htop`、`strace`、`jq`、`tmux` 等）。
+
+需要时在 `docker run` 加上 `--with-pi` 并映射 `8081` 端口：
+
+```bash
+docker run -d --name ucm-accept-gui \
+  -p 8080:8080 -p 8081:8081 \
+  --add-host=host.docker.internal:host-gateway \
+  -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
+  -v /data/ucm-outputs:/data/outputs \
+  -e UCM_BASE_URL=http://<容器视角的被测服务地址>/v1 \
+  -e UCM_MODEL=<模型名> \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 \
+  --with-pi --gui --host 0.0.0.0 --port 8080
+```
+
+- 启动后访问 `http://<服务器IP>:8081`（或在 GUI 排障抽屉顶部点 **`pi-web ↗`**）；
+- 也可直接用终端进入 `pi`：`docker exec -it ucm-accept-gui pi`；
+- 不加 `--with-pi` 时容器默认静默不占 `8081` 端口；如需最小化纯 Python 镜像，自建时传 `--build-arg WITH_PI=0`。

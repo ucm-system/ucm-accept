@@ -123,6 +123,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-browser", action="store_true", help="GUI 启动时不自动打开浏览器")
     parser.add_argument("--doctor", action="store_true", help="执行现场环境自检")
     parser.add_argument("--probe", action="store_true", help="自检时探测服务连通性")
+    parser.add_argument("--assistant", action="store_true", help="启动现网 AI 排障助手（CLI 交互对话，诊断网络/挂载/日志）")
+    parser.add_argument("--ask", help="向 AI 排障助手单次提问并退出（例：--ask '为什么连不上服务'）")
+    parser.add_argument("--image", action="append", default=[], help="附带本地图片给 AI 排障助手（可重复传多张）")
+    parser.add_argument("--assistant-url", help="AI 排障助手独立推理地址（可选，避免压测期间干扰被测服务）")
+    parser.add_argument("--assistant-model", help="AI 排障助手独立模型名（可选）")
+    parser.add_argument("--assistant-api-key", help="AI 排障助手独立 API Key（可选）")
+    parser.add_argument("--allow-bash", action="store_true", help="允许 AI 排障助手执行 Shell/Bash 命令（默认关闭）")
     parser.add_argument("--version", action="version", version=f"ucm-accept {__version__}")
     return parser
 
@@ -464,7 +471,7 @@ def _print_menu(service: AcceptanceService) -> None:
     print(" 执行  [编号] 跑单项/组合（如 1,3-5）  [A] 执行所选范围  [M] 补跑并合并  [T] 选择范围")
     print(" 配置  [C] 每项测试配置  [S] 服务/模型/指标/署名  [P] 资产包导入与校验")
     print(" 结果  [R] 最近报告  [L] 历史对比  [E] 导出 HTML/PDF/打包")
-    print(" 工具  [D] 环境自检  [G] 打开 GUI（浏览器版）  [Q] 退出")
+    print(" 工具  [D] 环境自检  [H] AI 排障助手  [G] 打开 GUI（浏览器版）  [Q] 退出")
     print(DIM("-" * width))
 
 
@@ -1218,6 +1225,321 @@ def _rerun_merge_menu(service: AcceptanceService, progress) -> None:
         print(RED(f"补跑失败：{exc}"))
 
 
+# ---------------------------------------------------------------- Assistant (Diagnostic Harness)
+
+
+def _build_assistant_override(config: Config, args: argparse.Namespace):
+    from .engine.base import Endpoint
+    from .harness.context import endpoint_from_config
+
+    url = getattr(args, "assistant_url", None) or os.environ.get("UCM_ASSISTANT_BASE_URL", "")
+    model = getattr(args, "assistant_model", None) or os.environ.get("UCM_ASSISTANT_MODEL", "")
+    key = getattr(args, "assistant_api_key", None) or os.environ.get("UCM_ASSISTANT_API_KEY", "")
+    if not url and not model:
+        return None
+    base = endpoint_from_config(config)
+    return Endpoint(
+        base_url=(url or base.base_url).strip(),
+        model=(model or base.model).strip(),
+        api_key=(key if key else base.api_key),
+        timeout_s=base.timeout_s,
+        connect_timeout_s=base.connect_timeout_s,
+        no_proxy=base.no_proxy,
+        verify_ssl=base.verify_ssl,
+    )
+
+
+def _try_rich():
+    """Return rich primitives if installed, else None (zero hard dependency)."""
+    try:
+        from rich.console import Console
+        from rich.live import Live
+        from rich.markdown import Markdown
+        from rich.panel import Panel
+        from rich.table import Table
+
+        return Console, Live, Markdown, Panel, Table
+    except ImportError:
+        return None
+
+
+def _run_assistant_cli(
+    config: Config,
+    args: argparse.Namespace,
+    *,
+    is_mock: bool = False,
+) -> int:
+    from .engine.chat import ChatClient
+    from .harness import DiagnosticHarness, load_image_attachment
+
+    override_ep = _build_assistant_override(config, args)
+    assist_service = AcceptanceService(
+        config,
+        mode="mock" if is_mock else "live",
+        mock_profile=getattr(args, "profile", "nominal") or "nominal",
+        mock_delay_ms=0 if getattr(args, "fast", False) else None,
+    )
+    harness = DiagnosticHarness(
+        lambda: assist_service.config,
+        is_running_provider=lambda: bool(assist_service.running),
+        service_provider=lambda: assist_service,
+        override_endpoint=override_ep,
+        mock_mode=is_mock,
+        allow_bash=bool(getattr(args, "allow_bash", False)),
+    )
+
+    rich_mods = _try_rich()
+    console = rich_mods[0]() if rich_mods is not None else None
+    use_rich_live = bool(rich_mods is not None and sys.stdout.isatty())
+
+    stream_state: dict[str, Any] = {"streamed": False, "buf": "", "live": None}
+
+    def _stop_live() -> None:
+        live = stream_state.get("live")
+        if live is not None:
+            try:
+                live.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            stream_state["live"] = None
+        stream_state["buf"] = ""
+
+    def _on_event(ev: dict[str, Any]) -> None:
+        etype = ev.get("type")
+        if etype == "tool_start":
+            _stop_live()
+            if stream_state["streamed"] and not use_rich_live:
+                print()
+                stream_state["streamed"] = False
+            if console is not None:
+                console.print(f"  [dim]⏳ [工具 #{ev.get('step')}] 正在执行 [cyan]{ev.get('tool')}[/cyan] ...[/dim]")
+            else:
+                print(DIM(f"  [工具 #{ev.get('step')}] 正在执行 {ev.get('tool')} ..."), flush=True)
+        elif etype == "tool_done":
+            tr = ev.get("trace") or {}
+            ok = bool(tr.get("ok"))
+            if console is not None:
+                mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
+                console.print(f"  {mark} [bold]{tr.get('tool')}[/bold] [dim]({tr.get('duration_ms')}ms)[/dim]")
+            else:
+                mark = GREEN("✓") if ok else RED("✗")
+                print(DIM(f"  {mark} {tr.get('tool')} ({tr.get('duration_ms')}ms)"), flush=True)
+        elif etype == "delta":
+            chunk = str(ev.get("content", ""))
+            if not chunk:
+                return
+            stream_state["streamed"] = True
+            if use_rich_live and rich_mods is not None and console is not None:
+                _, LiveCls, MarkdownCls, _, _ = rich_mods
+                stream_state["buf"] += chunk
+                if stream_state["live"] is None:
+                    live = LiveCls(
+                        MarkdownCls(stream_state["buf"]),
+                        console=console,
+                        refresh_per_second=15,
+                        vertical_overflow="visible",
+                    )
+                    live.start()
+                    stream_state["live"] = live
+                else:
+                    stream_state["live"].update(MarkdownCls(stream_state["buf"]))
+            else:
+                if not stream_state["buf"]:
+                    print()
+                stream_state["buf"] += chunk
+                print(chunk, end="", flush=True)
+
+    def _print_final_markdown(text: str) -> None:
+        if rich_mods is not None and console is not None:
+            _, _, MarkdownCls, _, _ = rich_mods
+            console.print()
+            console.print(MarkdownCls(text))
+        else:
+            print("\n" + text)
+
+    def _print_tools_table() -> None:
+        active = harness.active_tool_names()
+        specs = harness.registry.describe_all()
+        if rich_mods is not None and console is not None:
+            _, _, _, _, TableCls = rich_mods
+            tbl = TableCls(title="内置排障与验收工具", show_lines=False)
+            tbl.add_column("工具名", style="cyan", no_wrap=True)
+            tbl.add_column("状态", no_wrap=True)
+            tbl.add_column("类型", no_wrap=True)
+            tbl.add_column("说明")
+            for s in specs:
+                name = s["name"]
+                status = "[green]✓ 启用[/green]" if name in active else "[yellow]✗ 关闭[/yellow]"
+                kind = "只读" if s["read_only"] else ("高危 Shell" if name == "run_bash" else "受控执行")
+                tbl.add_row(name, status, kind, s["description"][:70])
+            console.print(tbl)
+        else:
+            print(BOLD("\n── 内置排障与验收工具 ──"))
+            for s in specs:
+                name = s["name"]
+                mark = GREEN("✓") if name in active else YELLOW("✗")
+                print(f"  {mark} {name:<28} {DIM(s['description'][:60])}")
+
+    def _print_help() -> None:
+        lines = [
+            "/doctor            一键巡检网络 + 存储挂载 + 最近日志",
+            "/probe             检测当前模型连通性与 Tool Calling 支持",
+            "/tools             查看所有内置工具及启用状态",
+            "/bash \\[on|off]    切换允许执行 Shell/Bash 命令权限（默认关闭）"
+            if rich_mods is not None
+            else "/bash [on|off]     切换允许执行 Shell/Bash 命令权限（默认关闭）",
+            "/image <路径>      附带本地截图（将在下一条提问一并发送）",
+            "/export            导出当前排障对话为 Markdown 记录",
+            "/new               开启全新排障对话（清空上下文）",
+            "/reset             清空当前对话上下文",
+            "/exit              退出排障助手",
+        ]
+        if rich_mods is not None and console is not None:
+            _, _, _, PanelCls, _ = rich_mods
+            console.print(PanelCls("\n".join(lines), title="可用斜杠命令", border_style="cyan"))
+        else:
+            print(BOLD("\n── 可用斜杠命令 ──"))
+            for ln in lines:
+                print(f"  {ln}")
+
+    def _run_probe_cmd() -> None:
+        ep = harness.active_endpoint()
+        if not ep.base_url or not ep.model:
+            print(YELLOW("尚未配置服务地址或模型名。"))
+            return
+        if is_mock:
+            print(GREEN(f"✓ 模拟模式连通（{ep.model}） · 工具调用可用"))
+            return
+        client = ChatClient(ep)
+        res = client.probe()
+        if not res.connected:
+            print(RED(f"✗ {res.message}"))
+            return
+        lat = f" ({res.latency_ms:.1f}ms)" if res.latency_ms is not None else ""
+        tc_ok, tc_msg = client.probe_tool_calling()
+        tc_note = GREEN("工具调用可用") if tc_ok else YELLOW(f"不支持工具调用（将自动降级）：{tc_msg}")
+        print(GREEN(f"✓ {res.message}{lat}") + " · " + tc_note)
+
+    def _load_images(paths: list[str]) -> list[Any]:
+        loaded = []
+        for raw in paths:
+            try:
+                loaded.append(load_image_attachment(clean_user_path(raw)))
+            except Exception as exc:  # noqa: BLE001
+                print(RED(f"加载图片失败（{raw}）：{exc}"))
+        return loaded
+
+    initial_images = _load_images(list(getattr(args, "image", None) or []))
+    ask_text = getattr(args, "ask", None)
+    if ask_text:
+        stream_state.update(streamed=False, buf="", live=None)
+        turn = harness.run_turn(str(ask_text), images=initial_images, on_event=_on_event, stream=True)
+        _stop_live()
+        if turn.warning:
+            print(YELLOW(f"\n⚠ {turn.warning}"))
+        if turn.fallback_mode == "snapshot":
+            print(DIM("\n（服务未开启 Tool Calling，已自动切换环境快照降级模式）"))
+        if stream_state["streamed"]:
+            if not use_rich_live:
+                print()
+        else:
+            _print_final_markdown(turn.reply)
+        return 0
+
+    ep = harness.active_endpoint()
+    bash_tag = "⚠ Bash 已开启" if harness.allow_bash else "只读安全模式（Bash 默认关闭）"
+    mode_tag = " · 模拟模式" if is_mock else ""
+    if rich_mods is not None and console is not None:
+        _, _, _, PanelCls, _ = rich_mods
+        header_txt = (
+            f"[bold]端点：[/bold]{ep.base_url or '未配置'}   [bold]模型：[/bold][green]{ep.model or '未配置'}[/green]{mode_tag}\n"
+            f"[bold]权限：[/bold]{bash_tag}   [bold]工具：[/bold]{len(harness.active_tool_names())}/{len(harness.registry.names())}\n"
+            "[dim]命令：/help 帮助  /new 新对话  /doctor 巡检  /probe 测连通  /tools 工具  /bash on|off  /image <图>  /export 导出  /exit 退出[/dim]"
+        )
+        console.print(PanelCls(header_txt, title="UCM 现网 AI 排障助手 (CLI)", border_style="blue"))
+    else:
+        print(BOLD("\n── UCM 现网 AI 排障助手 (CLI) ──"))
+        print(DIM(f"  端点：{ep.base_url or '未配置'}   模型：{ep.model or '未配置'}{mode_tag}   [{bash_tag}]"))
+        print(DIM("  命令：/help 帮助  /new 新对话  /doctor 巡检  /probe 测连通  /tools 工具  /bash on|off  /image <图>  /export  /exit\n"))
+
+    pending_images = list(initial_images)
+    while True:
+        try:
+            prompt_prefix = f"[+{len(pending_images)}图] " if pending_images else ""
+            raw = input(CYAN(f"排障> {prompt_prefix}")).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if not raw:
+            continue
+        low = raw.lower()
+        if low in {"/exit", "/quit", "exit", "quit"}:
+            return 0
+        if low in {"/help", "/?"}:
+            _print_help()
+            continue
+        if low == "/tools":
+            _print_tools_table()
+            continue
+        if low == "/probe":
+            _run_probe_cmd()
+            continue
+        if low == "/bash" or low.startswith("/bash "):
+            arg = low[5:].strip()
+            if arg in {"on", "1", "true", "enable"}:
+                harness.allow_bash = True
+            elif arg in {"off", "0", "false", "disable"}:
+                harness.allow_bash = False
+            else:
+                harness.allow_bash = not harness.allow_bash
+            print(
+                YELLOW("⚠ 已开启 Bash 命令执行权限（已拦截高危破坏指令，单次超时 ≤30s）。")
+                if harness.allow_bash
+                else GREEN("✓ 已关闭 Bash 命令执行权限（恢复默认只读安全模式）。")
+            )
+            continue
+        if low in {"/new", "/reset"}:
+            harness.reset()
+            pending_images.clear()
+            print(GREEN("已开启全新排障对话。" if low == "/new" else "对话上下文已清空。"))
+            continue
+        if low == "/doctor":
+            snap, _ = harness.collect_preflight_snapshot(on_event=_on_event)
+            print("\n" + snap + "\n")
+            continue
+        if low == "/export":
+            try:
+                dest = harness.export_conversation()
+                print(GREEN(f"排障记录已导出：{dest}"))
+            except Exception as exc:  # noqa: BLE001
+                print(RED(f"导出失败：{exc}"))
+            continue
+        if low.startswith("/image "):
+            img_path = raw[7:].strip()
+            loaded = _load_images([img_path])
+            if loaded:
+                pending_images.extend(loaded)
+                print(GREEN(f"已附带图片：{loaded[0].name}（将在下一条提问一并发送）"))
+            continue
+
+        stream_state.update(streamed=False, buf="", live=None)
+        turn = harness.run_turn(raw, images=pending_images or None, on_event=_on_event, stream=True)
+        _stop_live()
+        pending_images.clear()
+        if turn.warning:
+            print(YELLOW(f"\n⚠ {turn.warning}"))
+        if turn.fallback_mode == "snapshot":
+            print(DIM("\n（服务未开启 Tool Calling，已自动切换环境快照降级模式）"))
+        if stream_state["streamed"]:
+            if not use_rich_live:
+                print("\n")
+            else:
+                print()
+        else:
+            _print_final_markdown(turn.reply)
+            print()
+
+
 # ---------------------------------------------------------------- GUI
 
 
@@ -1332,10 +1654,12 @@ def _interactive(service: AcceptanceService, args: argparse.Namespace) -> int:
         elif normalized == "D":
             probe = _prompt("探测服务连通性 y/N", "N").lower() == "y"
             _doctor(service.config, argparse.Namespace(mock=service.mode == "mock", probe=probe))
+        elif normalized == "H":
+            _run_assistant_cli(service.config, args, is_mock=(service.mode == "mock"))
         elif normalized == "G":
             _launch_gui(service, args)
         else:
-            print(YELLOW("无效选择，请输入 1-5 / A / M / T / C / S / P / R / L / E / D / G / Q。"))
+            print(YELLOW("无效选择，请输入 1-5 / A / M / T / C / S / P / R / L / E / D / H / G / Q。"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1350,6 +1674,8 @@ def main(argv: list[str] | None = None) -> int:
         getattr(args, "import_assets", None)
         or getattr(args, "compare", None)
         or getattr(args, "doctor", False)
+        or getattr(args, "assistant", False)
+        or getattr(args, "ask", None)
     )
     try:
         config = load_config(args.config, overrides=pre_overrides or None, validate=False)
@@ -1438,6 +1764,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.doctor:
         return _doctor(config, args)
+    if getattr(args, "assistant", False) or getattr(args, "ask", None):
+        return _run_assistant_cli(config, args, is_mock=bool(args.mock))
     if args.gui:
         from .webapp import main as web_main
 

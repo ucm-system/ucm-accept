@@ -465,7 +465,10 @@ jobs:
           docker run --rm "${IMAGE}" --version
           # 确认容器内安装包带 GUI 静态页（缺 index.html 时容器 GUI 会 500）
           docker run --rm --entrypoint python "${IMAGE}" -c "import pathlib, ucm_accept; p = pathlib.Path(ucm_accept.__file__).parent / 'resources' / 'web' / 'index.html'; assert p.is_file(), p"
+          # 确认容器内常用网络/存储诊断工具、OpenJDK、vdbench 与 pi / pi-web 就绪
+          docker run --rm --entrypoint sh "${IMAGE}" -c "for cmd in curl ping dig nc ss jq java vdbench pi pi-web; do command -v \$cmd >/dev/null || { echo \"missing \$cmd\"; exit 1; }; done"
           docker run --rm "${IMAGE}" --mock --fast --item perf --outputs /tmp/docker-smoke
+          docker run --rm "${IMAGE}" --mock --ask "检查网络与存储挂载状态" --outputs /tmp/docker-smoke
           mkdir -p dist
           docker save "${IMAGE}" | gzip -1 > "dist/ucm-accept-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.tar.gz"
           ls -lh dist/*.tar.gz

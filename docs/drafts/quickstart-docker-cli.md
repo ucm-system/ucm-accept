@@ -603,3 +603,51 @@ huggingface-cli download Qwen/Qwen2.5-0.5B-Instruct \
 原因：deb 路线的引擎依赖宿主机 glibc。早期版本构建机 glibc 为 2.42，高于 Ubuntu 24.04 的 2.39，安装后所有测试项立即失败；现构建钉在 ubuntu-22.04、glibc ≤ 2.35。
 
 处理：`sudo dpkg -i ucm-accept_{{VERSION}}_amd64.deb` 装到宿主机（`/opt/ucm-accept` + `/usr/bin/ucm-accept`），资源包解到 `/opt/ucm-accept/assets`，或 `export UCM_ASSETS_DIR={路径}`。其余 CLI 用法与容器一致。装之前核对宿主机的 glibc 版本。deb 路线若显示 `EvalScope 未找到/未内置`，用 `ucm-accept-offline-tooling-{{VERSION}}-amd64.tar.gz` 补齐。
+
+---
+
+## 附录：CLI 排障助手与容器内置 `pi` / `pi-web` 工具箱
+
+### 1. 内置 CLI 排障助手（Python Harness）
+
+- **交互菜单入口**：`ucm-accept` 菜单中按 **`[H]`** 进入 AI 排障助手；
+- **命令行直达**：
+
+```bash
+# 交互式流式排障（支持 /doctor 一键巡检、/image <路径> 传图、/export 导出记录）
+docker run --rm -it \
+  -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
+  -v /data/ucm:/data \
+  --add-host=host.docker.internal:host-gateway \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 \
+  --assistant --base-url http://host.docker.internal:8801/v1 --model <模型名>
+
+# 单次提问并退出（可选 --allow-bash 允许执行受控 Shell 诊断命令，默认关闭）
+docker run --rm \
+  -v /data/ucm/assets:/opt/ucm-accept/assets:ro \
+  -v /data/ucm:/data \
+  --add-host=host.docker.internal:host-gateway \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 \
+  --ask "请检查网络连通性、/data/outputs 权限和挂载状态" \
+  --base-url http://host.docker.internal:8801/v1 --model <模型名>
+```
+
+### 2. 容器内置 `pi` / `pi-web` 与常用诊断工具
+
+CI 镜像默认内置 `pi`、`pi-web`、UCM 排障 Skill，以及网络/存储/中间件排障工具（`curl`、`wget`、`ping`、`dig`、`traceroute`、`nc`、`socat`、`nmap`、`tcpdump`、`ssh`/`sshpass`、`redis-cli`、`psql`、`sqlite3`、`htop`、`strace`、`jq`、`tmux` 等）：
+
+```bash
+# 直接以容器入口启动终端 Agent pi（自动读取 UCM_BASE_URL / UCM_MODEL 生成配置）
+docker run --rm -it --network host \
+  -v /data/ucm:/data \
+  -e UCM_BASE_URL=http://127.0.0.1:8801/v1 \
+  -e UCM_MODEL=<模型名> \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 pi
+
+# 或单独启动 pi-web 浏览器工作台（端口 8081）
+docker run --rm -it -p 8081:8081 \
+  -v /data/ucm:/data \
+  -e UCM_BASE_URL=http://host.docker.internal:8801/v1 \
+  -e UCM_MODEL=<模型名> \
+  ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 pi-web --host 0.0.0.0 --port 8081
+```

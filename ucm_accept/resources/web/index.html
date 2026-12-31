@@ -259,6 +259,161 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
 .log-item.accuracy{color:#7ee787}.log-item.agent{color:#56d4dd}.log-item.run{color:#8b949e}
 .log .log-warn{color:#d29922}.log .log-err{color:#f85149}.log .log-success{color:#3fb950}
 .log .log-cmd{color:#a5d6ff}
+/* ---------- AI 排障助手抽屉（shadcn/Zinc 风格 · 宽屏/全屏 · 流式 Markdown） ---------- */
+.assist-fab{position:fixed;right:24px;bottom:24px;z-index:210;display:inline-flex;align-items:center;gap:8px;
+  background:#18181b;color:#fafafa;padding:11px 18px;border-radius:999px;font-size:13px;font-weight:600;
+  border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.22)}
+.assist-fab:hover{background:#09090b;transform:translateY(-1px)}
+.assist-fab .fab-dot{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.22)}
+.assist-backdrop{display:none;position:fixed;inset:0;background:rgba(9,9,11,.42);z-index:270;backdrop-filter:blur(3px)}
+.assist-backdrop.show{display:block}
+.assist-drawer{position:fixed;top:12px;right:12px;bottom:12px;width:min(1040px,96vw);min-width:520px;max-width:calc(100vw - 24px);
+  background:#ffffff;border:1px solid #e4e4e7;border-radius:16px;z-index:280;
+  box-shadow:0 24px 64px rgba(0,0,0,.20);display:flex;overflow:hidden;
+  transform:translateX(104%);transition:transform .24s var(--ease)}
+.assist-drawer.open{transform:translateX(0)}
+.assist-drawer.fullscreen{top:0;right:0;bottom:0;left:0;width:100vw !important;max-width:100vw;border-radius:0;border:none}
+.assist-resizer{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:ew-resize;z-index:10}
+.assist-resizer:hover{background:rgba(24,24,27,.08)}
+.assist-sidebar{width:264px;flex:none;background:#fafafa;border-right:1px solid #e4e4e7;display:flex;flex-direction:column}
+.assist-drawer.compact-side .assist-sidebar{display:none}
+@media (max-width:780px){.assist-sidebar{display:none}.assist-drawer{min-width:0;width:calc(100vw - 16px);right:8px;top:8px;bottom:8px}}
+.assist-side-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:10px 10px 8px;border-bottom:1px solid #e4e4e7}
+.assist-side-tab{background:transparent;color:#71717a;border-radius:8px;padding:6px 8px;font-size:12px;font-weight:600;border:1px solid transparent}
+.assist-side-tab:hover{color:#18181b;background:#f4f4f5}
+.assist-side-tab.active{background:#ffffff;color:#09090b;border-color:#e4e4e7;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.assist-side-panel{flex:1 1 0;min-height:0;display:none;flex-direction:column;overflow:hidden}
+.assist-side-panel.active{display:flex}
+.assist-side-head{padding:10px 10px 8px;border-bottom:1px solid #f4f4f5}
+.assist-new-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:#18181b;color:#fafafa;padding:8px 12px;border-radius:9px;font-size:12.5px;font-weight:600}
+.assist-new-btn:hover{background:#27272a}
+.assist-settings-body{flex:1 1 0;overflow:auto;padding:12px 12px 16px;display:flex;flex-direction:column;gap:14px}
+.assist-set-sec{display:flex;flex-direction:column;gap:7px}
+.assist-set-title{font-size:11.5px;font-weight:700;color:#52525b;letter-spacing:.02em;display:flex;align-items:center;justify-content:space-between}
+.assist-set-sec input[type=text],.assist-set-sec input[type=password]{padding:7px 9px;font-size:12px;border-radius:8px;border-color:#e4e4e7}
+.assist-probe-box{font-size:11.5px;line-height:1.5;color:#71717a;padding:6px 8px;border-radius:8px;background:#f4f4f5}
+.assist-probe-box.ok{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.assist-probe-box.bad{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+.assist-bash-card{padding:10px;border-radius:10px;border:1px solid #e4e4e7;background:#fff;display:flex;flex-direction:column;gap:6px}
+.assist-bash-card.on{border-color:#f59e0b;background:#fffbeb}
+.assist-bash-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:600;color:#09090b}
+.assist-bash-desc{font-size:11px;color:#71717a;line-height:1.45}
+.assist-tool-chk-list{display:flex;flex-direction:column;gap:5px}
+.assist-tool-chk{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border-radius:8px;background:#fff;border:1px solid #e4e4e7;cursor:pointer;font-size:11.5px}
+.assist-tool-chk:hover{border-color:#d4d4d8}
+.assist-tool-chk input{margin-top:2px;accent-color:#18181b;flex:none}
+.assist-tool-chk strong{display:block;color:#18181b;font-weight:600;font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:11px}
+.assist-tool-chk span{display:block;color:#71717a;font-size:11px;line-height:1.35;margin-top:1px}
+.assist-badge.bash-on{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.assist-sessions{flex:1 1 0;overflow:auto;padding:8px}
+.assist-sess-item{display:flex;align-items:center;gap:6px;padding:8px 10px;border-radius:8px;cursor:pointer;
+  font-size:12.5px;color:#3f3f46;transition:background .15s}
+.assist-sess-item:hover{background:#f4f4f5}
+.assist-sess-item.active{background:#e4e4e7;color:#09090b;font-weight:600}
+.assist-sess-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.assist-sess-del{opacity:0;background:none;color:#71717a;padding:2px 5px;font-size:12px;border-radius:6px}
+.assist-sess-item:hover .assist-sess-del{opacity:1}
+.assist-sess-del:hover{color:#dc2626;background:#fee2e2}
+.assist-side-foot{padding:10px 12px;border-top:1px solid #e4e4e7;font-size:11.5px;color:#71717a;line-height:1.55}
+.assist-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;background:#ffffff}
+.assist-head{padding:12px 18px;border-bottom:1px solid #e4e4e7;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.assist-head-title{display:flex;align-items:center;gap:8px;flex:1;min-width:160px}
+.assist-head h3{margin:0;font-size:15px;font-weight:700;color:#09090b;letter-spacing:-.01em}
+.assist-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;
+  background:#f4f4f5;color:#52525b;border:1px solid #e4e4e7}
+.assist-badge.live{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.assist-icon-btn{background:#fff;color:#3f3f46;border:1px solid #e4e4e7;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:500}
+.assist-icon-btn:hover{background:#f4f4f5;color:#09090b;border-color:#d4d4d8}
+.assist-warn{display:none;margin:10px 20px 0;padding:9px 14px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;line-height:1.5}
+.assist-warn.show{display:block}
+.assist-override{display:none;padding:12px 20px;border-bottom:1px solid #e4e4e7;background:#fafafa}
+.assist-override.show{display:block}
+.assist-msgs{flex:1 1 0;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:18px;background:#ffffff}
+.assist-msgs-inner{width:100%;max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.assist-welcome{margin:auto;max-width:680px;width:100%;padding:18px 4px}
+.assist-welcome h4{margin:0 0 6px;font-size:19px;font-weight:700;color:#09090b;letter-spacing:-.02em}
+.assist-welcome p{margin:0 0 18px;font-size:13px;color:#71717a;line-height:1.6}
+.assist-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:640px){.assist-cards{grid-template-columns:1fr}}
+.assist-card{text-align:left;background:#fff;border:1px solid #e4e4e7;border-radius:12px;padding:13px 14px;cursor:pointer;
+  transition:border-color .16s,box-shadow .16s,background .16s;white-space:normal}
+.assist-card:hover{border-color:#18181b;background:#fafafa;box-shadow:0 4px 12px rgba(0,0,0,.04)}
+.assist-card strong{display:block;font-size:13px;color:#09090b;margin-bottom:4px}
+.assist-card span{display:block;font-size:12px;color:#71717a;font-weight:400;line-height:1.45}
+.assist-turn{display:flex;gap:12px;align-items:flex-start}
+.assist-turn.user{justify-content:flex-end}
+.assist-avatar{width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;
+  font-size:12px;font-weight:700;background:#18181b;color:#fafafa;margin-top:2px}
+.assist-bubble{min-width:0;max-width:100%}
+.assist-turn.user .assist-bubble{max-width:78%;background:#18181b;color:#fafafa;padding:10px 15px;border-radius:14px;
+  border-bottom-right-radius:4px;font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.assist-turn.bot .assist-bubble{flex:1;min-width:0}
+/* Tool timeline */
+.assist-tools-box{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.assist-tool-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border-radius:8px;font-size:12px;
+  background:#f4f4f5;border:1px solid #e4e4e7;color:#3f3f46;width:fit-content;max-width:100%}
+.assist-tool-pill.running{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
+.assist-tool-pill .spin{width:11px;height:11px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:aspin .7s linear infinite}
+@keyframes aspin{to{transform:rotate(360deg)}}
+.assist-tool-item{border:1px solid #e4e4e7;border-radius:10px;background:#fafafa;overflow:hidden}
+.assist-tool-item summary{list-style:none;cursor:pointer;padding:7px 11px;font-size:12px;color:#3f3f46;display:flex;align-items:center;gap:8px;font-weight:500}
+.assist-tool-item summary::-webkit-details-marker{display:none}
+.assist-tool-item summary:hover{background:#f4f4f5}
+.assist-tool-item pre{margin:0;padding:10px 12px;border-top:1px solid #e4e4e7;background:#09090b;color:#e4e4e7;
+  font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.5;max-height:220px;overflow:auto;white-space:pre-wrap}
+/* Markdown prose */
+.assist-md{font-size:13.5px;line-height:1.7;color:#18181b;word-break:break-word}
+.assist-md p{margin:0 0 10px}
+.assist-md p:last-child{margin-bottom:0}
+.assist-md h1,.assist-md h2,.assist-md h3,.assist-md h4{margin:14px 0 8px;font-weight:700;color:#09090b;line-height:1.35}
+.assist-md h1{font-size:18px}.assist-md h2{font-size:16px}.assist-md h3{font-size:14.5px}.assist-md h4{font-size:13.5px}
+.assist-md ul,.assist-md ol{margin:6px 0 10px;padding-left:20px}
+.assist-md li{margin:3px 0}
+.assist-md blockquote{margin:8px 0 10px;padding:8px 12px;border-left:3px solid #d4d4d8;background:#fafafa;color:#52525b;border-radius:0 8px 8px 0}
+.assist-md code{font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:12px;background:#f4f4f5;color:#09090b;padding:2px 5px;border-radius:5px;border:1px solid #e4e4e7}
+.assist-md hr{border:0;border-top:1px solid #e4e4e7;margin:12px 0}
+.assist-md table{width:100%;border-collapse:collapse;margin:10px 0 12px;font-size:12.5px;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden}
+.assist-md th{background:#fafafa;color:#3f3f46;font-weight:600;text-align:left;padding:7px 10px;border-bottom:1px solid #e4e4e7}
+.assist-md td{padding:7px 10px;border-top:1px solid #f4f4f5;color:#18181b}
+.assist-code-block{margin:10px 0 12px;border-radius:10px;overflow:hidden;border:1px solid #27272a;background:#09090b}
+.assist-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 12px;background:#18181b;color:#a1a1aa;font-size:11.5px;font-family:"SF Mono",ui-monospace,Consolas,monospace}
+.assist-code-copy{background:transparent;color:#d4d4d8;border:1px solid #3f3f46;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:500}
+.assist-code-copy:hover{background:#27272a;color:#fff}
+.assist-code-block pre{margin:0;padding:11px 14px;overflow:auto;color:#e6edf3;font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6}
+.assist-code-block pre code{background:none;border:none;padding:0;color:inherit;font-size:inherit}
+/* 离线代码语法高亮配色（GitHub Dark / One Dark 风格） */
+.hl-cm{color:#8b949e;font-style:italic}
+.hl-str{color:#a5d6ff}
+.hl-kw{color:#ff7b72;font-weight:600}
+.hl-cmd{color:#d2a8ff}
+.hl-flag{color:#79c0ff}
+.hl-num{color:#f2cc60}
+.hl-key{color:#7ee787}
+.assist-cursor{display:inline-block;width:7px;height:14px;background:#18181b;vertical-align:text-bottom;margin-left:2px;animation:acursor .9s steps(1) infinite}
+@keyframes acursor{50%{opacity:0}}
+.assist-msg-actions{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:#71717a}
+.assist-msg-actions button{background:none;color:#71717a;border:1px solid #e4e4e7;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:500}
+.assist-msg-actions button:hover{background:#f4f4f5;color:#09090b}
+/* Composer */
+.assist-foot{padding:12px 20px 16px;border-top:1px solid #e4e4e7;background:#ffffff}
+.assist-composer{max-width:820px;margin:0 auto;border:1px solid #d4d4d8;border-radius:14px;background:#fff;
+  padding:8px 10px;transition:border-color .16s,box-shadow .16s}
+.assist-composer:focus-within{border-color:#18181b;box-shadow:0 0 0 3px rgba(24,24,27,.08)}
+.assist-img-strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.assist-img-strip:empty{display:none}
+.assist-thumb{position:relative;width:56px;height:56px;border-radius:8px;overflow:hidden;border:1px solid #e4e4e7}
+.assist-thumb img{width:100%;height:100%;object-fit:cover}
+.assist-thumb button{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;background:rgba(9,9,11,.75);color:#fff;font-size:11px;padding:0;line-height:18px}
+.assist-composer textarea{width:100%;resize:none;border:none;outline:none;font-family:inherit;font-size:13.5px;line-height:1.55;
+  padding:4px 4px 6px;min-height:42px;max-height:160px;background:transparent;color:#09090b}
+.assist-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid #f4f4f5}
+.assist-composer-left{display:flex;align-items:center;gap:8px}
+.assist-hint{font-size:11px;color:#a1a1aa}
+.assist-send-btn{background:#18181b;color:#fafafa;border-radius:9px;padding:7px 16px;font-size:12.5px;font-weight:600}
+.assist-send-btn:hover{background:#27272a}
+.assist-send-btn.stop{background:#dc2626}
+.assist-send-btn.stop:hover{background:#b91c1c}
 </style>
 </head>
 <body>
@@ -433,6 +588,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
         <button class="link" id="log-wrap-toggle" onclick="toggleLogWrap()">自动换行：开</button>
         <button class="link" onclick="copyLog()">复制</button>
         <button class="link" onclick="window.open('/api/log/download')">下载</button>
+        <button class="link" onclick="openAssistantWithPrompt('请读取最近运行日志，帮我定位报错原因并给出修复命令。')">AI 诊断日志</button>
         <button class="link" id="log-expand-toggle" onclick="toggleLogExpand()">全屏</button>
         <span style="flex:1"></span>
         <select id="log-theme" onchange="applyLogTheme(this.value)" style="width:auto;padding:4px 8px;font-size:12px">
@@ -503,6 +659,94 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
   <footer>UCM Inference Acceleration Acceptance · v<span id="ver"></span> · 测试由 EvalScope 原生执行</footer>
 </main>
 <div class="toast" id="toast"></div>
+
+<!-- AI 现网排障助手抽屉（宽屏/全屏 · 会话列表 · 流式 Markdown） -->
+<button type="button" class="assist-fab" id="assist-fab" onclick="toggleAssistant(true)">
+  <span class="fab-dot"></span><span>AI 排障助手</span>
+</button>
+<div class="assist-backdrop" id="assist-backdrop" onclick="toggleAssistant(false)"></div>
+<aside class="assist-drawer" id="assist-drawer" aria-label="AI 现网排障助手">
+  <div class="assist-resizer" id="assist-resizer" title="拖拽调整宽度"></div>
+  <div class="assist-sidebar">
+    <div class="assist-side-tabs">
+      <button type="button" class="assist-side-tab active" id="assist-tab-sessions" onclick="switchAssistSideTab('sessions')">会话</button>
+      <button type="button" class="assist-side-tab" id="assist-tab-settings" onclick="switchAssistSideTab('settings')">⚙ 设置</button>
+    </div>
+    <div class="assist-side-panel active" id="assist-panel-sessions">
+      <div class="assist-side-head">
+        <button type="button" class="assist-new-btn" onclick="createAssistantSession()">＋ 新建排障对话</button>
+      </div>
+      <div class="assist-sessions" id="assist-sessions"></div>
+    </div>
+    <div class="assist-side-panel" id="assist-panel-settings">
+      <div class="assist-settings-body">
+        <div class="assist-set-sec">
+          <div class="assist-set-title"><span>模型与连通性</span><span style="font-weight:400;color:#a1a1aa">留空复用左侧</span></div>
+          <input type="text" id="assist-url" placeholder="服务地址 http://.../v1" oninput="refreshAssistantModelBadge()">
+          <input type="text" id="assist-model" placeholder="模型名称" oninput="refreshAssistantModelBadge()">
+          <input type="password" id="assist-key" placeholder="API Key（可选）">
+          <button type="button" class="assist-icon-btn" id="assist-probe-btn" style="width:100%;padding:7px" onclick="probeAssistantEndpoint()">检测连通与工具支持</button>
+          <div class="assist-probe-box" id="assist-probe-res">尚未检测</div>
+        </div>
+        <div class="assist-set-sec">
+          <div class="assist-set-title"><span>高危执行权限</span></div>
+          <div class="assist-bash-card" id="assist-bash-card">
+            <div class="assist-bash-row">
+              <span>允许执行 Bash 命令</span>
+              <label class="switch" style="transform:scale(.82);transform-origin:right center">
+                <input type="checkbox" id="assist-allow-bash" onchange="onAssistBashToggle()">
+                <span class="track"></span>
+              </label>
+            </div>
+            <div class="assist-bash-desc">默认关闭。开启后允许 AI 执行 curl/ping/df/mount 等排障命令（已拦截 rm -rf /、mkfs 等破坏指令，单次超时 ≤30s）。</div>
+          </div>
+        </div>
+        <div class="assist-set-sec">
+          <div class="assist-set-title"><span>内置诊断工具</span><span id="assist-tool-cnt" style="font-weight:400;color:#71717a">6/6</span></div>
+          <div class="assist-tool-chk-list" id="assist-tool-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="assist-side-foot" id="assist-side-foot">
+      只读诊断模式 · 会话持久化至 outputs/diagnostics/
+    </div>
+  </div>
+  <div class="assist-main">
+    <div class="assist-head">
+      <div class="assist-head-title">
+        <h3>AI 现网排障助手</h3>
+        <span class="assist-badge" id="assist-model-badge">就绪</span>
+        <span class="assist-badge bash-on" id="assist-bash-badge" style="display:none">⚠ Bash 已开启</span>
+      </div>
+      <a id="assist-pi-link" href="#" target="_blank" rel="noopener" class="assist-icon-btn" style="display:none;text-decoration:none;color:#0071e3">pi-web ↗</a>
+      <button type="button" class="assist-icon-btn" onclick="switchAssistSideTab('settings')">模型/工具设置</button>
+      <button type="button" class="assist-icon-btn" onclick="exportAssistantDiag()">导出 MD</button>
+      <button type="button" class="assist-icon-btn" id="assist-fs-btn" onclick="toggleAssistantFullscreen()">全屏</button>
+      <button type="button" class="assist-icon-btn" onclick="toggleAssistant(false)" title="关闭">✕</button>
+    </div>
+    <div class="assist-warn" id="assist-warn"></div>
+    <div class="assist-msgs" id="assist-msgs">
+      <div class="assist-msgs-inner" id="assist-msgs-inner"></div>
+    </div>
+    <div class="assist-foot">
+      <div class="assist-composer" id="assist-composer">
+        <div class="assist-img-strip" id="assist-img-strip"></div>
+        <textarea id="assist-input" rows="2" placeholder="描述现网问题，或按 Ctrl+V / 拖拽报错截图到此…"></textarea>
+        <div class="assist-composer-bar">
+          <div class="assist-composer-left">
+            <label class="assist-icon-btn" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px" title="上传报错截图">
+              <span>📷 截图</span>
+              <input type="file" id="assist-file" accept="image/*" multiple style="display:none" onchange="onAssistantFiles(this.files);this.value=''">
+            </label>
+            <button type="button" class="assist-icon-btn" onclick="resetAssistantChat()">清空当前</button>
+            <span class="assist-hint">Enter 发送 · Shift+Enter 换行</span>
+          </div>
+          <button type="button" class="assist-send-btn" id="assist-send" onclick="onAssistantSendOrStop()">发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</aside>
 
 <!-- 通用确认弹窗（替代 window.confirm） -->
 <div class="modal-mask" id="confirm-modal" role="dialog" aria-modal="true">
@@ -2279,6 +2523,740 @@ async function saveConfig() {
   document.getElementById('save-status').textContent =
     r.ok ? `✅ 已保存：${d.saved}（含当前页面全部配置，下次启动可用 --config 复用）` : `❌ ${d.detail || '保存失败'}`;
 }
+
+// ---------- AI 现网排障助手（流式 SSE + 离线 Markdown + 多会话 + 宽屏/全屏） ----------
+let assistBusy = false;
+let assistAbort = null;
+let assistImages = [];
+let assistSessionId = 'default';
+
+function renderInlineMd(text) {
+  let s = escapeHtml(text);
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+
+function highlightCode(rawCode, lang) {
+  const l = String(lang || '').toLowerCase();
+  const escaped = escapeHtml(rawCode);
+  if (l === 'json') {
+    return escaped.replace(
+      /(&quot;(?:\\.|[^&])*?&quot;)(\s*:)?|\b(true|false|null)\b|\b(-?\d+(?:\.\d+)?)\b/g,
+      (m, str, colon, kw, num) => {
+        if (str) return colon ? `<span class="hl-key">${str}</span>${colon}` : `<span class="hl-str">${str}</span>`;
+        if (kw) return `<span class="hl-kw">${kw}</span>`;
+        if (num) return `<span class="hl-num">${num}</span>`;
+        return m;
+      }
+    );
+  }
+  if (l === 'yaml' || l === 'yml') {
+    return escaped.split('\n').map(line => {
+      if (/^\s*#/.test(line)) return `<span class="hl-cm">${line}</span>`;
+      return line.replace(
+        /^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:)(\s*)(.*)$/,
+        (_, pre, key, colon, sp, rest) => {
+          let v = rest;
+          if (/^(&quot;|&#39;).*(&quot;|&#39;)$/.test(v)) v = `<span class="hl-str">${v}</span>`;
+          else if (/^(true|false|null|~)$/i.test(v)) v = `<span class="hl-kw">${v}</span>`;
+          else if (/^-?\d+(?:\.\d+)?$/.test(v)) v = `<span class="hl-num">${v}</span>`;
+          return `${pre}<span class="hl-key">${key}</span>${colon}${sp}${v}`;
+        }
+      );
+    }).join('\n');
+  }
+  if (l === 'python' || l === 'py') {
+    return escaped.replace(
+      /(#[^\n]*)|(&quot;(?:\\.|[^&])*?&quot;|&#39;(?:\\.|[^&])*?&#39;)|\b(def|class|return|import|from|as|if|elif|else|for|while|in|try|except|with|True|False|None|and|or|not|raise|async|await)\b|\b(\d+(?:\.\d+)?)\b/g,
+      (m, cm, str, kw, num) => {
+        if (cm) return `<span class="hl-cm">${cm}</span>`;
+        if (str) return `<span class="hl-str">${str}</span>`;
+        if (kw) return `<span class="hl-kw">${kw}</span>`;
+        if (num) return `<span class="hl-num">${num}</span>`;
+        return m;
+      }
+    );
+  }
+  // bash / sh / shell / powershell / ps1 / default
+  return escaped.replace(
+    /(#[^\n]*)|(&quot;(?:\\.|[^&])*?&quot;|&#39;(?:\\.|[^&])*?&#39;)|(\s-{1,2}[A-Za-z0-9_.-]+)|\b(curl|docker|pip|python|python3|setx|ls|df|mount|nc|dig|ping|ss|ip|jq|grep|cat|chmod|chown|sudo|export|ucm-accept|evalscope|pi|pi-web)\b|\b(if|then|else|fi|for|do|done|in|and|or)\b/g,
+    (m, cm, str, flag, cmd, kw) => {
+      if (cm) return `<span class="hl-cm">${cm}</span>`;
+      if (str) return `<span class="hl-str">${str}</span>`;
+      if (flag) return `<span class="hl-flag">${flag}</span>`;
+      if (cmd) return `<span class="hl-cmd">${cmd}</span>`;
+      if (kw) return `<span class="hl-kw">${kw}</span>`;
+      return m;
+    }
+  );
+}
+
+function renderMarkdown(md) {
+  if (!md) return '';
+  const blocks = [];
+  let text = String(md).replace(/\r\n/g, '\n');
+  text = text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = blocks.length;
+    const safeLang = escapeHtml(lang || 'text');
+    const highlighted = highlightCode(code.replace(/\n$/, ''), lang || 'bash');
+    blocks.push(
+      `<div class="assist-code-block"><div class="assist-code-head"><span>${safeLang}</span>` +
+      `<button type="button" class="assist-code-copy" onclick="copyCodeBlock(this)">复制代码</button></div>` +
+      `<pre><code>${highlighted}</code></pre></div>`
+    );
+    return `\n@@CODE_BLOCK_${idx}@@\n`;
+  });
+
+  const lines = text.split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    const trimmed = ln.trim();
+    if (!trimmed) { i++; continue; }
+    if (/^@@CODE_BLOCK_\d+@@$/.test(trimmed)) {
+      const idx = Number(trimmed.replace(/\D/g, ''));
+      out.push(blocks[idx] || '');
+      i++; continue;
+    }
+    if (/^---+$/.test(trimmed) || /^\*\*\*+$/.test(trimmed)) {
+      out.push('<hr>'); i++; continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      out.push(`<h${lvl}>${renderInlineMd(hMatch[2])}</h${lvl}>`);
+      i++; continue;
+    }
+    if (trimmed.startsWith('> ')) {
+      const q = [];
+      while (i < lines.length && lines[i].trim().startsWith('> ')) {
+        q.push(renderInlineMd(lines[i].trim().slice(2)));
+        i++;
+      }
+      out.push(`<blockquote>${q.join('<br>')}</blockquote>`);
+      continue;
+    }
+    // Markdown table
+    if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const parseRow = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const headers = parseRow(trimmed);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim().includes('|')) {
+        rows.push(parseRow(lines[i]));
+        i++;
+      }
+      const thead = '<thead><tr>' + headers.map(h => `<th>${renderInlineMd(h)}</th>`).join('') + '</tr></thead>';
+      const tbody = '<tbody>' + rows.map(r => '<tr>' + r.map(c => `<td>${renderInlineMd(c)}</td>`).join('') + '</tr>').join('') + '</tbody>';
+      out.push(`<table>${thead}${tbody}</table>`);
+      continue;
+    }
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInlineMd(lines[i].trim().replace(/^[-*+]\s+/, ''))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(`<li>${renderInlineMd(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|> |[-*+]\s|\d+\.\s|@@CODE_BLOCK_|---+)/.test(lines[i].trim())) {
+      para.push(renderInlineMd(lines[i]));
+      i++;
+    }
+    out.push(`<p>${para.join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+
+function copyCodeBlock(btn) {
+  const code = btn.closest('.assist-code-block')?.querySelector('pre code')?.textContent || '';
+  navigator.clipboard?.writeText(code).then(() => {
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => { btn.textContent = '复制代码'; }, 1500);
+  }).catch(() => toast('复制失败'));
+}
+
+function renderAssistantWelcome() {
+  const inner = document.getElementById('assist-msgs-inner');
+  if (!inner) return;
+  inner.innerHTML = `
+    <div class="assist-welcome">
+      <h4>UCM 现网排障助手</h4>
+      <p>内置网络拨测、存储挂载权限检查、日志分析与配置只读工具，支持流式回答、Markdown 表格/命令复制与报错截图粘贴（Ctrl+V）。</p>
+      <div class="assist-cards">
+        <button type="button" class="assist-card" onclick="sendAssistantQuick('请帮我排查当前网络与推理服务连通性（含代理、DNS、host.docker.internal、端口与 /metrics）。')">
+          <strong>🌐 排查网络与连通性</strong>
+          <span>检查代理劫持、容器到宿主机网络、/v1/models 与 /metrics 采集</span>
+        </button>
+        <button type="button" class="assist-card" onclick="sendAssistantQuick('请检查存储挂载、/data/outputs 目录权限、离线资产包清单与 Tokenizer 路径是否正常。')">
+          <strong>💾 检查存储挂载与权限</strong>
+          <span>验证输出目录可写性（uid 999）、磁盘余量、资产包与 Tokenizer 目录</span>
+        </button>
+        <button type="button" class="assist-card" onclick="sendAssistantQuick('请读取最近运行日志，定位报错原因并给出可直接执行的修复命令。')">
+          <strong>📋 分析最近运行日志</strong>
+          <span>自动提取 ERROR / Traceback / OOM / Timeout 堆栈并给修复建议</span>
+        </button>
+        <button type="button" class="assist-card" onclick="sendAssistantQuick('请先配置快速冒烟验收（perf + multiturn），执行测试（同端点自动等待完成），然后分析测试结果与缓存命中率。')">
+          <strong>🚀 配置并执行冒烟验收 + 分析结果</strong>
+          <span>自动配置参数、运行测试（同端点自动阻塞防干扰）并解读报告指标</span>
+        </button>
+      </div>
+    </div>`;
+}
+
+function toggleAssistant(open) {
+  const drawer = document.getElementById('assist-drawer');
+  const bg = document.getElementById('assist-backdrop');
+  if (!drawer) return;
+  const shouldOpen = open === undefined ? !drawer.classList.contains('open') : !!open;
+  drawer.classList.toggle('open', shouldOpen);
+  if (bg) bg.classList.toggle('show', shouldOpen);
+  if (shouldOpen) {
+    refreshAssistantStatus();
+    refreshAssistantSessions();
+    const inner = document.getElementById('assist-msgs-inner');
+    if (inner && !inner.children.length) loadAssistantSession(assistSessionId);
+  }
+}
+
+function toggleAssistantFullscreen() {
+  const drawer = document.getElementById('assist-drawer');
+  const btn = document.getElementById('assist-fs-btn');
+  if (!drawer) return;
+  const isFs = drawer.classList.toggle('fullscreen');
+  if (btn) btn.textContent = isFs ? '退出全屏' : '全屏';
+}
+
+const ASSIST_TOOL_LABELS = {
+  check_network_connectivity: '网络/代理/端口与 /metrics 拨测',
+  check_storage_mounts: '存储挂载、目录权限与 Tokenizer 检查',
+  run_doctor: '运行 ucm-accept 全量现场自检',
+  read_recent_logs: '读取最近运行日志与报错堆栈',
+  read_file: '白名单只读查看配置与报告文件',
+  export_diag_note: '导出 Markdown 排障记录到 diagnostics/',
+  configure_acceptance: '配置验收测试项、冒烟预设与关键参数',
+  run_acceptance_test: '执行验收测试（同端点自动阻塞防干扰）',
+  read_acceptance_report: '读取最新/历史验收报告并分析指标',
+  run_vdbench: '运行 vdbench 压测挂载目录（支持 w/r/rw/wr）',
+  analyze_vdbench_result: '解析 vdbench 配置与 summary.html 定位存储慢根因',
+};
+let assistLastStatus = null;
+
+function switchAssistSideTab(tab) {
+  const isSet = tab === 'settings';
+  document.getElementById('assist-tab-sessions')?.classList.toggle('active', !isSet);
+  document.getElementById('assist-tab-settings')?.classList.toggle('active', isSet);
+  document.getElementById('assist-panel-sessions')?.classList.toggle('active', !isSet);
+  document.getElementById('assist-panel-settings')?.classList.toggle('active', isSet);
+}
+
+function onAssistBashToggle() {
+  const on = !!document.getElementById('assist-allow-bash')?.checked;
+  document.getElementById('assist-bash-card')?.classList.toggle('on', on);
+  const badge = document.getElementById('assist-bash-badge');
+  if (badge) badge.style.display = on ? 'inline-flex' : 'none';
+  const foot = document.getElementById('assist-side-foot');
+  if (foot) foot.textContent = (on ? '⚠ Bash 已开启' : '只读诊断模式') + ' · 会话持久化至 outputs/diagnostics/';
+}
+
+function getEnabledAssistTools() {
+  const checks = document.querySelectorAll('#assist-tool-list input[type=checkbox]');
+  if (!checks.length) return null;
+  const list = [];
+  checks.forEach(c => { if (c.checked) list.push(c.value); });
+  if (document.getElementById('assist-allow-bash')?.checked) list.push('run_bash');
+  return list;
+}
+
+function updateAssistToolCount() {
+  const checks = document.querySelectorAll('#assist-tool-list input[type=checkbox]');
+  const on = Array.from(checks).filter(c => c.checked).length;
+  const el = document.getElementById('assist-tool-cnt');
+  if (el) el.textContent = `${on}/${checks.length}`;
+}
+
+function renderAssistToolList(tools) {
+  const box = document.getElementById('assist-tool-list');
+  if (!box || box.children.length) return;
+  const items = (tools || Object.keys(ASSIST_TOOL_LABELS)).filter(n => n !== 'run_bash');
+  box.innerHTML = items.map(name =>
+    `<label class="assist-tool-chk"><input type="checkbox" value="${escapeHtml(name)}" checked onchange="updateAssistToolCount()">` +
+    `<div><strong>${escapeHtml(name)}</strong><span>${escapeHtml(ASSIST_TOOL_LABELS[name] || '')}</span></div></label>`
+  ).join('');
+  updateAssistToolCount();
+}
+
+function refreshAssistantModelBadge() {
+  const badge = document.getElementById('assist-model-badge');
+  if (!badge) return;
+  const d = assistLastStatus || {};
+  const m = val('assist-model').trim() || (d.endpoint && d.endpoint.model) || '未配置模型';
+  badge.textContent = (d.mode === 'mock' && !val('assist-url').trim() ? '模拟 · ' : '') + m;
+  badge.className = 'assist-badge' + (d.mode !== 'mock' || val('assist-url').trim() ? ' live' : '');
+}
+
+async function probeAssistantEndpoint() {
+  const btn = document.getElementById('assist-probe-btn');
+  const box = document.getElementById('assist-probe-res');
+  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+  if (box) { box.className = 'assist-probe-box'; box.textContent = '正在探测连通性与工具调用支持…'; }
+  try {
+    const r = await apiJson('/api/assistant/probe', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        base_url: val('assist-url').trim(),
+        model: val('assist-model').trim(),
+        api_key: val('assist-key'),
+        check_tool_calling: true,
+      }),
+    });
+    const d = r.data || {};
+    if (r.ok && d.connected) {
+      const tc = d.tool_calling_ok === true ? ' · 工具调用可用' : (d.tool_calling_ok === false ? ' · 不支持工具调用（将自动降级）' : '');
+      const lat = d.latency_ms != null ? ` (${d.latency_ms}ms)` : '';
+      if (box) { box.className = 'assist-probe-box ok'; box.textContent = `✓ ${d.message}${lat}${tc}`; }
+    } else {
+      if (box) { box.className = 'assist-probe-box bad'; box.textContent = `✗ ${d.message || d.detail || '连通失败'}`; }
+    }
+  } catch (e) {
+    if (box) { box.className = 'assist-probe-box bad'; box.textContent = '✗ 检测异常：' + e; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '检测连通与工具支持'; }
+  }
+}
+
+async function refreshAssistantStatus() {
+  try {
+    const r = await apiJson('/api/assistant/status');
+    if (!r.ok) return;
+    const d = r.data || {};
+    assistLastStatus = d;
+    refreshAssistantModelBadge();
+    renderAssistToolList(d.tools);
+    const warn = document.getElementById('assist-warn');
+    if (warn) {
+      if (d.running && !val('assist-url').trim()) {
+        warn.textContent = '⚠ 当前正在执行验收任务，直接调用被测端点可能干扰性能与命中率指标；建议在左侧「⚙ 设置」中指定独立模型，或等待测试结束。';
+        warn.classList.add('show');
+      } else {
+        warn.classList.remove('show');
+      }
+    }
+    const piLink = document.getElementById('assist-pi-link');
+    if (piLink && d.pi_web_enabled) {
+      const port = d.pi_web_port || 8081;
+      piLink.href = `${location.protocol}//${location.hostname}:${port}`;
+      piLink.style.display = 'inline-flex';
+    }
+  } catch (e) {}
+}
+
+async function refreshAssistantSessions() {
+  const box = document.getElementById('assist-sessions');
+  if (!box) return;
+  try {
+    const r = await apiJson('/api/assistant/sessions');
+    if (!r.ok) return;
+    const list = (r.data && r.data.sessions) || [];
+    if (!list.length) {
+      box.innerHTML = '<div style="padding:12px 10px;font-size:12px;color:#a1a1aa">暂无历史排障会话</div>';
+      return;
+    }
+    box.innerHTML = list.map(s =>
+      `<div class="assist-sess-item${s.id === assistSessionId ? ' active' : ''}" onclick="loadAssistantSession('${escapeHtml(s.id)}')">` +
+      `<span class="assist-sess-title" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>` +
+      `<button type="button" class="assist-sess-del" title="删除会话" onclick="event.stopPropagation();deleteAssistantSession('${escapeHtml(s.id)}')">×</button>` +
+      `</div>`
+    ).join('');
+  } catch (e) {}
+}
+
+function createAssistantSession() {
+  assistSessionId = 's_' + Date.now().toString(36);
+  renderAssistantWelcome();
+  refreshAssistantSessions();
+}
+
+async function loadAssistantSession(sid) {
+  assistSessionId = sid || 'default';
+  const r = await apiJson('/api/assistant/sessions/' + encodeURIComponent(assistSessionId));
+  const inner = document.getElementById('assist-msgs-inner');
+  if (!inner) return;
+  const msgs = (r.ok && r.data && r.data.messages) || [];
+  if (!msgs.length) {
+    renderAssistantWelcome();
+  } else {
+    inner.innerHTML = '';
+    msgs.forEach(m => {
+      if (m.role === 'user') appendUserTurn(m.content || '');
+      else if (m.role === 'assistant') {
+        const bot = createBotTurn();
+        bot.setMarkdown(m.content || '', false);
+        bot.finish({});
+      }
+    });
+  }
+  refreshAssistantSessions();
+}
+
+async function deleteAssistantSession(sid) {
+  await apiJson('/api/assistant/sessions/' + encodeURIComponent(sid), {method: 'DELETE'});
+  if (sid === assistSessionId) createAssistantSession();
+  else refreshAssistantSessions();
+}
+
+function renderAssistantImages() {
+  const strip = document.getElementById('assist-img-strip');
+  if (!strip) return;
+  strip.innerHTML = assistImages.map((img, i) =>
+    `<div class="assist-thumb"><img src="${img.data_url}" alt="${escapeHtml(img.name)}"><button type="button" onclick="removeAssistantImg(${i})">×</button></div>`
+  ).join('');
+}
+
+function removeAssistantImg(idx) {
+  assistImages.splice(idx, 1);
+  renderAssistantImages();
+}
+
+function onAssistantFiles(files) {
+  if (!files) return;
+  Array.from(files).slice(0, 4).forEach(file => {
+    if (!file.type || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      assistImages.push({name: file.name || 'paste.png', data_url: String(reader.result || '')});
+      renderAssistantImages();
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function scrollAssistBottom() {
+  const box = document.getElementById('assist-msgs');
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+function appendUserTurn(text, images) {
+  const inner = document.getElementById('assist-msgs-inner');
+  if (!inner) return;
+  const welcome = inner.querySelector('.assist-welcome');
+  if (welcome) welcome.remove();
+  const row = document.createElement('div');
+  row.className = 'assist-turn user';
+  const bubble = document.createElement('div');
+  bubble.className = 'assist-bubble';
+  bubble.textContent = text;
+  if (images && images.length) {
+    const strip = document.createElement('div');
+    strip.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap';
+    images.forEach(img => {
+      const im = document.createElement('img');
+      im.src = img.data_url;
+      im.style.cssText = 'max-width:140px;max-height:90px;border-radius:8px;border:1px solid rgba(255,255,255,.25)';
+      strip.appendChild(im);
+    });
+    bubble.appendChild(strip);
+  }
+  row.appendChild(bubble);
+  inner.appendChild(row);
+  scrollAssistBottom();
+}
+
+function createBotTurn() {
+  const inner = document.getElementById('assist-msgs-inner');
+  const welcome = inner && inner.querySelector('.assist-welcome');
+  if (welcome) welcome.remove();
+  const row = document.createElement('div');
+  row.className = 'assist-turn bot';
+  row.innerHTML = '<div class="assist-avatar">AI</div><div class="assist-bubble"><div class="assist-tools-box"></div><div class="assist-md"></div><div class="assist-msg-actions" style="display:none"></div></div>';
+  inner.appendChild(row);
+  const toolsBox = row.querySelector('.assist-tools-box');
+  const mdBox = row.querySelector('.assist-md');
+  const actionsBox = row.querySelector('.assist-msg-actions');
+  const runningPills = {};
+  let displayedText = '';
+  let pendingQueue = '';
+  let rafId = null;
+  let lastPaintTs = 0;
+
+  function paintFrame(ts) {
+    rafId = null;
+    if (!pendingQueue) return;
+    // 60fps 动态步速平滑消费：缓冲短时 2-3 字/帧，积压多时自动加速不拖沓
+    const step = pendingQueue.length > 160 ? Math.ceil(pendingQueue.length / 8)
+               : pendingQueue.length > 48 ? 6
+               : pendingQueue.length > 16 ? 3 : 2;
+    displayedText += pendingQueue.slice(0, step);
+    pendingQueue = pendingQueue.slice(step);
+    if (!lastPaintTs || ts - lastPaintTs >= 24 || !pendingQueue) {
+      lastPaintTs = ts;
+      mdBox.innerHTML = renderMarkdown(displayedText) + '<span class="assist-cursor"></span>';
+      scrollAssistBottom();
+    }
+    if (pendingQueue) rafId = requestAnimationFrame(paintFrame);
+  }
+
+  function flushPending() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    if (pendingQueue) { displayedText += pendingQueue; pendingQueue = ''; }
+  }
+
+  return {
+    toolStart(step, toolName) {
+      flushPending();
+      if (displayedText && !displayedText.endsWith('\n\n')) {
+        displayedText += displayedText.endsWith('\n') ? '\n' : '\n\n';
+        mdBox.innerHTML = renderMarkdown(displayedText);
+      }
+      const pill = document.createElement('div');
+      pill.className = 'assist-tool-pill running';
+      pill.innerHTML = `<span class="spin"></span><span>正在执行 <code>${escapeHtml(toolName)}</code> …</span>`;
+      toolsBox.appendChild(pill);
+      runningPills[`${step}:${toolName}`] = pill;
+      scrollAssistBottom();
+    },
+    toolDone(trace) {
+      const key = `${trace.step}:${trace.tool}`;
+      if (runningPills[key]) { runningPills[key].remove(); delete runningPills[key]; }
+      const item = document.createElement('details');
+      item.className = 'assist-tool-item';
+      const mark = trace.ok ? '<span style="color:#16a34a">✓</span>' : '<span style="color:#dc2626">✗</span>';
+      item.innerHTML =
+        `<summary>${mark} <strong>${escapeHtml(trace.tool)}</strong>` +
+        `<span style="color:#71717a;font-size:11px;margin-left:auto">${trace.duration_ms} ms</span></summary>` +
+        `<pre>${escapeHtml(trace.summary || '')}</pre>`;
+      toolsBox.appendChild(item);
+      scrollAssistBottom();
+    },
+    appendDelta(chunk) {
+      pendingQueue += chunk;
+      if (!rafId) rafId = requestAnimationFrame(paintFrame);
+    },
+    setMarkdown(fullText, streaming) {
+      flushPending();
+      displayedText = fullText || '';
+      mdBox.innerHTML = renderMarkdown(displayedText) + (streaming ? '<span class="assist-cursor"></span>' : '');
+      scrollAssistBottom();
+    },
+    finish(meta) {
+      flushPending();
+      if (meta && meta.reply && !displayedText) displayedText = meta.reply;
+      mdBox.innerHTML = renderMarkdown(displayedText || '（无回复）');
+      actionsBox.style.display = 'flex';
+      const badges = [];
+      if (meta && meta.fallback_mode === 'snapshot') badges.push('快照降级模式');
+      if (meta && meta.fallback_mode === 'mock') badges.push('模拟模式');
+      if (meta && meta.usage && meta.usage.total_tokens) badges.push(`${meta.usage.total_tokens} tokens`);
+      actionsBox.innerHTML =
+        `<button type="button" onclick="navigator.clipboard?.writeText(this._txt).then(()=>toast('已复制回复'))">复制全文</button>` +
+        (badges.length ? `<span>${escapeHtml(badges.join(' · '))}</span>` : '');
+      const copyBtn = actionsBox.querySelector('button');
+      if (copyBtn) copyBtn._txt = displayedText;
+      scrollAssistBottom();
+    },
+  };
+}
+
+function openAssistantWithPrompt(prompt) {
+  toggleAssistant(true);
+  setTimeout(() => sendAssistantQuick(prompt), 120);
+}
+
+function sendAssistantQuick(prompt) {
+  const input = document.getElementById('assist-input');
+  if (input) input.value = prompt;
+  sendAssistantMsg();
+}
+
+function onAssistantSendOrStop() {
+  if (assistBusy && assistAbort) {
+    assistAbort.abort();
+    return;
+  }
+  sendAssistantMsg();
+}
+
+async function sendAssistantMsg() {
+  if (assistBusy) return;
+  const input = document.getElementById('assist-input');
+  const btn = document.getElementById('assist-send');
+  const text = (input ? input.value : '').trim();
+  const imgs = assistImages.slice();
+  if (!text && !imgs.length) return;
+
+  appendUserTurn(text || '（发送截图）', imgs);
+  if (input) input.value = '';
+  assistImages = [];
+  renderAssistantImages();
+
+  assistBusy = true;
+  assistAbort = new AbortController();
+  if (btn) { btn.textContent = '停止'; btn.classList.add('stop'); }
+  const bot = createBotTurn();
+
+  const ovUrl = val('assist-url').trim();
+  const ovModel = val('assist-model').trim();
+  const ovKey = val('assist-key');
+  const override = (ovUrl || ovModel) ? {base_url: ovUrl, model: ovModel, api_key: ovKey} : null;
+  const allowBash = !!document.getElementById('assist-allow-bash')?.checked;
+  const enabledTools = getEnabledAssistTools();
+
+  try {
+    const resp = await fetch('/api/assistant/chat/stream', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        message: text,
+        images: imgs,
+        session_id: assistSessionId,
+        override_endpoint: override,
+        allow_bash: allowBash,
+        enabled_tools: enabledTools,
+      }),
+      signal: assistAbort.signal,
+    });
+    if (!resp.ok || !resp.body) {
+      const errTxt = await resp.text().catch(() => resp.statusText);
+      bot.setMarkdown('❌ ' + errTxt, false);
+      bot.finish({});
+      return;
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buf = '';
+    let doneMeta = {};
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, {stream: true});
+      const parts = buf.split('\n\n');
+      buf = parts.pop() || '';
+      for (const part of parts) {
+        const dataLine = part.split('\n').find(l => l.startsWith('data:'));
+        if (!dataLine) continue;
+        let ev = null;
+        try { ev = JSON.parse(dataLine.slice(5).trim()); } catch (e) { continue; }
+        if (!ev) continue;
+        if (ev.type === 'warning') {
+          const warn = document.getElementById('assist-warn');
+          if (warn) { warn.textContent = '⚠ ' + ev.message; warn.classList.add('show'); }
+        } else if (ev.type === 'tool_start') {
+          bot.toolStart(ev.step, ev.tool);
+        } else if (ev.type === 'tool_done' && ev.trace) {
+          bot.toolDone(ev.trace);
+          if (ev.trace.ok && (ev.trace.tool === 'configure_acceptance' || ev.trace.tool === 'run_acceptance_test')) {
+            if (typeof initState === 'function') initState();
+            if (ev.trace.tool === 'run_acceptance_test' && typeof refreshReport === 'function') refreshReport(true);
+          }
+        } else if (ev.type === 'delta' && ev.content) {
+          bot.appendDelta(ev.content);
+        } else if (ev.type === 'error') {
+          bot.appendDelta('\n\n❌ ' + (ev.message || '执行异常'));
+        } else if (ev.type === 'done') {
+          doneMeta = ev;
+        }
+      }
+    }
+    bot.finish(doneMeta);
+    refreshAssistantSessions();
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      bot.appendDelta('\n\n*（已手动停止生成）*');
+      bot.finish({});
+    } else {
+      bot.setMarkdown('❌ 请求异常：' + e, false);
+      bot.finish({});
+    }
+  } finally {
+    assistBusy = false;
+    assistAbort = null;
+    if (btn) { btn.textContent = '发送'; btn.classList.remove('stop'); }
+  }
+}
+
+async function resetAssistantChat() {
+  await apiJson('/api/assistant/reset', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: assistSessionId})
+  });
+  renderAssistantWelcome();
+  refreshAssistantSessions();
+  toast('当前排障对话已清空');
+}
+
+async function exportAssistantDiag() {
+  const r = await apiJson('/api/assistant/export', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: assistSessionId, title: 'web-diag'})
+  });
+  if (r.ok && r.data && r.data.path) toast('已导出诊断记录：' + r.data.path);
+  else toast('导出失败：' + ((r.data && r.data.detail) || r.statusText));
+}
+
+(function bindAssistantUi() {
+  const ta = document.getElementById('assist-input');
+  if (ta) {
+    ta.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAssistantMsg(); }
+    });
+    ta.addEventListener('paste', e => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      const files = [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length) onAssistantFiles(files);
+    });
+  }
+  const composer = document.getElementById('assist-composer');
+  if (composer) {
+    composer.addEventListener('dragover', e => { e.preventDefault(); composer.style.borderColor = '#18181b'; });
+    composer.addEventListener('dragleave', () => { composer.style.borderColor = ''; });
+    composer.addEventListener('drop', e => {
+      e.preventDefault();
+      composer.style.borderColor = '';
+      if (e.dataTransfer && e.dataTransfer.files) onAssistantFiles(e.dataTransfer.files);
+    });
+  }
+  const resizer = document.getElementById('assist-resizer');
+  const drawer = document.getElementById('assist-drawer');
+  if (resizer && drawer) {
+    resizer.addEventListener('mousedown', e => {
+      if (drawer.classList.contains('fullscreen')) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = drawer.getBoundingClientRect().width;
+      const onMove = ev => {
+        const nextW = Math.max(520, Math.min(window.innerWidth - 24, startW + (startX - ev.clientX)));
+        drawer.style.width = nextW + 'px';
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+  }
+})();
 
 initState();
 </script>

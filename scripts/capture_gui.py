@@ -71,6 +71,7 @@ SHOT_CAPTIONS = {
     "cli-menu": "不进浏览器也行 — 双击 exe 直接在验收菜单里完成全部操作",
     "compare-select": "结果对比 — 勾选两次验收（GUI 与 CLI 的结果同目录互通）",
     "compare-report": "对比报告 — 多次验收并排：指标、曲线与逐项结论",
+    "assistant": "AI 现网排障助手 — 宽屏抽屉、左侧模型/工具设置、流式 Markdown 与代码高亮",
 }
 
 DOCKER_CAPTIONS = {
@@ -563,6 +564,27 @@ def capture(out_dir: Path, tar_path: Path, release_url: str, outputs_dir: Path |
         page.locator("text=打包 ZIP").scroll_into_view_if_needed()
         page.wait_for_timeout(500)
         shot("bundle")
+
+        # 10.5 AI 现网排障助手抽屉（宽屏 + 流式诊断 + 左侧设置面板）
+        try:
+            page.click("#assist-fab")
+            page.wait_for_timeout(400)
+            first_card = page.locator("#assist-msgs-inner .assist-card").first
+            if first_card.count() > 0:
+                first_card.click()
+                for _ in range(40):
+                    if page.locator("#assist-send").inner_text().strip() == "发送":
+                        break
+                    page.wait_for_timeout(500)
+                page.wait_for_timeout(400)
+            page.click("#assist-tab-settings")
+            page.wait_for_timeout(300)
+            shot("assistant")
+            page.click("#assist-drawer button[title='关闭']")
+            page.wait_for_timeout(300)
+            print("  截图 assistant", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  assistant 截图跳过：{exc}", flush=True)
 
         # 11/12. 终端：现场自检与验收菜单（真实命令输出）
         term_shot("doctor", "ucm-accept --doctor", capture_doctor_html())

@@ -10,6 +10,7 @@
 - **多源 / 分层 / 存储层缓存命中率**：自动识别 vLLM / SGLang `/metrics`（支持 PD 分离多节点 `--metrics-endpoints`），同端口自动识别 **`ucm:*` 分层命中率**（HBM / Cache / Posix / YuanRong DRAM & SSD），填入 **MemCache / Mooncake** 端点时自动采集 Get Key 级存储层命中率；精度测试逐轮、逐数据集独立记录。
 - **AgentX 256K / 1M 自动适配**：支持按目标上下文长度自动选择 `256k`（≤256K）或 `full`（1M 全量）traces 变体，也支持手工指定；离线目录布局全面兼容。
 - **失败补跑、事后署名与收益对比**：支持基于历史报告仅补跑失败/取消/待执行项并自动同步原始产物（GUI「补跑失败项」/ CLI `--rerun-from`）；报告支持验收后「编辑交付信息」即时重渲染、一键离线 PDF 打印与客户签字栏；2–5 份结果对比自动展示**核心加速收益卡片与 Delta 变化列**。
+- **内置离线 AI 排障助手 + 容器排障工具箱（`pi` / `pi-web`）**：直接复用现网被测 LLM（或独立辅助模型）辅助排查网络连通性、代理劫持、存储挂载权限、Tokenizer 与报错日志；提供 Web GUI 宽屏抽屉（流式打字机、Markdown 表格/代码高亮、多会话持久化、报错截图粘贴、模型连通检测、默认关闭的 Bash 开关）与 CLI 入口，Docker 镜像默认内置 `pi`、`pi-web` 及常用网络/存储/中间件排障工具。
 
 ![UCM 验收工具 GUI](docs/gui-preview.png)
 
@@ -214,6 +215,43 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名> --metric
 ### 5.3 验收结论为不通过
 
 报告中包含未达标项的实测值与阈值差距、各项原始输出目录及可复现命令。性能未达标转调优处理；精度不稳定核对两遍得分明细。
+
+### 5.4 现网 AI 排障助手与容器工具箱（Harness + `pi` / `pi-web`）
+
+面向无外网客户机房，工具内置**双轨离线排障能力**，直接调用现网 OpenAI 兼容推理服务（或单独指定的辅助模型端点）辅助排查网络、存储挂载、权限与日志异常：
+
+#### 入口一览
+
+| 形态 | 默认入口 | 说明 |
+|---|---|---|
+| **Web GUI（内置 Python Harness）** | 页面右下角 **「AI 排障助手」** 悬浮按钮 / 日志栏 **「AI 诊断日志」** | 宽屏/全屏双栏工作台：左侧支持 **「会话 / ⚙ 设置」**（独立模型配置、连通与工具支持检测、6 项内置只读诊断工具开关、默认关闭的 `run_bash` 开关）；右侧支持 SSE 流式打字机、Markdown 表格与代码高亮、Ctrl+V/拖拽截图、多会话持久化至 `outputs/diagnostics/sessions/` |
+| **CLI（内置 Python Harness）** | 交互菜单按 **`[H]`**，或直接执行 `ucm-accept --assistant` / `--ask` | 支持交互式流式排障与单次提问，支持 `--image` 传图、`--assistant-url/--assistant-model` 指定独立模型、`--allow-bash` 手动开启 Shell 排障 |
+| **Docker 内置 `pi` / `pi-web`** | 启动容器时加 `--with-pi`（或 `-e UCM_ENABLE_PI=1`）并映射 `-p 8081:8081` | 后台自动拉起 `pi-web`（`http://<服务器IP>:8081`），GUI 排障抽屉顶部同步出现 **`pi-web ↗`** 直达入口；也可直接 `docker run ... ucm-accept pi` 或 `docker exec -it <容器> pi` 进入终端 Agent（已预置 UCM 排障 Skill） |
+
+#### 常用命令示例
+
+```bash
+# CLI 交互式排障助手（/doctor 一键巡检网络+挂载，/image 附带截图，/export 导出记录）
+ucm-accept --assistant --base-url http://<IP>:<端口>/v1 --model <模型名>
+
+# CLI 单次排障提问（可选 --allow-bash 允许执行受控 Shell 诊断命令）
+ucm-accept --ask "为什么连不上服务，请检查网络与存储挂载" --base-url http://<IP>:<端口>/v1 --model <模型名>
+
+# Docker 同时开启验收 GUI（8080）与 pi-web 深度排障工作台（8081）
+docker run --rm -it -p 8080:8080 -p 8081:8081 \
+  --add-host=host.docker.internal:host-gateway \
+  -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
+  -v /data/ucm-outputs:/data/outputs \
+  -e UCM_BASE_URL=http://host.docker.internal:8000/v1 \
+  -e UCM_MODEL=<模型名> \
+  ucm-accept:latest --with-pi --gui --host 0.0.0.0 --port 8080
+```
+
+#### 安全护栏与兼容机制
+- **默认只读**：内置 Python Harness 默认仅开放 6 个只读/受控诊断工具（`check_network_connectivity`、`check_storage_mounts`、`run_doctor`、`read_recent_logs`、`read_file`、`export_diag_note`），自动脱敏 API Key / Bearer Token；**`run_bash` 默认关闭**，需在设置中手动开启或传 `--allow-bash`，且内置高危破坏指令拦截与超时保护。
+- **压测防干扰**：验收任务运行期间调用同一个被测端点会自动给出警示，建议在左侧「⚙ 设置」中配置独立辅助模型端点。
+- **无 Tool Calling 自动降级**：若现网推理服务未开启 `--enable-auto-tool-choice`，自动切换为「本地采集网络 + 存储 + 日志快照 → 单轮纯文本诊断」模式；纯文本模型收到截图时给出清晰提示。
+- **精简镜像选项**：CI 默认构建包含 `pi`、`pi-web`、**OpenJDK 17 + `vdbench` 50407（含 amd64/arm64 原生 JNI 库及 `vdbench-storage` 排障 Skill）**，以及常用网络/存储/中间件工具（`curl`、`ping`、`dig`、`nc`、`socat`、`nmap`、`tcpdump`、`ssh`/`sshpass`、`redis-cli`、`psql`、`sqlite3`、`htop`、`strace`、`jq` 等）；如需最小化纯 Python 镜像，构建时传 `--build-arg WITH_PI=0 --build-arg WITH_VDBENCH=0`。
 
 ---
 

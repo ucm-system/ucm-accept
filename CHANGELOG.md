@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.0 — 2026-12-31
+
+### Added
+
+- **内置现网离线 AI 排障与闭环验收 Harness（`ucm_accept/harness/`）**：
+  - 分层轻量纯 Python Agent 架构（`types.py` / `tools.py` / `context.py` / `loop.py` / `vdbench.py`），直接复用现网 OpenAI 兼容推理服务（或独立辅助模型端点），无外网可用。
+  - **12 项内置工具**：网络连通与 `/metrics` 拨测（`check_network_connectivity`）、存储挂载与权限检查（`check_storage_mounts`）、现场自检（`run_doctor`）、运行日志过滤（`read_recent_logs`）、白名单只读脱敏读文件（`read_file`）、受控导出诊断报告（`export_diag_note`）、**闭环验收配置/执行/报告分析**（`configure_acceptance`、`run_acceptance_test`、`read_acceptance_report` — 同端点自动阻塞防压测干扰）、**vdbench 存储压测与慢盘根因分析**（`run_vdbench`、`analyze_vdbench_result`），以及**默认关闭、可手动开启的 `run_bash`**（内置超时与高危破坏指令拦截）。
+  - **无 Tool Calling 自动降级与视觉降级**：推理服务未开 `--enable-auto-tool-choice` 时自动退化为「本地采集网络 + 存储 + 日志快照 → 单轮诊断」；纯文本模型收到截图时给出清晰提示。
+- **Web GUI 宽屏排障工作台 + 流式打字机 + 代码高亮**：
+  - 右下角「AI 排障助手」悬浮入口与日志栏「AI 诊断日志」快捷入口，支持宽屏（`1040px`）/ 左边缘拖拽调宽 / 一键全屏；
+  - 左侧「会话 / ⚙ 设置」双栏（多会话磁盘持久化、模型独立配置、连通与工具支持检测、内置工具逐项勾选、默认关闭的 Bash 开关）；
+  - 原生 OpenAI SSE 流式 `ChatClient.chat_stream()` + 60fps 平滑打字机渲染、离线 Markdown 表格与代码语法高亮（一键复制）、Ctrl+V / 拖拽截图粘贴。
+- **CLI 排障助手（`rich` 增强）**：
+  - 新增 `--assistant`、`--ask`、`--image`、`--assistant-url/--assistant-model/--assistant-api-key`、`--allow-bash` 与交互菜单 `[H]`；
+  - 支持 `/help`、`/new`、`/reset`、`/doctor`、`/probe`、`/tools`、`/bash on|off`、`/image`、`/export`、`/exit`，检测到 `rich` 时自动启用流式 Markdown 与表格美化。
+- **Docker 多架构镜像内置 `pi` / `pi-web` + OpenJDK 17 + `vdbench 50407` + 现网排障工具箱**：
+  - 默认 `WITH_PI=1` 与 `WITH_VDBENCH=1`（支持 `--build-arg` 置 `0` 构建精简版），原生支持 `linux/amd64` 与 `linux/arm64`（ARM64 自动源码编译 `vdbench` `aarch64.so`）；
+  - 预置 `ucm-troubleshoot` 与 `vdbench-storage` 两个排障 Skill；`--with-pi` / `UCM_ENABLE_PI=1` 按需后台拉起 `pi-web`（默认 `8081`）；
+  - 内置 `curl`、`wget`、`ping`、`dig`、`traceroute`、`nc`、`socat`、`nmap`、`tcpdump`、`ssh`/`sshpass`、`redis-cli`、`psql`、`sqlite3`、`htop`、`strace`、`jq`、`tmux` 等常用排障工具及常用 Python 运维库。
+- **文档与 GitHub Pages 同步升级**：更新 `README.md`、三形态 Pages 指南草稿与 `scripts/capture_gui.py`（新增 `assistant` 自动截图）。
+
 ## 1.7.2 — 2026-12-31
 
 ### Fixed

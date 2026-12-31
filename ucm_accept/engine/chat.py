@@ -177,6 +177,118 @@ class ChatClient:
             raw=parsed,
         )
 
+    def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 512,
+        temperature: float = 0.0,
+        timeout: float | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        on_delta: Any = None,
+    ) -> ChatResponse:
+        """OpenAI-compatible SSE streaming chat; falls back cleanly to non-stream JSON if server ignores stream."""
+        payload: dict[str, Any] = {
+            "model": self.endpoint.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Accept": "text/event-stream, application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "ucm-accept/1.1",
+        }
+        if self.endpoint.api_key:
+            headers["Authorization"] = f"Bearer {self.endpoint.api_key}"
+        request = urllib.request.Request(self.endpoint.chat_url, data=data, headers=headers, method="POST")
+        started = time.perf_counter()
+        content_parts: list[str] = []
+        tool_acc: dict[int, dict[str, Any]] = {}
+        usage: dict[str, Any] = {}
+        try:
+            with self._opener().open(request, timeout=timeout or self.endpoint.timeout_s) as response:
+                ctype = str(response.headers.get("Content-Type", "")).lower()
+                if "application/json" in ctype and "event-stream" not in ctype:
+                    body = response.read()
+                    parsed = self._json(body)
+                    choices = parsed.get("choices") or []
+                    message = (choices[0] or {}).get("message", {}) if choices else {}
+                    text = str(message.get("content") or "")
+                    if text and on_delta:
+                        on_delta(text)
+                    return ChatResponse(
+                        content=text,
+                        tool_calls=[c for c in (message.get("tool_calls") or []) if isinstance(c, dict)],
+                        usage=parsed.get("usage") or {},
+                        latency_ms=(time.perf_counter() - started) * 1000,
+                        raw=parsed,
+                    )
+
+                for raw_line in response:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or line.startswith(":"):
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    chunk_str = line[5:].strip()
+                    if chunk_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(chunk_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = chunk["usage"]
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = (choices[0] or {}).get("delta") or {}
+                    text_delta = delta.get("content")
+                    if isinstance(text_delta, str) and text_delta:
+                        content_parts.append(text_delta)
+                        if on_delta:
+                            on_delta(text_delta)
+                    for tc in delta.get("tool_calls") or []:
+                        if not isinstance(tc, dict):
+                            continue
+                        idx = int(tc.get("index", 0))
+                        entry = tool_acc.setdefault(
+                            idx,
+                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
+                        if tc.get("id"):
+                            entry["id"] = str(tc["id"])
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            entry["function"]["name"] += str(fn["name"])
+                        if fn.get("arguments"):
+                            entry["function"]["arguments"] += str(fn["arguments"])
+        except urllib.error.HTTPError as exc:
+            body = exc.read() if hasattr(exc, "read") else b""
+            detail = body.decode("utf-8", errors="replace")[:500]
+            raise ConnectionError(f"对话请求失败（HTTP {exc.code}）：{detail or '无响应内容'}") from exc
+        except urllib.error.URLError as exc:
+            raise ConnectionError(f"无法连接服务 {self.endpoint.chat_url}：{exc.reason}") from exc
+        except TimeoutError as exc:
+            raise ConnectionError(
+                f"连接服务超时（{timeout or self.endpoint.timeout_s}s）：{self.endpoint.chat_url}"
+            ) from exc
+
+        tool_calls = [tool_acc[i] for i in sorted(tool_acc)]
+        return ChatResponse(
+            content="".join(content_parts),
+            tool_calls=tool_calls,
+            usage=usage,
+            latency_ms=(time.perf_counter() - started) * 1000,
+        )
+
     # ----------------------------------------------------------------- probe
     def probe(self) -> ProbeResult:
         mode = self.endpoint.probe_mode or "auto"

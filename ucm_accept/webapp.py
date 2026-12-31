@@ -99,6 +99,38 @@ class ReportMetaBody(BaseModel):
     notes: str | None = None
 
 
+class AssistantImageItem(BaseModel):
+    name: str = "image.png"
+    data_url: str = ""
+
+
+class AssistantOverrideEndpoint(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+
+
+class AssistantChatBody(BaseModel):
+    message: str = ""
+    session_id: str = "default"
+    images: list[AssistantImageItem] = []
+    override_endpoint: AssistantOverrideEndpoint | None = None
+    allow_bash: bool = False
+    enabled_tools: list[str] | None = None
+
+
+class AssistantProbeBody(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    check_tool_calling: bool = True
+
+
+class AssistantSessionBody(BaseModel):
+    session_id: str = "default"
+    title: str = "web-diag"
+
+
 def _tokenizer_value(service: AcceptanceService, use_builtin: bool, builtin: str | None, custom: str) -> str:
     if use_builtin and builtin:
         hub = assets_hub.find_assets_root(str(service.config.get("app.assets_dir", "") or "") or None)
@@ -400,6 +432,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
         },
         "import_lock": threading.Lock(),
         "import_thread": None,
+        "assistant_lock": threading.Lock(),
+        "assistant_sessions": {},  # session_id -> DiagnosticHarness
     }
     # 页面重开 / 进程重启后恢复最近一次执行的日志现场
     _last_log = find_latest_report(service.outputs_root)
@@ -1355,6 +1389,298 @@ def create_app(service: AcceptanceService) -> FastAPI:
             media_type="application/yaml",
             headers={"Content-Disposition": 'attachment; filename="ucm-accept.export.yaml"'},
         )
+
+    def _sessions_dir() -> Path:
+        d = service.outputs_root / "diagnostics" / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _safe_sid(session_id: str) -> str:
+        raw = (session_id or "default").strip() or "default"
+        safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in raw)[:48]
+        return safe or "default"
+
+    def _persist_session(sid: str, harness: Any, title: str = "") -> None:
+        try:
+            payload = harness.export_state()
+            path = _sessions_dir() / f"{sid}.json"
+            existing_title = ""
+            if path.is_file():
+                try:
+                    existing_title = str(json.loads(path.read_text(encoding="utf-8")).get("title") or "")
+                except Exception:  # noqa: BLE001
+                    existing_title = ""
+            if not existing_title and title:
+                existing_title = title[:36]
+            if not existing_title:
+                for m in payload.get("messages") or []:
+                    if m.get("role") == "user" and m.get("content"):
+                        existing_title = str(m["content"])[:36]
+                        break
+            payload["id"] = sid
+            payload["title"] = existing_title or "新建排障对话"
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _get_assistant_harness(
+        session_id: str,
+        override: AssistantOverrideEndpoint | None = None,
+        *,
+        allow_bash: bool | None = None,
+        enabled_tools: list[str] | None = None,
+    ):
+        from .harness import DiagnosticHarness
+        from .harness.context import endpoint_from_config
+
+        sid = _safe_sid(session_id)
+        with state["assistant_lock"]:
+            sessions: dict[str, Any] = state["assistant_sessions"]
+            harness = sessions.get(sid)
+            if harness is None:
+                if len(sessions) >= 12:
+                    oldest = next(iter(sessions))
+                    sessions.pop(oldest, None)
+                def _assist_progress(ev: ProgressEvent) -> None:
+                    line = f"[{ev.item or 'run'}] {ev.message}" if ev.message else ""
+                    if not line:
+                        return
+                    with state["lock"]:
+                        state["log_lines"].append(line)
+                        if len(state["log_lines"]) > 8000:
+                            state["log_lines"] = state["log_lines"][-8000:]
+
+                harness = DiagnosticHarness(
+                    lambda: service.config,
+                    log_provider=lambda: list(state.get("log_lines", [])),
+                    is_running_provider=lambda: bool(service.running),
+                    service_provider=lambda: service,
+                    progress_sink=_assist_progress,
+                    mock_mode=(service.mode == "mock"),
+                )
+                saved_path = _sessions_dir() / f"{sid}.json"
+                if saved_path.is_file():
+                    try:
+                        harness.load_state(json.loads(saved_path.read_text(encoding="utf-8")))
+                    except Exception:  # noqa: BLE001
+                        pass
+                sessions[sid] = harness
+        if override and (override.base_url.strip() or override.model.strip()):
+            base = endpoint_from_config(service.config)
+            harness.override_endpoint = Endpoint(
+                base_url=(override.base_url.strip() or base.base_url),
+                model=(override.model.strip() or base.model),
+                api_key=(override.api_key if override.api_key else base.api_key),
+                timeout_s=base.timeout_s,
+                connect_timeout_s=base.connect_timeout_s,
+                no_proxy=base.no_proxy,
+                verify_ssl=base.verify_ssl,
+            )
+        elif override is not None and not override.base_url.strip() and not override.model.strip():
+            harness.override_endpoint = None
+        if allow_bash is not None:
+            harness.allow_bash = bool(allow_bash)
+        if enabled_tools is not None:
+            harness.enabled_tools = set(enabled_tools)
+        return sid, harness
+
+    @app.get("/api/assistant/status")
+    def assistant_status() -> dict[str, Any]:
+        from .harness import build_default_tools
+        from .harness.context import endpoint_from_config
+
+        ep = endpoint_from_config(service.config)
+        pi_enabled = os.environ.get("UCM_ENABLE_PI", "").strip().lower() in {"1", "true", "yes", "on"}
+        pi_port = os.environ.get("UCM_PI_WEB_PORT", "8081").strip() or "8081"
+        reg = build_default_tools(lambda: service.config)
+        return {
+            "enabled": True,
+            "mode": service.mode,
+            "running": bool(service.running),
+            "endpoint": {"base_url": ep.base_url, "model": ep.model, "has_api_key": bool(ep.api_key)},
+            "tools": reg.names(),
+            "tool_specs": reg.describe_all(),
+            "pi_web_enabled": pi_enabled,
+            "pi_web_port": int(pi_port) if pi_port.isdigit() else 8081,
+        }
+
+    @app.post("/api/assistant/probe")
+    def assistant_probe(body: AssistantProbeBody) -> dict[str, Any]:
+        from .engine.chat import ChatClient
+        from .harness.context import endpoint_from_config
+
+        base = endpoint_from_config(service.config)
+        ep = Endpoint(
+            base_url=(body.base_url.strip() or base.base_url),
+            model=(body.model.strip() or base.model),
+            api_key=(body.api_key if body.api_key else base.api_key),
+            timeout_s=base.timeout_s,
+            connect_timeout_s=base.connect_timeout_s,
+            no_proxy=base.no_proxy,
+            verify_ssl=base.verify_ssl,
+        )
+        if not ep.base_url or not ep.model:
+            return {"connected": False, "message": "请先填写服务地址与模型名称"}
+        if service.mode == "mock" and not body.base_url.strip():
+            return {
+                "connected": True,
+                "message": f"模拟模式连通（{ep.model}）",
+                "latency_ms": 1.0,
+                "tool_calling_ok": True,
+                "tool_calling_msg": "模拟模式支持工具调用",
+            }
+        client = ChatClient(ep)
+        res = client.probe()
+        tc_ok: bool | None = None
+        tc_msg = ""
+        if res.connected and body.check_tool_calling:
+            tc_ok, tc_msg = client.probe_tool_calling()
+        return {
+            "connected": res.connected,
+            "message": res.message,
+            "latency_ms": round(res.latency_ms, 1) if res.latency_ms is not None else None,
+            "models": res.models[:15],
+            "context_window": res.context_window,
+            "tool_calling_ok": tc_ok,
+            "tool_calling_msg": tc_msg,
+        }
+
+    @app.get("/api/assistant/sessions")
+    def assistant_list_sessions() -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        sdir = _sessions_dir()
+        for f in sorted(sdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]:
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                msgs = data.get("messages") or []
+                items.append(
+                    {
+                        "id": str(data.get("id") or f.stem),
+                        "title": str(data.get("title") or "排障对话"),
+                        "updated_at": str(data.get("updated_at") or ""),
+                        "message_count": len(msgs),
+                    }
+                )
+            except Exception:  # noqa: BLE001
+                continue
+        return {"sessions": items}
+
+    @app.get("/api/assistant/sessions/{session_id}")
+    def assistant_get_session(session_id: str) -> dict[str, Any]:
+        sid = _safe_sid(session_id)
+        path = _sessions_dir() / f"{sid}.json"
+        if not path.is_file():
+            return {"id": sid, "title": "新建排障对话", "messages": []}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"读取会话失败：{exc}") from exc
+
+    @app.delete("/api/assistant/sessions/{session_id}")
+    def assistant_delete_session(session_id: str) -> dict[str, Any]:
+        sid = _safe_sid(session_id)
+        with state["assistant_lock"]:
+            state["assistant_sessions"].pop(sid, None)
+        path = _sessions_dir() / f"{sid}.json"
+        path.unlink(missing_ok=True)
+        return {"ok": True, "session_id": sid}
+
+    @app.post("/api/assistant/chat")
+    def assistant_chat(body: AssistantChatBody) -> dict[str, Any]:
+        from .harness import ImageAttachment
+
+        msg = (body.message or "").strip()
+        images = [
+            ImageAttachment(name=item.name or "image.png", data_url=item.data_url)
+            for item in (body.images or [])
+            if item.data_url and item.data_url.startswith("data:image/")
+        ]
+        if not msg and not images:
+            raise HTTPException(status_code=400, detail="请输入排障问题或粘贴截图")
+        sid, harness = _get_assistant_harness(
+            body.session_id,
+            body.override_endpoint,
+            allow_bash=body.allow_bash,
+            enabled_tools=body.enabled_tools,
+        )
+        turn = harness.run_turn(msg or "请帮我分析这张截图中的报错或异常。", images=images or None)
+        _persist_session(sid, harness, title=msg)
+        res = turn.to_dict()
+        res["session_id"] = sid
+        return res
+
+    @app.post("/api/assistant/chat/stream")
+    def assistant_chat_stream(body: AssistantChatBody) -> StreamingResponse:
+        """SSE streaming endpoint for real-time tool progress + typewriter token streaming."""
+        from .harness import ImageAttachment
+
+        msg = (body.message or "").strip()
+        images = [
+            ImageAttachment(name=item.name or "image.png", data_url=item.data_url)
+            for item in (body.images or [])
+            if item.data_url and item.data_url.startswith("data:image/")
+        ]
+        if not msg and not images:
+            raise HTTPException(status_code=400, detail="请输入排障问题或粘贴截图")
+        sid, harness = _get_assistant_harness(
+            body.session_id,
+            body.override_endpoint,
+            allow_bash=body.allow_bash,
+            enabled_tools=body.enabled_tools,
+        )
+        ev_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def _worker() -> None:
+            try:
+                turn = harness.run_turn(
+                    msg or "请帮我分析这张截图中的报错或异常。",
+                    images=images or None,
+                    on_event=lambda ev: ev_queue.put(ev),
+                    stream=True,
+                )
+                _persist_session(sid, harness, title=msg)
+                done_payload = turn.to_dict()
+                done_payload["type"] = "done"
+                done_payload["session_id"] = sid
+                ev_queue.put(done_payload)
+            except Exception as exc:  # noqa: BLE001
+                ev_queue.put({"type": "error", "message": str(exc)})
+            finally:
+                ev_queue.put(None)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+        def _iter() -> Iterator[bytes]:
+            while True:
+                item = ev_queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n".encode()
+
+        return StreamingResponse(
+            _iter(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/assistant/reset")
+    def assistant_reset(body: AssistantSessionBody) -> dict[str, Any]:
+        sid = _safe_sid(body.session_id)
+        with state["assistant_lock"]:
+            harness = state["assistant_sessions"].get(sid)
+            if harness is not None:
+                harness.reset()
+        (_sessions_dir() / f"{sid}.json").unlink(missing_ok=True)
+        return {"ok": True, "session_id": sid}
+
+    @app.post("/api/assistant/export")
+    def assistant_export(body: AssistantSessionBody) -> dict[str, Any]:
+        sid, harness = _get_assistant_harness(body.session_id)
+        try:
+            dest = harness.export_conversation(title=body.title or "web-diag")
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"导出失败：{exc}") from exc
+        return {"ok": True, "path": str(dest), "session_id": sid}
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
