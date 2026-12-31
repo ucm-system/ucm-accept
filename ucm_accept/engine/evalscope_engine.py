@@ -763,9 +763,12 @@ class EvalScopeEngine(Engine):
         )
         success = params.conversations
         perf_points = parse_perf_tables(result.text)
-        if perf_points and perf_points[0].requests:
-            success = round(params.conversations * perf_points[0].success_rate)
-        avg_latency = perf_points[0].latency_avg_s * 1000 if perf_points else 0.0
+        if not perf_points:
+            perf_points = parse_perf_output_dir(output_dir)
+        pt = perf_points[0] if perf_points else None
+        if pt and pt.requests:
+            success = round(params.conversations * pt.success_rate)
+        avg_latency = pt.latency_avg_s * 1000 if pt else 0.0
         detail = MultiturnDetail(
             scenario=params.scenario_key,
             label=params.scenario_label,
@@ -777,8 +780,21 @@ class EvalScopeEngine(Engine):
             cache_hit_rate=metrics.get("cache_hit_rate"),
             load_total_conversations=params.conversations,
             load_success_conversations=success,
+            throughput_tok_s=round(pt.throughput_tok_s, 2) if pt else 0.0,
+            rps=round(pt.rps, 4) if pt else 0.0,
+            ttft_avg_ms=round(pt.ttft_avg_ms, 2) if pt else 0.0,
+            ttft_p90_ms=round(pt.ttft_p90_ms, 2) if pt else 0.0,
+            ttft_p99_ms=round(pt.ttft_p99_ms, 2) if pt else 0.0,
+            tpot_avg_ms=round(pt.tpot_avg_ms, 2) if pt else 0.0,
+            tpot_p90_ms=round(pt.tpot_p90_ms, 2) if pt else 0.0,
+            tpot_p99_ms=round(pt.tpot_p99_ms, 2) if pt else 0.0,
+            latency_p90_s=round(pt.latency_p90_s, 3) if pt else 0.0,
+            latency_p99_s=round(pt.latency_p99_s, 3) if pt else 0.0,
+            input_tokens=round(pt.input_tokens, 1) if pt else 0.0,
+            output_tokens=round(pt.output_tokens, 1) if pt else 0.0,
+            turns_per_request=round(turns_per_request, 2) if turns_per_request else 0.0,
             output_dir=str(output_dir),
-            note="对话回放不属于 EvalScope 原生输出，本工具不再自行编造；详见 EvalScope 原始报告。",
+            note="对话回放不属于 EvalScope 原生输出，本工具不再自行编造；完整吞吐/TTFT/TPOT 均取自 EvalScope 原始汇总。",
         )
         (output_dir / "ucm_multiturn.json").write_text(
             json.dumps(detail.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"

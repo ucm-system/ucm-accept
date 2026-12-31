@@ -79,16 +79,26 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 56px}
 .kv .v{font-weight:650;font-size:15px;margin-top:2px;overflow-wrap:anywhere}
 .kv.endpoint{grid-column:span 2}
 .kv.endpoint .v{font-size:13px}
-.metric{background:var(--bg);border:1px solid var(--line);
-  border-radius:12px;padding:14px 16px}
-.metric .k{font-size:12px;color:var(--muted)}
-.metric .v{font-size:24px;font-weight:750;color:var(--brand2);margin-top:2px;line-height:1.2}
+.metric{background:var(--bg);border:1px solid var(--line);border-left:3px solid var(--blue,#0071e3);
+  border-radius:12px;padding:13px 15px}
+.metric .k{font-size:11.5px;color:var(--muted);font-weight:600}
+.metric .v{font-size:22px;font-weight:750;color:var(--brand2);margin-top:3px;line-height:1.2;font-variant-numeric:tabular-nums}
 .metric .s{font-size:11.5px;color:var(--muted);margin-top:3px}
-table{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:12.8px}
+table{width:100%;border-collapse:collapse;margin:10px 0 2px;font-size:12.6px}
 th,td{border-bottom:1px solid var(--line);padding:8px 9px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:normal}
-th{background:var(--bg);color:#6e6e73;font-weight:600;white-space:nowrap}
+th{background:var(--bg);color:#424245;font-weight:650;white-space:nowrap}
+tbody tr:nth-child(even) td{background:#fafbfd}
+tbody tr:hover td{background:#f0f6ff}
 tbody tr:last-child td{border-bottom:none}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.heat-wrap{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;min-width:74px;padding:2px 6px;border-radius:6px;overflow:hidden}
+.heat-bar{position:absolute;left:0;top:0;bottom:0;background:rgba(0,113,227,.14);border-radius:6px;pointer-events:none}
+.heat-val{position:relative;z-index:1;font-weight:650}
+.report-nav{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);padding:10px 28px}
+.report-nav .nav-inner{max-width:1180px;margin:0 auto;display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;font-weight:600}
+.report-nav a{color:#424245;text-decoration:none;padding:4px 10px;border-radius:999px}
+.report-nav a:hover{background:rgba(0,113,227,.10);color:#0071e3}
 .table-wrap{overflow-x:auto}
 .stack-bar{display:flex;height:12px;border-radius:999px;overflow:hidden;background:#e9e9eb;margin:8px 0 6px}
 .stack-bar span{display:block;height:100%}
@@ -792,10 +802,11 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         )
         palette = ["#0071e3", "#af52de", "#34c759", "#ff9500", "#ff3b30"]
         rows = []
+        max_tput = max((float(p.get("throughput_tok_s") or 0.0) for p in points), default=0.0) or 1.0
         for (_g_idx, g_label), g_points in grouped.items():
             for point in g_points:
                 reqs = point.get("requests") or 0
-                sr = (point.get("success_requests", 0) / reqs) if reqs else 1.0
+                sr = (point.get("success_requests", 0) / reqs) if reqs else 0.0
                 group_cell = f"<td>{esc(g_label)}</td>" if multi_group else ""
                 cm = point.get("cache_metrics")
                 cache_cells = (
@@ -804,12 +815,19 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
                     if has_perf_cache
                     else ""
                 )
+                tput = float(point.get("throughput_tok_s") or 0.0)
+                heat_pct = min(100.0, max(4.0, tput / max_tput * 100.0)) if tput > 0 else 0.0
+                tput_cell = (
+                    f"<span class='heat-wrap'><span class='heat-bar' style='width:{heat_pct:.1f}%'></span>"
+                    f"<span class='heat-val'>{_fmt(tput, 1)}</span></span>"
+                )
                 rows.append(
                     "<tr>"
                     f"{group_cell}"
                     f"<td class='num'>{_fmt_int(point.get('concurrency'))}</td>"
                     f"<td class='num'>{_fmt_int(point.get('success_requests'))}/{_fmt_int(point.get('requests'))}</td>"
-                    f"<td class='num'>{_fmt(point.get('throughput_tok_s'), 1)}</td>"
+                    f"<td class='num'>{tput_cell}</td>"
+                    f"<td class='num'>{_fmt(point.get('rps'), 2)}</td>"
                     f"<td class='num'>{_fmt(point.get('ttft_avg_ms'), 1)}</td>"
                     f"<td class='num'>{_fmt(point.get('ttft_p90_ms'), 1)}</td>"
                     f"<td class='num'>{_fmt(point.get('ttft_p99_ms'), 1)}</td>"
@@ -876,7 +894,7 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         {perf_cache_breakdown}
         <div class="table-wrap">
         <table>
-          <thead><tr>{group_th}<th class="num">并发</th><th class="num">成功/请求</th><th class="num">吞吐 tok/s</th>
+          <thead><tr>{group_th}<th class="num">并发</th><th class="num">成功/请求</th><th class="num">吞吐 tok/s</th><th class="num">RPS</th>
           <th class="num">TTFT 均值</th><th class="num">TTFT P90</th><th class="num">TTFT P99</th>
           <th class="num">TPOT 均值</th><th class="num">TPOT P90</th><th class="num">TPOT P99</th>
           <th class="num">总延迟 P90(s)</th><th class="num">成功率</th>{cache_ths}</tr></thead>
@@ -922,61 +940,107 @@ def _multiturn_section(report: AcceptanceReport, item: ItemResult | None) -> str
         )
         scenarios_list = detail.get("scenarios") or []
         label_text = detail.get("label") or ("、".join(str(s.get("label", s.get("key", ""))) for s in scenarios_list) if scenarios_list else "—")
-        scenario_sub = detail.get("scenario") or (", ".join(str(s.get("key", "")) for s in scenarios_list))
         parallel_val = detail.get("parallel") or (
             (scenarios_list[0].get("detail") or {}).get("parallel", 0) if scenarios_list else 0
         )
-        breakdown_html = ""
-        if scenarios_list:
-            has_sc_cache = any(
-                isinstance((sc.get("detail") or {}).get("cache_metrics"), dict)
-                and (sc.get("detail") or {}).get("cache_metrics", {}).get("available")
-                for sc in scenarios_list
+        # 单场景与多场景统一渲染完整明细表（不再因单场景省略表格）
+        table_rows_src = scenarios_list or [
+            {
+                "key": detail.get("scenario") or "multiturn",
+                "label": label_text,
+                "status": item.status.value,
+                "summary": item.summary,
+                "detail": detail,
+            }
+        ]
+        has_sc_cache = any(
+            isinstance((sc.get("detail") or {}).get("cache_metrics"), dict)
+            and (sc.get("detail") or {}).get("cache_metrics", {}).get("available")
+            for sc in table_rows_src
+        )
+        sc_rows = []
+        for sc in table_rows_src:
+            sd = sc.get("detail") or {}
+            s_tot = sd.get("load_total_conversations", 0) or 0
+            s_ok = sd.get("load_success_conversations", 0) or 0
+            s_comp = (s_ok / s_tot) if s_tot else 0.0
+            sc_cm = sd.get("cache_metrics")
+            sc_cache_tds = (
+                f"<td class='num'>{_cache_cell(sc_cm, 'hbm')}</td>"
+                f"<td class='num'>{_cache_cell(sc_cm, 'external')}</td>"
+                if has_sc_cache
+                else ""
             )
-            sc_rows = []
-            for sc in scenarios_list:
-                sd = sc.get("detail") or {}
-                s_tot = sd.get("load_total_conversations", 0) or 0
-                s_ok = sd.get("load_success_conversations", 0) or 0
-                s_comp = (s_ok / s_tot) if s_tot else 0.0
-                sc_cm = sd.get("cache_metrics")
-                sc_cache_tds = (
-                    f"<td class='num'>{_cache_cell(sc_cm, 'hbm')}</td>"
-                    f"<td class='num'>{_cache_cell(sc_cm, 'external')}</td>"
-                    if has_sc_cache
-                    else ""
-                )
-                sc_rows.append(
-                    "<tr>"
-                    f"<td><strong>{esc(sc.get('label', sc.get('key', '')))}</strong><div class='small muted'>{esc(sc.get('key', ''))}</div></td>"
-                    f"<td>{_status_pill(sc.get('status', 'pending'))}</td>"
-                    f"<td class='num'>{esc(s_ok)}/{esc(s_tot)} ({percent(s_comp)})</td>"
-                    f"<td class='num'>{_fmt_int(sd.get('total_turns'))}</td>"
-                    f"<td class='num'>{_fmt((sd.get('avg_latency_ms') or 0) / 1000, 2)} s</td>"
-                    f"<td class='num'>{percent(sd.get('cache_hit_rate'))}</td>"
-                    f"{sc_cache_tds}"
-                    f"<td>{esc(sc.get('summary') or '—')}</td>"
-                    "</tr>"
-                )
-            sc_cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_sc_cache else ""
-            breakdown_html = (
-                '<div class="table-wrap"><table>'
-                '<thead><tr><th>场景</th><th>状态</th><th class="num">完成会话</th>'
-                f'<th class="num">总轮次</th><th class="num">平均延迟</th><th class="num">EvalScope 缓存</th>{sc_cache_ths}<th>摘要</th></tr></thead>'
-                f"<tbody>{''.join(sc_rows)}</tbody></table></div>"
+            ttft_cell = (
+                f"{_fmt(sd.get('ttft_avg_ms'), 1)} / {_fmt(sd.get('ttft_p90_ms'), 1)} / {_fmt(sd.get('ttft_p99_ms'), 1)}"
+                if sd.get("ttft_avg_ms")
+                else "—"
             )
+            tpot_cell = (
+                f"{_fmt(sd.get('tpot_avg_ms'), 1)} / {_fmt(sd.get('tpot_p90_ms'), 1)} / {_fmt(sd.get('tpot_p99_ms'), 1)}"
+                if sd.get("tpot_avg_ms")
+                else "—"
+            )
+            lat_avg_s = (sd.get("avg_latency_ms") or 0) / 1000
+            lat_cell = (
+                f"{_fmt(lat_avg_s, 2)} / {_fmt(sd.get('latency_p99_s'), 2)}"
+                if sd.get("latency_p99_s")
+                else f"{_fmt(lat_avg_s, 2)}"
+            )
+            sc_rows.append(
+                "<tr>"
+                f"<td><strong>{esc(sc.get('label', sc.get('key', '')))}</strong><div class='small muted'>{esc(sc.get('key', ''))}</div></td>"
+                f"<td class='num'>{_fmt_int(sd.get('parallel') or parallel_val)}</td>"
+                f"<td class='num'>{esc(s_ok)}/{esc(s_tot)} ({percent(s_comp)})</td>"
+                f"<td class='num'>{_fmt_int(sd.get('total_turns'))}</td>"
+                f"<td class='num'>{_fmt(sd.get('throughput_tok_s'), 1) if sd.get('throughput_tok_s') else '—'}</td>"
+                f"<td class='num'>{_fmt(sd.get('rps'), 2) if sd.get('rps') else '—'}</td>"
+                f"<td class='num'>{ttft_cell}</td>"
+                f"<td class='num'>{tpot_cell}</td>"
+                f"<td class='num'>{lat_cell}</td>"
+                f"<td class='num'>{percent(sd.get('cache_hit_rate'))}</td>"
+                f"{sc_cache_tds}"
+                "</tr>"
+            )
+        sc_cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_sc_cache else ""
+        breakdown_html = (
+            '<div class="table-wrap"><table>'
+            '<thead><tr><th>场景</th><th class="num">并发</th><th class="num">完成会话</th>'
+            '<th class="num">总轮次</th><th class="num">吞吐 tok/s</th><th class="num">RPS</th>'
+            '<th class="num">TTFT avg/P90/P99(ms)</th><th class="num">TPOT avg/P90/P99(ms)</th>'
+            f'<th class="num">延迟 avg/P99(s)</th><th class="num">EvalScope 缓存</th>{sc_cache_ths}</tr></thead>'
+            f"<tbody>{''.join(sc_rows)}</tbody></table></div>"
+        )
         note_text = detail.get("note") or ""
         note_html = f'<div class="callout info">{esc(note_text)}</div>' if note_text else ""
         mt_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
+        mt_cache_breakdown = _cache_breakdown_html(detail.get("cache_metrics"))
+        mt_tput_card = (
+            f'<div class="metric"><div class="k">输出吞吐</div><div class="v">{_fmt(detail.get("throughput_tok_s"), 0)}</div><div class="s">tok/s · RPS {_fmt(detail.get("rps"), 2)}</div></div>'
+            if detail.get("throughput_tok_s")
+            else ""
+        )
+        mt_ttft_card = (
+            f'<div class="metric"><div class="k">TTFT avg / P99</div><div class="v">{_fmt((detail.get("ttft_avg_ms") or 0) / 1000, 2)} / {_fmt((detail.get("ttft_p99_ms") or 0) / 1000, 2)}</div><div class="s">秒</div></div>'
+            if detail.get("ttft_avg_ms")
+            else ""
+        )
+        mt_tpot_card = (
+            f'<div class="metric"><div class="k">TPOT avg / P99</div><div class="v">{_fmt(detail.get("tpot_avg_ms"), 1)} / {_fmt(detail.get("tpot_p99_ms"), 1)}</div><div class="s">毫秒</div></div>'
+            if detail.get("tpot_avg_ms")
+            else ""
+        )
         body = f"""
         <div class="grid">
-          <div class="metric"><div class="k">场景</div><div class="v" style="font-size:18px">{esc(label_text)}</div><div class="s">{esc(scenario_sub)}</div></div>
-          <div class="metric"><div class="k">会话完成率</div><div class="v">{percent(completion)}</div><div class="s">{esc(detail.get('load_success_conversations', 0))}/{esc(detail.get('load_total_conversations', 0))} 组</div></div>
-          <div class="metric"><div class="k">总轮次</div><div class="v">{_fmt_int(detail.get('total_turns'))}</div><div class="s">{esc(parallel_val)} 并发</div></div>
-          <div class="metric"><div class="k">平均请求延迟</div><div class="v">{_fmt((detail.get('avg_latency_ms') or 0) / 1000, 2)}</div><div class="s">秒</div></div>
-          <div class="metric"><div class="k">缓存命中</div><div class="v">{percent(detail.get('cache_hit_rate'))}</div><div class="s">历史 token 占比</div></div>
+          <div class="metric"><div class="k">会话完成率</div><div class="v">{percent(completion)}</div><div class="s">{esc(detail.get('load_success_conversations', 0))}/{esc(detail.get('load_total_conversations', 0))} 组 · {_fmt_int(detail.get('total_turns'))} 轮 · {esc(parallel_val)} 并发</div></div>
+          {mt_tput_card}
+          {mt_ttft_card}
+          {mt_tpot_card}
+          <div class="metric"><div class="k">平均请求延迟</div><div class="v">{_fmt((detail.get('avg_latency_ms') or 0) / 1000, 2)}</div><div class="s">秒 · 场景 {esc(label_text)}</div></div>
+          <div class="metric"><div class="k">EvalScope 缓存命中</div><div class="v">{percent(detail.get('cache_hit_rate'))}</div><div class="s">历史 token 占比</div></div>
           {mt_cache_cards}
         </div>
+        {mt_cache_breakdown}
         {breakdown_html}
         {note_html}
         {_multiturn_commands_block(item)}
@@ -1088,6 +1152,7 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             charts = '<div class="charts-2">' + cells + "</div>"
         recommended = detail.get("recommended_concurrency")
         sla_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
+        sla_cache_breakdown = _cache_breakdown_html(detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">结论</div><div class="v" style="font-size:21px;color:{color}">{esc(status)}</div><div class="s">{'目标并发下满足' if detail.get('target_met') else '目标并发下未满足'}</div></div>
@@ -1095,6 +1160,7 @@ def _sla_section(report: AcceptanceReport, item: ItemResult | None) -> str:
           <div class="metric"><div class="k">建议并发</div><div class="v">{_fmt_int(recommended)}</div><div class="s">EvalScope 原生搜索结果</div></div>
           {sla_cache_cards}
         </div>
+        {sla_cache_breakdown}
         <div class="table-wrap">
         <table><thead><tr><th>指标</th><th class="num">目标（≤）</th><th class="num">实测（{_fmt_int(target.get('concurrency'))} 并发）</th><th>判定</th></tr></thead>
         <tbody>{compare_rows or '<tr><td colspan="4" class="muted">未配置阈值</td></tr>'}</tbody></table></div>
@@ -1244,6 +1310,7 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         thr_sub = (
             f"优秀 &lt;{_fmt(exc_thr * 100, 1)} · 良好 ≤{_fmt(stb_thr * 100, 1)} · 超差 &gt;{_fmt(fail_thr * 100, 1)} pp"
         )
+        acc_cache_breakdown = _cache_breakdown_html(item.detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">数据集</div><div class="v">{len(datasets)}</div><div class="s">{esc(ds_summary)}</div></div>
@@ -1252,6 +1319,7 @@ def _accuracy_section(report: AcceptanceReport, item: ItemResult | None) -> str:
           <div class="metric"><div class="k">最大偏差</div><div class="v">{max_delta_text}</div><div class="s">百分点</div></div>
           {acc_cache_cards}
         </div>
+        {acc_cache_breakdown}
         <div class="table-wrap">
         <table><thead><tr><th>数据集</th>{run_headers}<th class="num">均值</th><th class="num">标准差</th><th class="num">偏差</th><th>判定</th></tr></thead>
         <tbody>{''.join(rows)}</tbody></table></div>
@@ -1429,6 +1497,7 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
             if meta_items else ""
         )
         agent_cache_cards = _cache_cards_html(detail.get("cache_metrics"))
+        agent_cache_breakdown = _cache_breakdown_html(detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">服务级成功率</div><div class="v">{percent(detail.get('completion_rate'))}</div><div class="s">AgentX 请求成功率</div></div>
@@ -1438,6 +1507,7 @@ def _agent_section(report: AcceptanceReport, item: ItemResult | None) -> str:
           <div class="metric"><div class="k">提交有效性</div><div class="v" style="font-size:19px">{esc(valid_text)}</div><div class="s">EvalScope submission_valid</div></div>
           {agent_cache_cards}
         </div>
+        {agent_cache_breakdown}
         {degraded_html}
         {meta_html}
         {_agent_metrics_html(detail)}
@@ -1598,6 +1668,17 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
     </div>
   </div>
 </header>
+<nav class="report-nav no-print"><div class="nav-inner">
+  <a href="#overview">01 概览</a>
+  <a href="#perf">02 基础性能</a>
+  <a href="#multiturn">03 多轮对话</a>
+  <a href="#sla">04 SLA 调优</a>
+  <a href="#accuracy">05 精度测试</a>
+  <a href="#agent">06 Agent 场景</a>
+  <a href="#criteria">07 验收口径</a>
+  <a href="#raw">08 原始数据</a>
+  <a href="#signoff">09 交付签字</a>
+</div></nav>
 <main>
   {mock_banner}
   <section class="verdict">

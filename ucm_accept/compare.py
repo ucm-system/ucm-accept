@@ -154,17 +154,46 @@ def build_compare_html(entries: list[dict]) -> str:
                 parts.append(f"{item.get('label', item.get('name'))} {item['value']:g}{u}")
         return _esc(" / ".join(parts)) if parts else '<span class="muted">—</span>'
 
+    is_pair = len(entries) == 2
+
+    def _delta_badge(v0: float | None, v1: float | None, *, higher_is_better: bool = True, pp: bool = False) -> str:
+        if not is_pair or v0 is None or v1 is None:
+            return '<span class="muted">—</span>'
+        if pp:
+            diff = v0 - v1
+            if abs(diff) < 0.05:
+                return '<span class="delta flat">持平</span>'
+            good = diff > 0 if higher_is_better else diff < 0
+            cls = "good" if good else "bad"
+            return f'<span class="delta {cls}">{diff:+.1f} pp</span>'
+        if v1 == 0:
+            return '<span class="muted">—</span>'
+        pct = (v0 - v1) / abs(v1) * 100.0
+        if abs(pct) < 0.5:
+            return '<span class="delta flat">持平</span>'
+        good = pct > 0 if higher_is_better else pct < 0
+        cls = "good" if good else "bad"
+        ratio_txt = f" ({v0 / v1:.2f}×)" if higher_is_better and v0 > v1 and v0 / v1 >= 1.25 else ""
+        return f'<span class="delta {cls}">{pct:+.1f}%{ratio_txt}</span>'
+
+    def row_with_delta(label_text: str, cells: list[str], delta: str = "") -> str:
+        fallback = '<span class="muted">—</span>'
+        delta_td = f"<td class='num'>{delta or fallback}</td>" if is_pair else ""
+        return f"<tr><td>{_esc(label_text)}</td>" + "".join(f"<td>{c}</td>" for c in cells) + delta_td + "</tr>"
+
     # ---------- perf ----------
     perf_rows = []
-    for label_of_row, key, digits, scale, suffix in (
-        ("吞吐（tok/s）", "throughput_tok_s", 0, 1.0, " tok/s"),
-        ("TTFT avg（秒）", "ttft_avg_ms", 2, 1000.0, " s"),
-        ("TTFT P99（秒）", "ttft_p99_ms", 2, 1000.0, " s"),
-        ("TPOT avg（毫秒）", "tpot_avg_ms", 1, 1.0, " ms"),
-        ("TPOT P99（毫秒）", "tpot_p99_ms", 1, 1.0, " ms"),
-        ("成功率", "success_rate", 1, 0.01, "%"),
+    perf_raw: dict[str, list[float | None]] = {}
+    for label_of_row, key, digits, scale, suffix, higher_better in (
+        ("吞吐（tok/s）", "throughput_tok_s", 0, 1.0, " tok/s", True),
+        ("TTFT avg（秒）", "ttft_avg_ms", 2, 1000.0, " s", False),
+        ("TTFT P99（秒）", "ttft_p99_ms", 2, 1000.0, " s", False),
+        ("TPOT avg（毫秒）", "tpot_avg_ms", 1, 1.0, " ms", False),
+        ("TPOT P99（毫秒）", "tpot_p99_ms", 1, 1.0, " ms", False),
+        ("成功率", "success_rate", 1, 0.01, "%", True),
     ):
         cells = []
+        raw_vals: list[float | None] = []
         for entry in entries:
             point = _primary_point(detail_of(entry, "perf"))
             value = point.get(key)
@@ -176,25 +205,41 @@ def build_compare_html(entries: list[dict]) -> str:
                     value = 1.0
             if value is None or value == "":
                 cells.append(fmt(None, digits, suffix))
+                raw_vals.append(None)
             else:
                 try:
-                    cells.append(fmt(float(value) / scale, digits, suffix))
+                    scaled = float(value) / scale
+                    cells.append(fmt(scaled, digits, suffix))
+                    raw_vals.append(scaled)
                 except (TypeError, ValueError):
                     cells.append(fmt(None, digits, suffix))
-        perf_rows.append(row(label_of_row, cells))
+                    raw_vals.append(None)
+        perf_raw[key] = raw_vals
+        delta = _delta_badge(
+            raw_vals[0] if is_pair else None,
+            raw_vals[1] if is_pair else None,
+            higher_is_better=higher_better,
+            pp=(key == "success_rate"),
+        )
+        perf_rows.append(row_with_delta(label_of_row, cells, delta))
     if any((detail_of(e, "perf").get("cache_metrics") or {}).get("available") for e in entries):
-        perf_rows.append(row("缓存命中（HBM / 外部）", [
+        perf_rows.append(row_with_delta("缓存命中（HBM / 外部 / UCM）", [
             _cache_text(detail_of(e, "perf").get("cache_metrics")) for e in entries
         ]))
 
     # ---------- multiturn ----------
     mt_rows = []
-    for label_of_row, key, digits, scale, suffix in (
-        ("完成率", "completion_rate", 1, 0.01, "%"),
-        ("平均延迟（秒）", "avg_latency_ms", 2, 1000.0, " s"),
-        ("缓存命中率", "cache_hit_rate", 1, 0.01, "%"),
+    mt_raw: dict[str, list[float | None]] = {}
+    for label_of_row, key, digits, scale, suffix, higher_better in (
+        ("输出吞吐（tok/s）", "throughput_tok_s", 0, 1.0, " tok/s", True),
+        ("TTFT avg（秒）", "ttft_avg_ms", 2, 1000.0, " s", False),
+        ("TPOT avg（毫秒）", "tpot_avg_ms", 1, 1.0, " ms", False),
+        ("完成率", "completion_rate", 1, 0.01, "%", True),
+        ("平均延迟（秒）", "avg_latency_ms", 2, 1000.0, " s", False),
+        ("EvalScope 缓存命中率", "cache_hit_rate", 1, 0.01, "%", True),
     ):
         cells = []
+        raw_vals = []
         for entry in entries:
             detail = detail_of(entry, "multiturn")
             value = detail.get(key)
@@ -202,16 +247,29 @@ def build_compare_html(entries: list[dict]) -> str:
                 tot = detail.get("load_total_conversations")
                 if tot:
                     value = (detail.get("load_success_conversations") or 0) / tot
-            if value is None or value == "":
+            if value is None or value == "" or (key in {"throughput_tok_s", "ttft_avg_ms", "tpot_avg_ms"} and float(value or 0) <= 0):
                 cells.append(fmt(None, digits, suffix))
+                raw_vals.append(None)
             else:
                 try:
-                    cells.append(fmt(float(value) / scale, digits, suffix))
+                    scaled = float(value) / scale
+                    cells.append(fmt(scaled, digits, suffix))
+                    raw_vals.append(scaled)
                 except (TypeError, ValueError):
                     cells.append(fmt(None, digits, suffix))
-        mt_rows.append(row(label_of_row, cells))
+                    raw_vals.append(None)
+        mt_raw[key] = raw_vals
+        if key in {"throughput_tok_s", "ttft_avg_ms", "tpot_avg_ms"} and all(v is None for v in raw_vals):
+            continue
+        delta = _delta_badge(
+            raw_vals[0] if is_pair else None,
+            raw_vals[1] if is_pair else None,
+            higher_is_better=higher_better,
+            pp=(key in {"completion_rate", "cache_hit_rate"}),
+        )
+        mt_rows.append(row_with_delta(label_of_row, cells, delta))
     if any((detail_of(e, "multiturn").get("cache_metrics") or {}).get("available") for e in entries):
-        mt_rows.append(row("服务侧缓存命中（HBM / 外部）", [
+        mt_rows.append(row_with_delta("服务侧缓存命中（HBM / 外部 / UCM）", [
             _cache_text(detail_of(e, "multiturn").get("cache_metrics")) for e in entries
         ]))
 
@@ -410,13 +468,49 @@ def build_compare_html(entries: list[dict]) -> str:
         for entry in entries
     )
 
-    def two_col_table(title: str, rows_html: str) -> str:
+    def two_col_table(title: str, rows_html: str, *, with_delta: bool = False) -> str:
+        delta_th = f"<th class='num' style='width:140px'>变化（{_esc(entries[0]['label'])} vs {_esc(entries[1]['label'])}）</th>" if (with_delta and is_pair) else ""
         return (
             f"<h2>{_esc(title)}</h2>"
             "<div class='table-wrap'><table>"
-            f"<thead><tr><th style='width:220px'>指标</th>{header_cells}</tr></thead>"
+            f"<thead><tr><th style='width:220px'>指标</th>{header_cells}{delta_th}</tr></thead>"
             f"<tbody>{rows_html}</tbody></table></div>"
         )
+
+    # 双结果对比时顶部展示核心加速收益卡片（一眼看出吞吐提升与时延降低）
+    gain_cards_html = ""
+    if is_pair:
+        cards = []
+        tp = perf_raw.get("throughput_tok_s") or [None, None]
+        if tp[0] is not None and tp[1] is not None:
+            cards.append(
+                f"<div class='gain-card'><div class='gk'>峰值输出吞吐</div>"
+                f"<div class='gv'>{_delta_badge(tp[0], tp[1], higher_is_better=True)}</div>"
+                f"<div class='gs'>{tp[0]:,.0f} vs {tp[1]:,.0f} tok/s</div></div>"
+            )
+        tt = perf_raw.get("ttft_avg_ms") or [None, None]
+        if tt[0] is not None and tt[1] is not None:
+            cards.append(
+                f"<div class='gain-card'><div class='gk'>TTFT avg 首字延迟</div>"
+                f"<div class='gv'>{_delta_badge(tt[0], tt[1], higher_is_better=False)}</div>"
+                f"<div class='gs'>{tt[0]:.2f}s vs {tt[1]:.2f}s</div></div>"
+            )
+        tpot = perf_raw.get("tpot_avg_ms") or [None, None]
+        if tpot[0] is not None and tpot[1] is not None:
+            cards.append(
+                f"<div class='gain-card'><div class='gk'>TPOT avg 逐字延迟</div>"
+                f"<div class='gv'>{_delta_badge(tpot[0], tpot[1], higher_is_better=False)}</div>"
+                f"<div class='gs'>{tpot[0]:.1f}ms vs {tpot[1]:.1f}ms</div></div>"
+            )
+        mt_tp = mt_raw.get("throughput_tok_s") or [None, None]
+        if mt_tp[0] is not None and mt_tp[1] is not None:
+            cards.append(
+                f"<div class='gain-card'><div class='gk'>多轮对话吞吐</div>"
+                f"<div class='gv'>{_delta_badge(mt_tp[0], mt_tp[1], higher_is_better=True)}</div>"
+                f"<div class='gs'>{mt_tp[0]:,.0f} vs {mt_tp[1]:,.0f} tok/s</div></div>"
+            )
+        if cards:
+            gain_cards_html = f"<div class='gain-grid'>{''.join(cards)}</div>"
 
     legend = " ".join(
         f"<span class='legend' style='color:{entry['color']}'>■ {_esc(entry['label'])}</span>"
@@ -448,6 +542,17 @@ table{{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;
 th{{background:#f5f5f7;color:#6e6e73;font-weight:600;text-align:left;padding:9px 12px;white-space:nowrap}}
 th .dot{{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}}
 td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
+tbody tr:nth-child(even) td{{background:#fafbfd}}
+td.num,th.num{{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}}
+.gain-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:14px 0 18px}}
+.gain-card{{background:#fff;border:1px solid var(--line);border-left:3.5px solid #0071e3;border-radius:16px;padding:14px 18px;box-shadow:0 2px 8px rgba(0,0,0,.04)}}
+.gain-card .gk{{font-size:12px;color:var(--muted);font-weight:600}}
+.gain-card .gv{{margin:6px 0 4px;font-size:20px;font-weight:750}}
+.gain-card .gs{{font-size:12px;color:#6e6e73;font-variant-numeric:tabular-nums}}
+.delta{{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}}
+.delta.good{{background:#e8f9ee;color:#1d7a3d}}
+.delta.bad{{background:#ffecec;color:#c21b17}}
+.delta.flat{{background:#f1f5f9;color:#64748b}}
 .muted{{color:#aeaeb2}}
 .mono{{font-family:"SF Mono",ui-monospace,Consolas,monospace;font-size:11.5px}}
 .charts-2{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}
@@ -468,6 +573,8 @@ td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
     <button class="print-btn no-print" onclick="window.print()">打印 / 另存为 PDF</button>
   </div>
 
+  {gain_cards_html}
+
   <div class="card">
     <h2 style="margin-top:0">结果元信息</h2>
     <div class="table-wrap"><table>
@@ -480,9 +587,9 @@ td{{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}}
       </tbody></table></div>
   </div>
 
-  {two_col_table("基础性能（最大并发点）", "".join(perf_rows))}
+  {two_col_table("基础性能（最大并发点）", "".join(perf_rows), with_delta=True)}
   <div class="card">{charts}</div>
-  {two_col_table("多轮对话", "".join(mt_rows))}
+  {two_col_table("多轮对话", "".join(mt_rows), with_delta=True)}
   {two_col_table("SLA 自动调优", "".join(sla_rows))}
   {two_col_table("精度得分（均值）", "".join(acc_rows) or "<tr><td class='muted'>无精度数据</td></tr>")}
   {two_col_table("Agent 场景", "".join(agent_rows)) if agent_rows else ""}

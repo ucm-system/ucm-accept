@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1 — 2026-12-31
+
+### Added
+
+- **多轮对话全量指标与明细表补齐**：`run_multiturn()` 完整提取 EvalScope `benchmark_summary.json` / `benchmark_percentile.json` 的输出吞吐（tok/s）、RPS、TTFT avg/P90/P99、TPOT avg/P90/P99、总延迟 P90/P99 与平均输入/输出 tokens（stdout 无表格时自动回退读输出目录 JSON）；单场景与多场景统一渲染完整明细表。
+- **验收报告可视化升级**：顶部新增吸顶章节快捷导航条（打印自动隐藏），指标卡片增加色条与等宽排版，表格增加斑马纹、悬停高亮，基础性能表新增 RPS 列与吞吐热力占比条；全部 5 个测试章节统一展示 UCM 分层缓存堆叠条、Connector 明细表、MemCache/Mooncake 存储层表与多节点逐端点明细。
+- **对比报告核心加速收益与 Delta 列**：双结果对比时顶部新增「核心加速收益卡片」（峰值吞吐、TTFT avg、TPOT avg、多轮吞吐），基础性能与多轮对话对比表自动追加「变化（A vs B）」红绿徽标列，并补齐多轮吞吐/TTFT/TPOT 对比行。
+
 ## 1.7.0 — 2026-12-31
 
 ### Changed

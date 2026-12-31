@@ -1157,6 +1157,16 @@ class Orchestrator:
             agg_mt_cache = aggregate_cache_metrics(
                 [(s.get("detail") or {}).get("cache_metrics") for s in scenario_results]
             )
+            def _mt_avg(field: str) -> float:
+                vals = [float((s.get("detail") or {}).get(field) or 0.0) for s in scenario_results]
+                vals = [v for v in vals if v > 0]
+                return round(sum(vals) / len(vals), 2) if vals else 0.0
+
+            def _mt_max(field: str) -> float:
+                vals = [float((s.get("detail") or {}).get(field) or 0.0) for s in scenario_results]
+                vals = [v for v in vals if v > 0]
+                return round(max(vals), 2) if vals else 0.0
+
             item.detail = {
                 "scenario": ",".join(keys),
                 "label": labels,
@@ -1167,6 +1177,16 @@ class Orchestrator:
                 "total_turns": total_turns,
                 "load_success_conversations": total_success,
                 "avg_latency_ms": avg_latency_ms,
+                "throughput_tok_s": _mt_avg("throughput_tok_s"),
+                "rps": _mt_avg("rps"),
+                "ttft_avg_ms": _mt_avg("ttft_avg_ms"),
+                "ttft_p90_ms": _mt_max("ttft_p90_ms"),
+                "ttft_p99_ms": _mt_max("ttft_p99_ms"),
+                "tpot_avg_ms": _mt_avg("tpot_avg_ms"),
+                "tpot_p90_ms": _mt_max("tpot_p90_ms"),
+                "tpot_p99_ms": _mt_max("tpot_p99_ms"),
+                "latency_p90_s": _mt_max("latency_p90_s"),
+                "latency_p99_s": _mt_max("latency_p99_s"),
                 "completion_rate": total_success / total_conversations if total_conversations else 0.0,
                 "cache_hit_rate": (sum(cache_hits) / len(cache_hits)) if cache_hits else None,
                 "cache_metrics": agg_mt_cache,

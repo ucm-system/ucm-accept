@@ -1201,6 +1201,10 @@ def mock_cache_metrics(seed_key: str, *, hbm_rate: float = 0.62, ext_rate: float
     e_r = max(0.02, min(0.95, ext_rate + offset * 0.5))
     h_hits = round(queries * h_r)
     e_hits = round(queries * e_r)
+    ext_eff = e_r * max(0.0, 1.0 - h_r)
+    ucm_total = min(1.0, h_r + ext_eff)
+    ucm_hits = round(queries * ext_eff)
+    miss_tokens = max(0, queries - h_hits - ucm_hits)
     return {
         "available": True,
         "backend": "vllm (mock)",
@@ -1212,6 +1216,24 @@ def mock_cache_metrics(seed_key: str, *, hbm_rate: float = 0.62, ext_rate: float
         "external_hits": float(e_hits),
         "external_queries": float(queries),
         "external_hit_rate": round(e_hits / queries, 6),
+        "ucm_layers": {
+            "connector": {
+                "query_tokens": float(queries),
+                "hbm_tokens": float(h_hits),
+                "ucm_tokens": float(ucm_hits),
+                "miss_tokens": float(miss_tokens),
+                "hbm_rate": round(h_hits / queries, 6),
+                "ucm_rate": round(ucm_hits / queries, 6),
+                "miss_rate": round(miss_tokens / queries, 6),
+            },
+            "layers": {
+                "hbm_rate": round(h_hits / queries, 6),
+                "external_rate": round(e_hits / queries, 6),
+                "total_rate": round(ucm_total, 6),
+                "cache_rate": round(ext_eff * 0.82, 6),
+                "posix_rate": round(ext_eff * 0.18, 6),
+            },
+        },
         "endpoints": [
             {
                 "endpoint": "127.0.0.1:8801",
