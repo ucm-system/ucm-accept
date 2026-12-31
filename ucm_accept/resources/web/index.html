@@ -18,22 +18,24 @@ body{margin:0;background:var(--bg);color:var(--ink);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Segoe UI",
   "PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:1440px;margin:0 auto;padding:0 22px 60px}
-/* ---------- 左右等高分栏工作台（默认右侧加宽） ---------- */
-.workbench{display:grid;grid-template-columns:minmax(440px,0.84fr) minmax(520px,1.16fr);gap:18px;align-items:stretch;margin-top:14px}
+/* ---------- 左右等高分栏工作台（默认右侧略宽，日志严格锁定与左侧等高） ---------- */
+.workbench{display:grid;grid-template-columns:minmax(520px,0.96fr) minmax(480px,1.04fr);gap:18px;align-items:stretch;margin-top:14px}
 .workbench-left{min-width:0;display:flex;flex-direction:column;gap:14px}
 .workbench-left>.card{margin-top:0}
-.workbench-right{min-width:0;display:flex;flex-direction:column;gap:14px}
+.workbench-right{min-width:0;min-height:0;display:flex;flex-direction:column;gap:14px}
 .workbench-right>.card{margin-top:0}
-.workbench-right .log-card{flex:1;display:flex;flex-direction:column;min-height:360px}
-.workbench-right .log-wrap{flex:1;display:flex;flex-direction:column;min-height:220px}
-.workbench-right .log{flex:1;height:auto;min-height:220px}
+.workbench-right .log-card{flex:1 1 0;display:flex;flex-direction:column;min-height:360px}
+.workbench-right .log-wrap{flex:1 1 0;position:relative;min-height:240px}
+.workbench-right .log{position:absolute;inset:0;width:100%;height:100%;min-height:0;overflow:auto}
 .mini-divider{border:0;border-top:1px solid var(--line);margin:12px 0}
 .chk-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin-top:10px}
 .chk-row label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)}
 .chk-row input[type=checkbox]{accent-color:var(--blue);margin:0}
 @media (max-width:1100px){
   .workbench{grid-template-columns:1fr}
-  .workbench-right .log{height:44vh;flex:none}
+  .workbench-right .log-card{flex:none;min-height:0}
+  .workbench-right .log-wrap{flex:none;height:46vh;min-height:260px}
+  .workbench-right .log-card.expanded .log-wrap{flex:1 1 0;height:auto;min-height:0}
 }
 /* ---------- hero ---------- */
 .hero{padding:24px 4px 2px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -148,21 +150,27 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 .pill.pending,.pill.skipped,.pill.canceled{color:var(--muted-2);background:var(--bg)}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.72)}}
 /* ---------- config panels ---------- */
-.config-panel{display:none;margin:8px 0 2px;padding:14px 16px;background:#fafafa;border-radius:14px}
+.config-panel{display:none;margin:12px 0 4px;padding:16px 18px;background:#fafafa;border:1px solid var(--line);border-radius:14px}
 .item.open .config-panel{display:block}
-.config-panel .row{margin-bottom:10px}
-.table-wrap{width:100%;overflow-x:auto;margin-bottom:10px;border-radius:12px}
-.groups-table{width:100%;min-width:560px;border-collapse:separate;border-spacing:0;font-size:12.5px;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:0}
-.groups-table th{background:var(--bg);color:var(--muted-2);font-weight:600;padding:7px 10px;text-align:left}
-.groups-table td{padding:6px 8px;border-top:1px solid var(--line)}
-.groups-table input{border-radius:9px;padding:6px 9px;font-size:12.5px}
-.ds-check{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin:6px 0 12px}
-.ds-check .ds-item{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line-2);border-radius:12px;padding:8px 12px;cursor:pointer;transition:border-color .18s var(--ease)}
+.config-panel .hint{margin:0 0 12px;line-height:1.65}
+.config-panel .row{gap:12px 14px;margin-bottom:12px}
+.config-panel .row:last-child{margin-bottom:0}
+.config-panel .row>div{flex:1 1 160px;min-width:160px}
+.config-panel .row>div.narrow{flex:1 1 128px;min-width:128px}
+.config-panel label.field{margin-bottom:6px;line-height:1.35}
+.config-panel input[type=text],.config-panel input[type=number],.config-panel input[type=password],.config-panel select{padding:8px 11px;font-size:13px}
+.table-wrap{width:100%;overflow-x:auto;margin-bottom:12px;border-radius:12px}
+.groups-table{width:100%;min-width:600px;border-collapse:separate;border-spacing:0;font-size:12.5px;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:0;background:var(--card)}
+.groups-table th{background:var(--bg);color:var(--muted-2);font-weight:600;padding:8px 10px;text-align:left;white-space:nowrap}
+.groups-table td{padding:7px 8px;border-top:1px solid var(--line)}
+.groups-table input{border-radius:9px;padding:7px 9px;font-size:12.5px}
+.ds-check{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:8px 0 14px}
+.ds-check .ds-item{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;cursor:pointer;transition:border-color .18s var(--ease)}
 .ds-check .ds-item:hover{border-color:var(--blue)}
-.ds-check input{margin-top:2px;accent-color:var(--blue);flex:none}
+.ds-check input{margin-top:3px;accent-color:var(--blue);flex:none}
 .ds-name{font-size:12.5px;font-weight:600}
 .ds-id{font-size:11px;color:var(--muted);font-family:"SF Mono",ui-monospace,Consolas,monospace;margin-left:6px}
-.ds-desc{font-size:11.5px;color:var(--muted);margin-top:2px}
+.ds-desc{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45}
 .hint{font-size:12px;color:var(--muted);line-height:1.6;margin:4px 0 10px}
 /* ---------- log / verdict / report ---------- */
 .log-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
@@ -177,9 +185,9 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 .log-jump-btn.show{display:inline-flex;align-items:center;gap:4px}
 .log-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:240;backdrop-filter:blur(2px)}
 .log-backdrop.show{display:block}
-.log-card.expanded{position:fixed;inset:18px;z-index:250;margin:0;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,.42)}
-.log-card.expanded .log-wrap{flex:1;display:flex;flex-direction:column;min-height:0}
-.log-card.expanded .log{flex:1;height:auto;min-height:0}
+.log-card.expanded{position:fixed;inset:18px;z-index:250;margin:0;display:flex;flex-direction:column;min-height:0;box-shadow:0 24px 64px rgba(0,0,0,.42)}
+.log-card.expanded .log-wrap{flex:1 1 0;position:relative;min-height:0}
+.log-card.expanded .log{position:absolute;inset:0;width:100%;height:100%;min-height:0;overflow:auto}
 .log-exit-fs{display:none;background:#ff3b30;color:#fff;padding:5px 14px;font-size:12px;border-radius:999px;font-weight:600}
 .log-exit-fs:hover{background:#d92d20}
 .log-card.expanded .log-exit-fs{display:inline-flex;align-items:center;gap:4px}
@@ -810,7 +818,7 @@ function renderItems() {
   const perfGroups = STATE.perf.groups || [];
   const mt = STATE.multiturn, sla = STATE.sla, acc = STATE.accuracy, agent = STATE.agent;
   wrap.innerHTML = ORDER.map(key => `
-  <div class="item" id="item-${key}" data-key="${key}" style="padding:10px 0">
+  <div class="item" id="item-${key}" data-key="${key}" style="padding:12px 0">
     <div class="item-row">
       <div class="grow"><div class="item-head">
         <div class="item-icon" style="--accent:${ITEMS[key].accent};width:30px;height:30px;border-radius:8px">${ICONS[key]}</div>
