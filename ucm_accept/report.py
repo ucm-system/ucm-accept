@@ -64,7 +64,11 @@ main{max-width:1180px;margin:0 auto;padding:24px 28px 56px}
 .verdict ul{margin:4px 0 0;padding-left:20px;color:var(--muted)}
 .verdict li{margin:2px 0;overflow-wrap:anywhere;word-break:normal}
 .section{background:var(--card);border:none;border-radius:24px;padding:24px 28px;
-  margin-top:20px;box-shadow:0 4px 12px rgba(0,0,0,.04);page-break-inside:avoid}
+  margin-top:20px;box-shadow:0 4px 12px rgba(0,0,0,.04)}
+.signoff{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.signoff .box{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg)}
+.signoff .box .title{font-weight:700;font-size:13px;margin-bottom:10px}
+.signoff .box .line{font-size:12.5px;color:var(--muted);margin:10px 0 0;border-bottom:1px solid var(--line-2,#d2d2d7);padding-bottom:6px}
 .section>h2{font-size:19px;margin:0 0 4px;display:flex;align-items:center;gap:9px}
 .section>h2 .num{font-size:12px;color:#fff;background:var(--blue,#0071e3);border-radius:999px;
   min-width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
@@ -86,6 +90,12 @@ th{background:var(--bg);color:#6e6e73;font-weight:600;white-space:nowrap}
 tbody tr:last-child td{border-bottom:none}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .table-wrap{overflow-x:auto}
+.stack-bar{display:flex;height:12px;border-radius:999px;overflow:hidden;background:#e9e9eb;margin:8px 0 6px}
+.stack-bar span{display:block;height:100%}
+.stack-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-bottom:8px}
+.stack-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:middle}
+.cache-ext{margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fbfcfe}
+.cache-ext h4{margin:0 0 6px;font-size:13px;color:#334155}
 .pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;
   font-size:11.5px;font-weight:650;border:1px solid}
 .pill.passed{color:var(--green);background:var(--green-soft);border-color:#b7e4c3}
@@ -133,8 +143,9 @@ footer{max-width:1180px;margin:0 auto;padding:0 28px 40px;color:var(--muted);fon
   .hero{padding:24px 26px}
   .hero:after{display:none}
   main{padding:16px 0 0;max-width:none}
-  .verdict{margin-top:0;box-shadow:none}
-  .section{box-shadow:none;break-inside:avoid;margin-top:14px;border-color:#cbd5e1}
+  .verdict{margin-top:0;box-shadow:none;break-inside:avoid}
+  .section{box-shadow:none;margin-top:14px;border-color:#cbd5e1}
+  .chart,.metric,.signoff,tr{break-inside:avoid;page-break-inside:avoid}
   .print-btn,.no-print{display:none!important}
   .details .body{display:block!important}
   footer{max-width:none}
@@ -481,18 +492,20 @@ def _cache_summary_text(metrics: dict[str, Any] | None) -> str:
 
 
 def _cache_cards_html(metrics: dict[str, Any] | None) -> str:
-    """单项指标卡片组中追加的 HBM + 外部缓存命中率卡片（有数据时展示）。"""
+    """单项指标卡片组中追加的 HBM + 外部缓存 + UCM 总命中 + 存储层 + 自定义指标卡片（有数据时展示）。"""
     if not isinstance(metrics, dict) or not metrics.get("available"):
         return ""
     be = esc(metrics.get("backend") or "metrics")
-    hbm_rate = percent(metrics.get("hbm_hit_rate"))
-    if metrics.get("rate_kind") == "gauge":
-        hbm_sub = f"{be} · gauge 瞬时值"
-    elif metrics.get("hbm_queries"):
-        hbm_sub = f"{be} · {_fmt_int(metrics.get('hbm_hits'))}/{_fmt_int(metrics.get('hbm_queries'))} tok"
-    else:
-        hbm_sub = be
-    cards = f'<div class="metric"><div class="k">HBM 缓存命中率</div><div class="v">{hbm_rate}</div><div class="s">{hbm_sub}</div></div>'
+    cards = ""
+    if metrics.get("hbm_hit_rate") is not None:
+        hbm_rate = percent(metrics.get("hbm_hit_rate"))
+        if metrics.get("rate_kind") == "gauge":
+            hbm_sub = f"{be} · gauge 瞬时值"
+        elif metrics.get("hbm_queries"):
+            hbm_sub = f"{be} · {_fmt_int(metrics.get('hbm_hits'))}/{_fmt_int(metrics.get('hbm_queries'))} tok"
+        else:
+            hbm_sub = be
+        cards += f'<div class="metric"><div class="k">HBM 缓存命中率</div><div class="v">{hbm_rate}</div><div class="s">{hbm_sub}</div></div>'
     if metrics.get("external_available"):
         ext_rate = percent(metrics.get("external_hit_rate"))
         ext_sub = (
@@ -501,7 +514,114 @@ def _cache_cards_html(metrics: dict[str, Any] | None) -> str:
             else f"{be} · 外部缓存"
         )
         cards += f'<div class="metric"><div class="k">外部缓存命中率</div><div class="v">{ext_rate}</div><div class="s">{ext_sub}</div></div>'
+    ucm_layers = (metrics.get("ucm_layers") or {}).get("layers") or {}
+    if ucm_layers.get("total_rate") is not None:
+        cards += (
+            f'<div class="metric"><div class="k">UCM 综合命中率</div>'
+            f'<div class="v">{percent(ucm_layers["total_rate"])}</div>'
+            f'<div class="s">HBM + 外部缓存分层汇总</div></div>'
+        )
+    for _sk, sd in (metrics.get("store_metrics") or {}).items():
+        if isinstance(sd, dict) and sd.get("total_rate") is not None:
+            cards += (
+                f'<div class="metric"><div class="k">{esc(sd.get("label") or _sk)} 存储层命中率</div>'
+                f'<div class="v">{percent(sd["total_rate"])}</div>'
+                f'<div class="s">Get key 级 · {_fmt_int(sd.get("queries"))} 次查询</div></div>'
+            )
+    for cm in metrics.get("custom_metrics") or []:
+        if not isinstance(cm, dict) or cm.get("value") is None:
+            continue
+        unit = str(cm.get("unit") or "")
+        val_txt = f"{_fmt(cm['value'], 2)}{esc(unit)}"
+        sub = esc(cm.get("metric") or cm.get("kind") or "")
+        cards += f'<div class="metric"><div class="k">{esc(cm.get("label") or cm.get("name"))}</div><div class="v">{val_txt}</div><div class="s">{sub}</div></div>'
     return cards
+
+
+def _cache_breakdown_html(metrics: dict[str, Any] | None) -> str:
+    """渲染 UCM 分层命中率堆叠条与明细表、MemCache/Mooncake 存储层表及多节点明细（有数据时展示）。"""
+    if not isinstance(metrics, dict) or not metrics.get("available"):
+        return ""
+    blocks: list[str] = []
+    ucm = metrics.get("ucm_layers") or {}
+    layers = ucm.get("layers") or {}
+    conn = ucm.get("connector") or {}
+    if layers or conn:
+        parts_html = ""
+        if layers:
+            segs = []
+            if layers.get("hbm_rate") is not None:
+                segs.append(("HBM", float(layers["hbm_rate"]), "#0071e3"))
+            if layers.get("yuanrong_dram_rate") is not None:
+                segs.append(("YuanRong DRAM", float(layers["yuanrong_dram_rate"]), "#34c759"))
+            if layers.get("yuanrong_ssd_rate") is not None:
+                segs.append(("YuanRong SSD", float(layers["yuanrong_ssd_rate"]), "#30b0c7"))
+            if layers.get("cache_rate") is not None:
+                segs.append(("Cache", float(layers["cache_rate"]), "#34c759"))
+            if layers.get("posix_rate") is not None:
+                segs.append(("Posix", float(layers["posix_rate"]), "#ff9500"))
+            used = sum(v for _, v, _ in segs)
+            if used < 0.999:
+                segs.append(("未命中", max(0.0, 1.0 - used), "#d2d2d7"))
+            bar = "".join(f'<span style="width:{v * 100:.2f}%;background:{c}" title="{lbl} {v * 100:.1f}%"></span>' for lbl, v, c in segs if v > 0)
+            legend = "".join(f'<span><i style="background:{c}"></i>{lbl} {v * 100:.1f}%</span>' for lbl, v, c in segs)
+            parts_html += f'<div class="stack-bar">{bar}</div><div class="stack-legend">{legend}</div>'
+        rows = []
+        if conn:
+            rows.append(
+                f"<tr><td>Connector Token 构成</td>"
+                f"<td class='num'>{percent(conn.get('hbm_rate'))}</td>"
+                f"<td class='num'>{percent(conn.get('ucm_rate'))}</td>"
+                f"<td class='num'>{percent(conn.get('miss_rate'))}</td>"
+                f"<td class='num'>{_fmt_int(conn.get('query_tokens'))} tok</td></tr>"
+            )
+        if rows:
+            parts_html += (
+                '<div class="table-wrap"><table><thead><tr><th>口径</th>'
+                '<th class="num">Connector HBM</th><th class="num">UCM 命中</th>'
+                '<th class="num">未命中</th><th class="num">总查询量</th></tr></thead>'
+                f"<tbody>{''.join(rows)}</tbody></table></div>"
+            )
+        blocks.append(f'<div class="cache-ext"><h4>UCM 分层缓存命中明细</h4>{parts_html}</div>')
+
+    stores = metrics.get("store_metrics") or {}
+    if stores:
+        s_rows = []
+        for sk, sd in stores.items():
+            if not isinstance(sd, dict):
+                continue
+            s_rows.append(
+                f"<tr><td>{esc(sd.get('label') or sk)}</td>"
+                f"<td class='num'>{percent(sd.get('memory_rate')) if sd.get('memory_rate') is not None else '—'}</td>"
+                f"<td class='num'>{percent(sd.get('ssd_rate')) if sd.get('ssd_rate') is not None else '—'}</td>"
+                f"<td class='num'>{percent(sd.get('total_rate')) if sd.get('total_rate') is not None else '—'}</td>"
+                f"<td class='num'>{percent(sd.get('miss_rate')) if sd.get('miss_rate') is not None else '—'}</td>"
+                f"<td class='num'>{_fmt_int(sd.get('queries'))}</td></tr>"
+            )
+        if s_rows:
+            blocks.append(
+                '<div class="cache-ext"><h4>存储层命中率（MemCache / Mooncake · Get Key 级）</h4>'
+                '<div class="table-wrap"><table><thead><tr><th>存储层</th><th class="num">内存层</th>'
+                '<th class="num">SSD 层</th><th class="num">总命中</th><th class="num">未命中</th>'
+                '<th class="num">Get 查询数</th></tr></thead>'
+                f"<tbody>{''.join(s_rows)}</tbody></table></div></div>"
+            )
+
+    eps = metrics.get("endpoints") or []
+    if len(eps) > 1:
+        ep_rows = "".join(
+            f"<tr><td>{esc(e.get('endpoint', ''))}</td><td>{esc(e.get('backend', ''))}</td>"
+            f"<td class='num'>{percent(e.get('hbm_hit_rate')) if e.get('hbm_hit_rate') is not None else '—'}</td>"
+            f"<td class='num'>{percent(e.get('external_hit_rate')) if e.get('external_hit_rate') is not None else '—'}</td></tr>"
+            for e in eps
+        )
+        blocks.append(
+            '<details class="details"><summary>多节点 `/metrics` 逐端点命中明细</summary><div class="body">'
+            '<div class="table-wrap"><table><thead><tr><th>端点</th><th>后端</th>'
+            '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th></tr></thead>'
+            f"<tbody>{ep_rows}</tbody></table></div></div></details>"
+        )
+    return "".join(blocks)
 
 
 def _overview(report: AcceptanceReport) -> str:
@@ -744,6 +864,7 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
         group_th = "<th>组别 / 口径</th>" if multi_group else ""
         cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_perf_cache else ""
         perf_cache_cards = _cache_cards_html(item.detail.get("cache_metrics"))
+        perf_cache_breakdown = _cache_breakdown_html(item.detail.get("cache_metrics"))
         body = f"""
         <div class="grid">
           <div class="metric"><div class="k">最高并发</div><div class="v">{_fmt_int(max(p.get('concurrency', 0) for p in points))}</div><div class="s">{'共 ' + str(len(grouped)) + ' 组压测口径' if multi_group else '并发数'}</div></div>
@@ -752,6 +873,7 @@ def _perf_section(report: AcceptanceReport, item: ItemResult | None) -> str:
           <div class="metric"><div class="k">TPOT avg / P99（最大）</div><div class="v">{_fmt(max(p.get('tpot_avg_ms', 0) for p in points), 1)} / {_fmt(max(p.get('tpot_p99_ms', 0) for p in points), 1)}</div><div class="s">毫秒</div></div>
           {perf_cache_cards}
         </div>
+        {perf_cache_breakdown}
         <div class="table-wrap">
         <table>
           <thead><tr>{group_th}<th class="num">并发</th><th class="num">成功/请求</th><th class="num">吞吐 tok/s</th>
@@ -1356,6 +1478,8 @@ def _criteria_section(report: AcceptanceReport) -> str:
             f"{esc(','.join(str(item) for item in parallel))} 并发 / "
             f"{_fmt_int(perf.get('number') or 64)} 请求"
         )
+    stab_thr = accuracy.get("stability_threshold")
+    stab_thr = 0.03 if stab_thr is None else float(stab_thr)
     return f"""
 <section class="section" id="criteria">
   <h2><span class="num">07</span>验收口径</h2>
@@ -1365,7 +1489,7 @@ def _criteria_section(report: AcceptanceReport) -> str:
     <div class="kv"><div class="k">SLA 目标</div><div class="v">{_sla_target_text({"thresholds": sla.get("thresholds")})}</div></div>
     <div class="kv"><div class="k">SLA 口径</div><div class="v">{_fmt_int(sla.get("target", {}).get("concurrency") or sla.get("auto_tune", {}).get("upper") or 256)} 目标并发（上限 {_fmt_int(sla.get("auto_tune", {}).get("upper") or 256)}） · {_fmt_int(sla.get("input_length") or 65536)} 输入 · {_fmt_int(sla.get("output_tokens") or 512)} 输出</div></div>
     <div class="kv"><div class="k">SLA 模式</div><div class="v">EvalScope 原生 auto_tune（avg / P99 口径）</div></div>
-    <div class="kv"><div class="k">精度</div><div class="v">每项 {esc(accuracy.get('runs', 2))} 遍 · 并发 {esc(accuracy.get('eval_batch_size', 16))} · 稳定性阈值 {_fmt((accuracy.get('stability_threshold') or 0.01)*100, 1)}pp</div></div>
+    <div class="kv"><div class="k">精度</div><div class="v">每项 {esc(accuracy.get('runs', 2))} 遍 · 并发 {esc(accuracy.get('eval_batch_size', 16))} · 稳定性阈值 {_fmt(stab_thr*100, 1)}pp</div></div>
     <div class="kv"><div class="k">Agent</div><div class="v">{_fmt_int((agent.get('context_required') or 262144)/1024)}K · 服务级成功率阈值 {percent(agent.get('success_threshold'))} · {esc(agent.get('duration_s', 900))}s</div></div>
     <div class="kv"><div class="k">报告模式</div><div class="v">{'实机' if report.mode == 'live' else '模拟（不作验收依据）'}</div></div>
   </div>
@@ -1487,6 +1611,24 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
     </div>
   </section>
   {''.join(sections)}
+  <section class="section" id="signoff">
+    <h2><span class="num">09</span>现场交付确认</h2>
+    <p class="lead">本验收报告可直接打印或另存为 PDF 归档签字。</p>
+    <div class="signoff">
+      <div class="box">
+        <div class="title">客户方确认</div>
+        <div class="line">客户单位：{esc(company or '　')}</div>
+        <div class="line">验收确认人（签字）：</div>
+        <div class="line">日期：　　　　年　　月　　日</div>
+      </div>
+      <div class="box">
+        <div class="title">交付方确认</div>
+        <div class="line">交付执行人：{esc(operator or '　')}</div>
+        <div class="line">复核 / 签字：</div>
+        <div class="line">日期：　　　　年　　月　　日</div>
+      </div>
+    </div>
+  </section>
   <div class="header-actions no-print">
     <button class="print-btn" onclick="window.print()">打印 / 另存为 PDF</button>
   </div>
@@ -1495,6 +1637,11 @@ def render_report(report: AcceptanceReport, *, report_dir: str | Path | None = N
   <p>{esc(report.title)} · 版本 {esc(report.version)} · 任务 {esc(report.run_id)}</p>
   <p>{esc(footer_text or '本报告为离线自包含 HTML，可直接归档。若需 PDF，请使用浏览器打印功能，或在安装 WeasyPrint/Chromium 后使用工具的导出功能。')}</p>
 </footer>
+<script>
+window.addEventListener('beforeprint', function () {{
+  document.querySelectorAll('details.details').forEach(function (d) {{ d.open = true; }});
+}});
+</script>
 </body>
 </html>
 """

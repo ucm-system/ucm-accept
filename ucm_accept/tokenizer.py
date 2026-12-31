@@ -113,6 +113,10 @@ def _patch_null_template(config_path: Path) -> None:
     if "chat_template" in data and not data.get("chat_template"):
         data.pop("chat_template", None)
         try:
+            # overlay 内文件可能是向只读/校验资产包建立的软链，必须先断链再写本地副本，
+            # 避免篡改源资产包（破坏 SHA256）或在 Docker :ro 挂载下静默写入失败。
+            if config_path.is_symlink():
+                config_path.unlink()
             config_path.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )

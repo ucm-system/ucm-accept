@@ -17,9 +17,10 @@
 
 from __future__ import annotations
 
-import io
 import json
+import os
 import queue
+import tempfile
 import threading
 import time
 import zipfile
@@ -30,6 +31,7 @@ from typing import Any
 from fastapi import Body, FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from . import __version__
 from . import assets as assets_hub
@@ -64,11 +66,13 @@ class ProbeBody(BaseModel):
     base_url: str = ""
     model: str = ""
     api_key: str = ""
+    clear_api_key: bool = False
     no_proxy: bool | None = None
     verify_ssl: bool | None = None
     check_tool_calling: bool | None = None
     metrics_enabled: bool | None = None
     metrics_endpoints: str | list[str] | None = None
+    custom_metrics: list[dict[str, Any]] | None = None
 
 
 class RunBody(BaseModel):
@@ -85,6 +89,16 @@ class AssetImportBody(BaseModel):
     path: str = ""
 
 
+class ReportMetaBody(BaseModel):
+    title: str | None = None
+    company: str | None = None
+    operator: str | None = None
+    hardware: str | None = None
+    inference_engine: str | None = None
+    ucm_version: str | None = None
+    notes: str | None = None
+
+
 def _tokenizer_value(service: AcceptanceService, use_builtin: bool, builtin: str | None, custom: str) -> str:
     if use_builtin and builtin:
         hub = assets_hub.find_assets_root(str(service.config.get("app.assets_dir", "") or "") or None)
@@ -98,10 +112,13 @@ def _build_candidate_config(service: AcceptanceService, payload: dict[str, Any])
     """前端提交的运行载荷 → 校验后的配置副本，返回 (candidate, items)。"""
     candidate = service.config.clone()
     endpoint = payload.get("endpoint") or {}
+    raw_key = str(endpoint.get("api_key", "") or "")
+    clear_key = bool(endpoint.get("clear_api_key", False))
+    effective_key: str | None = "" if clear_key else (raw_key if raw_key else None)
     candidate.apply_endpoint(
         base_url=str(endpoint.get("base_url", "") or "").strip(),
         model=str(endpoint.get("model", "") or "").strip(),
-        api_key=str(endpoint.get("api_key", "") or ""),
+        api_key=effective_key,
     )
     if "no_proxy" in endpoint and endpoint.get("no_proxy") is not None:
         candidate.set("endpoint.no_proxy", bool(endpoint.get("no_proxy")))
@@ -118,6 +135,10 @@ def _build_candidate_config(service: AcceptanceService, payload: dict[str, Any])
         else:
             me_list = []
         candidate.set("endpoint.metrics_endpoints", me_list)
+    if "custom_metrics" in endpoint:
+        from .metrics import normalize_custom_metrics
+
+        candidate.set("endpoint.custom_metrics", normalize_custom_metrics(endpoint.get("custom_metrics")))
 
     tok = payload.get("tokenizer") or {}
     tok_value = _tokenizer_value(service, bool(tok.get("use_builtin")), tok.get("builtin"), tok.get("custom", ""))
@@ -538,10 +559,12 @@ def create_app(service: AcceptanceService) -> FastAPI:
             "endpoint": {
                 "base_url": str(config.get("endpoint.base_url", "")),
                 "model": str(config.get("endpoint.model", "")),
+                "has_api_key": bool(config.get("endpoint.api_key", "")),
                 "no_proxy": bool(config.get("endpoint.no_proxy", True)),
                 "verify_ssl": bool(config.get("endpoint.verify_ssl", False)),
                 "metrics_enabled": bool(config.get("endpoint.metrics_enabled", True)),
                 "metrics_endpoints": [str(x) for x in (config.get("endpoint.metrics_endpoints", []) or [])],
+                "custom_metrics": list(config.get("endpoint.custom_metrics", []) or []),
                 "probe": None,
             },
             "tokenizer": {
@@ -618,8 +641,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 "dataset_path": str(config.get("agent.dataset_path", "") or ""),
                 "force_smoke": bool(config.get("agent.force_smoke", False)),
                 "available_variants": {
-                    "256k": bool(hub and assets_hub.find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126-256k")),
-                    "full": bool(hub and assets_hub.find_sdk_snapshot(hub, "evalscope/cc-traces-weka-062126")),
+                    "256k": bool(hub and assets_hub.find_agentx_traces(hub, "256k")),
+                    "full": bool(hub and assets_hub.find_agentx_traces(hub, "full")),
                 },
             },
             "report_meta": {
@@ -680,10 +703,16 @@ def create_app(service: AcceptanceService) -> FastAPI:
             if body.verify_ssl is not None
             else bool(service.config.get("endpoint.verify_ssl", False))
         )
+        existing_key = str(service.config.get("endpoint.api_key", "") or "")
+        effective_key = "" if body.clear_api_key else (body.api_key if body.api_key else existing_key)
         # 仅在空闲时顺带同步端点到会话配置；任务运行中不阻塞连通探测
         if not service.running:
             try:
-                service.update_endpoint(base_url=base_url, model=model, api_key=body.api_key)
+                service.update_endpoint(
+                    base_url=base_url,
+                    model=model,
+                    api_key="" if body.clear_api_key else (body.api_key if body.api_key else None),
+                )
                 service.config.set("endpoint.no_proxy", no_proxy)
                 service.config.set("endpoint.verify_ssl", verify_ssl)
             except (UCMAcceptError, ConfigError) as exc:
@@ -691,7 +720,7 @@ def create_app(service: AcceptanceService) -> FastAPI:
         ep = Endpoint(
             base_url=base_url,
             model=model,
-            api_key=body.api_key,
+            api_key=effective_key,
             timeout_s=float(service.config.get("endpoint.timeout_s", 180)),
             connect_timeout_s=float(service.config.get("endpoint.connect_timeout_s", 8)),
             verify_ssl=verify_ssl,
@@ -728,12 +757,15 @@ def create_app(service: AcceptanceService) -> FastAPI:
             from .metrics import probe_metrics_backend
 
             m_eps = body.metrics_endpoints if body.metrics_endpoints is not None else service.config.get("endpoint.metrics_endpoints", [])
+            m_custom = body.custom_metrics if body.custom_metrics is not None else service.config.get("endpoint.custom_metrics", [])
             _m_ok, metrics_backend, metrics_message = probe_metrics_backend(
                 base_url,
                 m_eps,
                 timeout_s=min(5.0, ep.connect_timeout_s),
                 no_proxy=no_proxy,
                 verify_ssl=verify_ssl,
+                api_key=effective_key,
+                custom_metrics=m_custom,
             )
         return {
             "connected": result.connected,
@@ -789,37 +821,46 @@ def create_app(service: AcceptanceService) -> FastAPI:
         def progress(stage: str, message: str) -> None:
             import re as _re
 
-            job["stage"] = stage
-            job["message"] = message
-            m = _re.search(r"(\d{1,3})%", str(message or ""))
-            if m:
-                job["percent"] = max(0, min(100, int(m.group(1))))
-            elif stage == "verify":
-                job["percent"] = 99
-            elif stage == "done":
-                job["percent"] = 100
+            with state["import_lock"]:
+                job["stage"] = stage
+                job["message"] = message
+                m = _re.search(r"(\d{1,3})%", str(message or ""))
+                if m:
+                    job["percent"] = max(0, min(100, int(m.group(1))))
+                elif stage == "verify":
+                    job["percent"] = 99
+                elif stage == "done":
+                    job["percent"] = 100
 
         def runner() -> None:
             try:
                 result = import_asset_pack(service.config, raw, progress=progress)
                 hub = Path(result["hub"])
                 total, problems = assets_hub.verify_manifest(hub)
-                job["result"] = {
-                    "configured": not problems,
-                    "path": str(hub),
-                    "description": assets_hub.describe(hub),
-                    "manifest_total": total,
-                    "problems": problems,
-                    "tokenizers": assets_hub.builtin_tokenizers(hub),
-                    "summary": result.get("summary") or {},
-                    "reused": bool(result.get("reused")),
-                }
-                job["stage"] = "done"
+                with state["import_lock"]:
+                    job["result"] = {
+                        "configured": not problems,
+                        "path": str(hub),
+                        "description": assets_hub.describe(hub),
+                        "manifest_total": total,
+                        "problems": problems,
+                        "tokenizers": assets_hub.builtin_tokenizers(hub),
+                        "summary": result.get("summary") or {},
+                        "reused": bool(result.get("reused")),
+                    }
+                    job["stage"] = "done"
             except Exception as exc:  # noqa: BLE001 - 导入异常进入轮询结果
-                job["error"] = str(exc)
-                job["stage"] = "error"
+                import errno as _errno
+
+                err_msg = str(exc)
+                if isinstance(exc, PermissionError) or getattr(exc, "errno", None) in {_errno.EROFS, _errno.EACCES}:
+                    err_msg = f"{err_msg}（目标目录不可写或为 Docker 只读挂载 :ro，请改用宿主机解压后挂载或更换可写目录）"
+                with state["import_lock"]:
+                    job["error"] = err_msg
+                    job["stage"] = "error"
             finally:
-                job["running"] = False
+                with state["import_lock"]:
+                    job["running"] = False
 
         thread = threading.Thread(target=runner, name="ucm-assets-import", daemon=True)
         state["import_thread"] = thread
@@ -828,7 +869,8 @@ def create_app(service: AcceptanceService) -> FastAPI:
 
     @app.get("/api/assets/import/status")
     def assets_import_status() -> dict[str, Any]:
-        job = dict(state["import_job"])
+        with state["import_lock"]:
+            job = dict(state["import_job"])
         started_at = job.get("started_at")
         job["elapsed_s"] = (
             round(time.time() - float(started_at), 1)
@@ -875,7 +917,11 @@ def create_app(service: AcceptanceService) -> FastAPI:
             state["error"] = None
             state["log_lines"] = []
             state["log_entries"] = []
+            state["log_dropped"] = 0
             state["last_progress"] = {}
+
+        _LOG_MEM_LIMIT = 20000
+        _LOG_MEM_TRIM = 2000
 
         def on_progress(event: ProgressEvent) -> None:
             snapshot = service.progress_snapshot() or {}
@@ -903,6 +949,10 @@ def create_app(service: AcceptanceService) -> FastAPI:
             with state["lock"]:
                 state["log_lines"].append(line)
                 state["log_entries"].append(entry)
+                if len(state["log_lines"]) > _LOG_MEM_LIMIT:
+                    del state["log_lines"][:_LOG_MEM_TRIM]
+                    del state["log_entries"][:_LOG_MEM_TRIM]
+                    state["log_dropped"] = int(state.get("log_dropped", 0)) + _LOG_MEM_TRIM
             _push_event({"type": "log", "line": line, "entry": entry})
             _push_event({"type": "status"})
 
@@ -982,15 +1032,21 @@ def create_app(service: AcceptanceService) -> FastAPI:
         with state["lock"]:
             lines = list(state.get("log_lines", []))
             entries = list(state.get("log_entries", []))
-        start = offset if 0 <= offset < len(lines) else 0
+            dropped = int(state.get("log_dropped", 0))
+            run_error = state.get("error")
+        total = dropped + len(lines)
+        rel = offset - dropped
+        start = rel if 0 <= rel <= len(lines) else 0
         new_lines = lines[start:]
         new_entries = entries[start:] if len(entries) == len(lines) else []
         return {
-            "total": len(lines),
+            "total": total,
             "lines": new_lines,
             "entries": new_entries,
             "running": bool(service.running or state.get("starting")),
             "progress": _progress_snapshot(),
+            "report": _report_snapshot(),
+            "error": run_error,
         }
 
     @app.get("/api/progress")
@@ -1002,6 +1058,17 @@ def create_app(service: AcceptanceService) -> FastAPI:
     def state_api() -> dict[str, Any]:
         return _state_payload()
 
+    def _safe_run_dir(run_id: str) -> Path | None:
+        """校验 run_id 不含路径穿越且落在 outputs/runs/ 内。"""
+        cleaned = str(run_id or "").strip()
+        if not cleaned or any(token in cleaned for token in ("/", "\\", "..")):
+            return None
+        runs_root = (service.outputs_root / "runs").resolve()
+        candidate = (runs_root / cleaned).resolve()
+        if not candidate.is_relative_to(runs_root):
+            return None
+        return candidate
+
     def _report_paths(run_id: str = "") -> tuple[Path | None, Path | None]:
         """报告 JSON/HTML 路径：优先会话当前报告（与 /api/state 同源），
         其次 ?run_id= 指定的历史 run，最后回退磁盘最新。"""
@@ -1011,9 +1078,10 @@ def create_app(service: AcceptanceService) -> FastAPI:
             if run_dir and (run_dir / "report.json").exists():
                 return run_dir / "report.json", run_dir / "report.html"
         if run_id:
-            run_dir = service.outputs_root / "runs" / run_id
-            if (run_dir / "report.json").exists():
+            run_dir = _safe_run_dir(run_id)
+            if run_dir and (run_dir / "report.json").exists():
                 return run_dir / "report.json", run_dir / "report.html"
+            return None, None
         latest = find_latest_report(service.outputs_root)
         if latest:
             return latest, latest.with_name("report.html")
@@ -1062,8 +1130,9 @@ def create_app(service: AcceptanceService) -> FastAPI:
                     raise HTTPException(status_code=400,
                                         detail=f"{label}：上传的 report.json 无效（{exc}）") from exc
             elif entry.get("run_id"):
-                rj = service.outputs_root / "runs" / str(entry["run_id"]) / "report.json"
-                if not rj.exists():
+                run_dir = _safe_run_dir(str(entry["run_id"]))
+                rj = (run_dir / "report.json") if run_dir else None
+                if not rj or not rj.exists():
                     raise HTTPException(status_code=404, detail=f"{label}：找不到 {entry['run_id']} 的报告")
                 try:
                     report = AcceptanceReport.load_json(rj)
@@ -1135,9 +1204,58 @@ def create_app(service: AcceptanceService) -> FastAPI:
             headers={"Content-Disposition": f'attachment; filename="report-{html_path.parent.name}.html"'},
         )
 
+    @app.post("/api/runs/{run_id}/meta")
+    def update_run_meta(run_id: str, body: ReportMetaBody) -> dict[str, Any]:
+        """事后更新指定 run 的交付元信息（客户、硬件、UCM 版本、备注等）并重新渲染 report.html。"""
+        run_dir = _safe_run_dir(run_id)
+        if not run_dir or not (run_dir / "report.json").is_file():
+            raise HTTPException(status_code=404, detail="找不到指定验收任务")
+        json_path = run_dir / "report.json"
+        try:
+            report = AcceptanceReport.load_json(json_path)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"读取报告失败：{exc}") from exc
+        rep_cfg = report.config_snapshot.setdefault("report", {})
+        env_cfg = rep_cfg.setdefault("environment", {})
+        if body.title is not None and body.title.strip():
+            report.title = body.title.strip()
+            rep_cfg["title"] = body.title.strip()
+        if body.company is not None:
+            rep_cfg["company"] = body.company.strip()
+        if body.operator is not None:
+            rep_cfg["operator"] = body.operator.strip()
+        if body.hardware is not None:
+            env_cfg["hardware"] = body.hardware.strip()
+        if body.inference_engine is not None:
+            env_cfg["inference_engine"] = body.inference_engine.strip()
+        if body.ucm_version is not None:
+            env_cfg["ucm_version"] = body.ucm_version.strip()
+        if body.notes is not None:
+            env_cfg["notes"] = body.notes.strip()
+        report.save_json(json_path)
+        html_path = run_dir / "report.html"
+        html_path.write_text(render_report(report, report_dir=run_dir), encoding="utf-8")
+        # 若当前会话展示的正是该 run，同步更新内存快照
+        cur = service.current_report()
+        if cur is not None and cur.run_id == report.run_id:
+            cur.title = report.title
+            cur.config_snapshot = report.config_snapshot
+        return {
+            "run_id": report.run_id,
+            "title": report.title,
+            "company": rep_cfg.get("company", ""),
+            "operator": rep_cfg.get("operator", ""),
+            "environment": env_cfg,
+        }
+
     @app.post("/api/config/save")
     def config_save(body: SaveBody) -> dict[str, Any]:
         target = clean_user_path(body.path) or "./ucm-accept.user.yaml"
+        target_path = Path(target).expanduser()
+        if ".." in target_path.parts:
+            raise HTTPException(status_code=400, detail="保存路径不允许包含 ..")
+        if target_path.suffix.lower() not in {".yaml", ".yml"}:
+            raise HTTPException(status_code=400, detail="配置文件后缀须为 .yaml 或 .yml")
         cfg_to_save = service.config
         if body.payload:
             try:
@@ -1165,34 +1283,49 @@ def create_app(service: AcceptanceService) -> FastAPI:
 
     @app.get("/api/log/download")
     def log_download() -> Response:
-        text = "\n".join(state.get("log_lines", []))
+        report = service.current_report()
+        if report is not None and report.output_dir:
+            disk_log = Path(report.output_dir) / "run.log"
+            if disk_log.is_file():
+                return FileResponse(
+                    str(disk_log),
+                    media_type="text/plain; charset=utf-8",
+                    filename="ucm-run.log",
+                )
+        with state["lock"]:
+            text = "\n".join(state.get("log_lines", []))
         return Response(
             content=text,
-            media_type="text/plain",
+            media_type="text/plain; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="ucm-run.log"'},
         )
 
     @app.get("/api/report/bundle")
-    def report_bundle(run_id: str = "") -> Response:
-        """把当前 run 目录整体打包为 zip：UCM 报告（HTML/JSON）+ EvalScope
-        运行时产物（performance_summary.txt / perf_report.html / benchmark_*.json /
-        workload_* / command.txt / 各项原始输出）+ run.log。"""
+    def report_bundle(run_id: str = "") -> FileResponse:
+        """把当前 run 目录整体打包为 zip（落临时文件流式返回，避免大产物在内存中 OOM）。"""
         _json_path, html_path = _report_paths(run_id)
         run_dir = html_path.parent if html_path else None
         if not run_dir or not run_dir.is_dir():
             raise HTTPException(status_code=404, detail="报告目录不存在")
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            for file_path in sorted(run_dir.rglob("*")):
-                if "_local_dataset" in file_path.parts or "_evalscope_cache" in file_path.parts:
-                    continue
-                if file_path.is_file() and not file_path.is_symlink():
-                    zf.write(file_path, file_path.relative_to(run_dir.parent))
+        fd, tmp_name = tempfile.mkstemp(prefix="ucm-bundle-", suffix=".zip")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for file_path in sorted(run_dir.rglob("*")):
+                    if "_local_dataset" in file_path.parts or "_evalscope_cache" in file_path.parts:
+                        continue
+                    if file_path.is_file() and not file_path.is_symlink():
+                        zf.write(file_path, file_path.relative_to(run_dir.parent))
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
         filename = f"ucm-accept-run-{run_dir.name}.zip"
-        return Response(
-            content=buffer.getvalue(),
+        return FileResponse(
+            str(tmp_path),
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
+            background=BackgroundTask(lambda p: Path(p).unlink(missing_ok=True), str(tmp_path)),
         )
 
     @app.get("/api/report/export/pdf")

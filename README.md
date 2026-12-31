@@ -37,14 +37,14 @@ FAQ 覆盖：tokenizer 缺失的三种补充方式（服务器拷贝 / ModelScop
 服务器（Linux x86_64，Docker 20.10+）上一条命令起 GUI，工作台浏览器访问，服务器无需桌面环境：
 
 ```bash
-docker load -i ucm-accept-1.6.5-amd64.tar.gz
+docker load -i ucm-accept-1.6.6-amd64.tar.gz
 docker run --rm -it -p 8080:8080 \
   --add-host=host.docker.internal:host-gateway \
   -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
-  ucm-accept:1.6.5 --gui --host 0.0.0.0 --port 8080
+  ucm-accept:1.6.6 --gui --host 0.0.0.0 --port 8080
 ```
 
 在浏览器访问 `http://<服务器IP>:8080`。**推荐把推理服务使用的模型目录只读挂进容器当 tokenizer**（`UCM_TOKENIZER_PATH` 指向 `/models/<模型目录名>`），分词口径与线上完全一致；模型目录不可用时再由资源包内置 tokenizer 兜底。资源包目录支持 **只读挂载（`:ro`）**，仅 `/data/outputs` 需要容器内 uid 999 可写（详见 [docs/offline-build.md](docs/offline-build.md) 与操作指南）；去除 `--gui` 相关参数则进入 CLI 菜单模式。
@@ -67,10 +67,10 @@ ucm-accept.exe --gui
 
 ```bash
 # deb 包（麒麟 V10 / Ubuntu / Debian）
-sudo dpkg -i ucm-accept_1.6.5_amd64.deb
+sudo dpkg -i ucm-accept_1.6.6_amd64.deb
 
 # rpm 包（openEuler / 麒麟）
-sudo rpm -ivh ucm-accept-1.6.5-1.x86_64.rpm
+sudo rpm -ivh ucm-accept-1.6.6-1.x86_64.rpm
 
 # portable tar 包（无需管理员权限）
 tar -xzf ucm-accept-linux-amd64.tar.gz
@@ -84,9 +84,9 @@ deb/rpm 安装后会在桌面创建「UCM 验收工具」入口，亦可直接�
 `ucm-accept-offline-tooling-<版本>-<架构>.tar.gz` 内含验收工具、全部依赖 wheel、离线配置模板与本文档：
 
 ```bash
-tar -xzf ucm-accept-offline-tooling-1.6.5-amd64.tar.gz -C offline && cd offline
+tar -xzf ucm-accept-offline-tooling-1.6.6-amd64.tar.gz -C offline && cd offline
 python -m venv .venv && source .venv/bin/activate
-pip install --no-index --find-links wheelhouse "ucm-accept==1.6.5" "evalscope[perf,service]>=1.15,<2"
+pip install --no-index --find-links wheelhouse "ucm-accept==1.6.6" "evalscope[perf,service]>=1.15,<2"
 ucm-accept --doctor --probe
 ```
 
@@ -247,6 +247,7 @@ ucm-accept --all --base-url http://<IP>:<端口>/v1 --model <模型名> --metric
 - **模拟模式**：`ucm-accept --mock --fast --all` 在不接模型服务的情况下完整执行流程，用于交付演示与 CI 虚跑；报告标注「模拟数据，不作为验收结论」。
 - **配置参考**：[`ucm_accept/resources/config.yaml`](ucm_accept/resources/config.yaml)；可用 `evalscope.<x>_command` 整体覆写 argv 以适配客户侧 EvalScope 版本差异。
 - **资产包构建**：[docs/offline-build.md](docs/offline-build.md)（统一资产包一次构建，Docker / deb / rpm / exe / wheel 四形态共用）。
+- **现场验收 SOP 与排障手册**：[docs/field-sop.md](docs/field-sop.md)（出差前物料清单、执行节奏、故障排查决策树与报告解读口径）。
 - **打包流水线**：[docs/packaging-pipeline.md](docs/packaging-pipeline.md)。产物：wheel/sdist、Windows exe、Linux deb/rpm/portable tar、amd64/arm64 Docker 镜像、离线 wheelhouse、SHA256SUMS。
 - **开发**：`pip install -e ".[dev,gui]"`；`ruff check ucm_accept tests scripts && pytest -q`。
-- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.5。
+- **版本**：[CHANGELOG.md](CHANGELOG.md)，当前 1.6.6。

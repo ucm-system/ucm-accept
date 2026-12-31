@@ -47,6 +47,58 @@ SGLANG_PROMPT_NAMES = ("sglang:prompt_tokens_total",)
 SGLANG_CACHED_NAMES = ("sglang:cached_tokens_total",)
 SGLANG_GAUGE_NAMES = ("sglang:cache_hit_rate",)
 
+# UCM（Unified Cache Manager）同端口分层计数器（对齐 Argus aisbench-prefix v0.4.3）
+UCM_QUERY_TOKEN_NAMES = ("ucm:total_prefix_query_tokens_total", "total_prefix_query_tokens_total")
+UCM_GPU_HBM_HIT_TOKEN_NAMES = ("ucm:gpu_hbm_hit_tokens_total", "gpu_hbm_hit_tokens_total")
+UCM_HIT_TOKEN_NAMES = ("ucm:ucm_hit_tokens_total", "ucm_hit_tokens_total")
+UCM_CACHE_LOAD_SHARDS_NAMES = ("ucm:cache_load_shards_total", "cache_load_shards_total")
+UCM_CACHE_LOAD_WAIT_SHARDS_NAMES = ("ucm:cache_load_wait_shards_total", "cache_load_wait_shards_total")
+UCM_YUANRONG_METRICS = {
+    "load_success_shards": (
+        "ucm:yuanrong_load_success_shards_total",
+        "yuanrong_load_success_shards_total",
+    ),
+    "lookup_miss_posix_load_success_shards": (
+        "ucm:yuanrong_lookup_miss_posix_load_success_shards_total",
+        "yuanrong_lookup_miss_posix_load_success_shards_total",
+    ),
+    "load_fallback_posix_load_success_shards": (
+        "ucm:yuanrong_load_fallback_posix_load_success_shards_total",
+        "yuanrong_load_fallback_posix_load_success_shards_total",
+    ),
+    "local_dram_load_hits": (
+        "ucm:yuanrong_local_dram_load_hits_total",
+        "yuanrong_local_dram_load_hits_total",
+    ),
+    "remote_load_hits": (
+        "ucm:yuanrong_remote_load_hits_total",
+        "yuanrong_remote_load_hits_total",
+    ),
+    "local_ssd_load_hits": (
+        "ucm:yuanrong_local_ssd_load_hits_total",
+        "yuanrong_local_ssd_load_hits_total",
+    ),
+}
+_UCM_CONNECTOR_KEYS = (
+    ("prefix_query_tokens", UCM_QUERY_TOKEN_NAMES),
+    ("gpu_hbm_hit_tokens", UCM_GPU_HBM_HIT_TOKEN_NAMES),
+    ("ucm_hit_tokens", UCM_HIT_TOKEN_NAMES),
+)
+
+# MemCache MetaService & Mooncake Store master 存储层 Get Key 级计数器
+MEMCACHE_REQUEST_NAMES = ("memcache_get_requests_total", "memcache_get_requests")
+MEMCACHE_DRAM_HIT_NAMES = ("memcache_get_hits_dram_total", "memcache_get_hits_dram")
+MEMCACHE_SSD_HIT_NAMES = ("memcache_get_hits_ssd_total", "memcache_get_hits_ssd")
+
+MOONCAKE_TOTAL_GET_NAMES = ("total_get_nums_", "total_get_nums", "total_get_nums_total")
+MOONCAKE_MEMORY_HIT_NAMES = ("mem_cache_hit_nums_", "mem_cache_hit_nums", "mem_cache_hit_nums_total")
+MOONCAKE_SSD_HIT_NAMES = ("file_cache_hit_nums_", "file_cache_hit_nums", "file_cache_hit_nums_total")
+
+_STORE_FIELDS = {
+    "memcache": {"label": "MemCache", "requests": "get_requests", "memory": "dram_hits", "ssd": "ssd_hits"},
+    "mooncake": {"label": "Mooncake", "requests": "total_get", "memory": "memory_hits", "ssd": "ssd_hits"},
+}
+
 # SGLang cached_tokens_total 的 cache_source 标签中表示外部/分级缓存的常见关键字
 _EXTERNAL_CACHE_SOURCES = frozenset({
     "external",
@@ -95,28 +147,97 @@ def normalize_metrics_endpoint(spec: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
 
 
-def derive_metrics_endpoints(base_url: str, configured: list[str] | str | None = None) -> list[str]:
-    """根据显式配置或 endpoint.base_url 推导要抓取的 metrics URL 列表。"""
+def normalize_custom_metrics(specs: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """归一化用户自定义的 Prometheus 指标采集配置。
+
+    支持字段：
+      - ``name``：唯一标识（默认取 metric 名）
+      - ``label``：报告展示名称（默认取 name）
+      - ``metric``：Prometheus 指标名（必填，ratio 时为分子）
+      - ``denominator``：仅 ``kind="ratio"`` 时的分母指标名
+      - ``kind``：``counter``（测试前后增量）| ``gauge``（测试后快照均值）| ``ratio``（Δ分子/Δ分母）
+      - ``unit``：展示单位（如 ``%``、``MB``、``req``）
+      - ``scale``：缩放系数（默认 1.0；如 0..1 比率转百分比可设 100）
+      - ``endpoint``：可选独立 metrics 端点（留空则复用全局 metrics_endpoints）
+    """
+    out: list[dict[str, Any]] = []
+    if not isinstance(specs, list):
+        return out
+    seen: set[str] = set()
+    for idx, raw in enumerate(specs):
+        if not isinstance(raw, dict):
+            continue
+        metric = str(raw.get("metric") or "").strip()
+        if not metric:
+            continue
+        kind = str(raw.get("kind") or "counter").strip().lower()
+        if kind not in {"counter", "gauge", "ratio"}:
+            kind = "counter"
+        denom = str(raw.get("denominator") or "").strip()
+        if kind == "ratio" and not denom:
+            continue
+        name = str(raw.get("name") or "").strip() or f"{metric}_{idx}"
+        if name in seen:
+            name = f"{name}_{idx}"
+        seen.add(name)
+        label = str(raw.get("label") or "").strip() or name
+        unit = str(raw.get("unit") or "").strip()
+        try:
+            scale = float(raw.get("scale", 1.0) if raw.get("scale") not in (None, "") else 1.0)
+        except (TypeError, ValueError):
+            scale = 1.0
+        if not math.isfinite(scale) or scale == 0:
+            scale = 1.0
+        ep_raw = str(raw.get("endpoint") or "").strip()
+        ep_norm = ""
+        if ep_raw:
+            try:
+                ep_norm = normalize_metrics_endpoint(ep_raw)
+            except ValueError:
+                ep_norm = ""
+        out.append(
+            {
+                "name": name,
+                "label": label,
+                "metric": metric,
+                "denominator": denom,
+                "kind": kind,
+                "unit": unit,
+                "scale": scale,
+                "endpoint": ep_norm,
+            }
+        )
+    return out
+
+
+def derive_metrics_endpoints(
+    base_url: str,
+    configured: list[str] | str | None = None,
+    custom_metrics: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """根据显式配置或 endpoint.base_url 推导要抓取的 metrics URL 列表（并入自定义指标独立端点）。"""
     raw_list: list[str] = []
     if isinstance(configured, str):
         raw_list = [tok.strip() for tok in re.split(r"[,，\s]+", configured.strip()) if tok.strip()]
     elif isinstance(configured, (list, tuple)):
         raw_list = [str(item).strip() for item in configured if str(item).strip()]
+    out: list[str] = []
     if raw_list:
-        out: list[str] = []
         for spec in raw_list:
             try:
                 out.append(normalize_metrics_endpoint(spec))
             except ValueError:
                 continue
-        return list(dict.fromkeys(out))
-    url = str(base_url or "").strip()
-    if not url:
-        return []
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        return []
-    return [urlunsplit((parts.scheme, parts.netloc, DEFAULT_METRICS_PATH, "", ""))]
+    else:
+        url = str(base_url or "").strip()
+        if url:
+            parts = urlsplit(url)
+            if parts.scheme in ("http", "https") and parts.netloc:
+                out.append(urlunsplit((parts.scheme, parts.netloc, DEFAULT_METRICS_PATH, "", "")))
+    for cm in normalize_custom_metrics(custom_metrics):
+        if cm["endpoint"]:
+            out.append(cm["endpoint"])
+    return list(dict.fromkeys(out))
 
 
 def endpoint_label(spec: str, *, with_path: bool = False) -> str:
@@ -218,6 +339,36 @@ def _sum_metric(samples: dict[str, list[tuple[dict[str, str], float]]], names: t
     return total, found
 
 
+def _sum_metric_or_none(samples: dict[str, list[tuple[dict[str, str], float]]], names: tuple[str, ...]) -> float | None:
+    total, found = _sum_metric(samples, names)
+    return total if found else None
+
+
+def _sum_metric_first(
+    samples: dict[str, list[tuple[dict[str, str], float]]],
+    names: tuple[str, ...],
+    prefer_without_label: str | None = None,
+) -> float | None:
+    """按顺序取第一个有样本的指标名并求和；MemCache 开启 per-rank 时优先使用聚合序列防双倍计数。"""
+    for name in names:
+        rows = samples.get(name) or []
+        if not rows:
+            continue
+        if prefer_without_label:
+            agg = [(lbls, val) for lbls, val in rows if prefer_without_label not in lbls]
+            if agg:
+                rows = agg
+        total = 0.0
+        found = False
+        for _lbls, val in rows:
+            if math.isfinite(val):
+                total += val
+                found = True
+        if found:
+            return total
+    return None
+
+
 def _sglang_split_cached(
     samples: dict[str, list[tuple[dict[str, str], float]]],
 ) -> tuple[float, float, bool]:
@@ -265,8 +416,9 @@ def fetch_metrics_text(
     timeout_s: float = 8.0,
     no_proxy: bool = True,
     verify_ssl: bool = False,
+    api_key: str = "",
 ) -> str:
-    """抓取 Prometheus `/metrics` 文本（默认绕过系统代理，兼容内网自签证书）。"""
+    """抓取 Prometheus `/metrics` 文本（默认绕过系统代理，兼容内网自签证书与可选 Bearer 鉴权）。"""
     url = normalize_metrics_endpoint(spec)
     handlers: list[Any] = []
     if no_proxy:
@@ -274,7 +426,10 @@ def fetch_metrics_text(
     if url.startswith("https://") and not verify_ssl:
         handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))  # noqa: S323
     opener = urllib.request.build_opener(*handlers)
-    req = urllib.request.Request(url, headers={"Accept": "text/plain", "User-Agent": "ucm-accept/metrics"})
+    headers = {"Accept": "text/plain", "User-Agent": "ucm-accept/metrics"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with opener.open(req, timeout=timeout_s) as resp:
             return resp.read().decode("utf-8", errors="replace")
@@ -284,8 +439,13 @@ def fetch_metrics_text(
         raise RuntimeError(str(exc)) from exc
 
 
-def parse_endpoint_snapshot(spec: str, text: str) -> dict[str, Any]:
-    """从单个端点的 `/metrics` 文本解析后端类型与计数器快照。"""
+def parse_endpoint_snapshot(
+    spec: str,
+    text: str,
+    *,
+    custom_metrics: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """从单个端点的 `/metrics` 文本解析后端类型、UCM 分层、存储层及自定义指标快照。"""
     snapshot: dict[str, Any] = {
         "endpoint": spec,
         "backend": "unknown",
@@ -295,9 +455,65 @@ def parse_endpoint_snapshot(spec: str, text: str) -> dict[str, Any]:
         "hit_tokens_external": {},
         "external_available": False,
         "gauge_rate": None,
+        "ucm": {
+            "prefix_query_tokens": None,
+            "gpu_hbm_hit_tokens": None,
+            "ucm_hit_tokens": None,
+            "cache_load_shards": None,
+            "cache_load_wait_shards": None,
+            "yuanrong": None,
+        },
+        "stores": None,
+        "custom": {},
         "error": "",
     }
     samples, families = parse_prometheus_text(text)
+
+    # 1) UCM 分层计数器（同端口独立采集，缺失保持 None）
+    ucm = snapshot["ucm"]
+    for key, names in _UCM_CONNECTOR_KEYS:
+        ucm[key] = _sum_metric_or_none(samples, names)
+    ucm["cache_load_shards"] = _sum_metric_or_none(samples, UCM_CACHE_LOAD_SHARDS_NAMES)
+    ucm["cache_load_wait_shards"] = _sum_metric_or_none(samples, UCM_CACHE_LOAD_WAIT_SHARDS_NAMES)
+    yr = {key: _sum_metric_or_none(samples, names) for key, names in UCM_YUANRONG_METRICS.items()}
+    if all(v is not None for v in yr.values()):
+        ucm["yuanrong"] = yr
+
+    # 2) MemCache / Mooncake 存储层计数器
+    snapshot["stores"] = {
+        "memcache": {
+            "get_requests": _sum_metric_first(samples, MEMCACHE_REQUEST_NAMES, prefer_without_label="rank"),
+            "dram_hits": _sum_metric_first(samples, MEMCACHE_DRAM_HIT_NAMES, prefer_without_label="rank"),
+            "ssd_hits": _sum_metric_first(samples, MEMCACHE_SSD_HIT_NAMES, prefer_without_label="rank"),
+        },
+        "mooncake": {
+            "total_get": _sum_metric_first(samples, MOONCAKE_TOTAL_GET_NAMES),
+            "memory_hits": _sum_metric_first(samples, MOONCAKE_MEMORY_HIT_NAMES),
+            "ssd_hits": _sum_metric_first(samples, MOONCAKE_SSD_HIT_NAMES),
+        },
+    }
+
+    # 3) 用户自定义 Prometheus 指标
+    norm_custom = normalize_custom_metrics(custom_metrics)
+    custom_vals: dict[str, dict[str, float | None]] = {}
+    for cm in norm_custom:
+        if cm["endpoint"] and normalize_metrics_endpoint(spec) != cm["endpoint"]:
+            continue
+        m_name = cm["metric"]
+        if cm["kind"] == "gauge":
+            val = _mean_gauge(samples, (m_name,))
+            if val is not None:
+                custom_vals[cm["name"]] = {"value": val}
+        elif cm["kind"] == "counter":
+            val = _sum_metric_or_none(samples, (m_name,))
+            if val is not None:
+                custom_vals[cm["name"]] = {"value": val}
+        elif cm["kind"] == "ratio":
+            num_v = _sum_metric_or_none(samples, (m_name,))
+            den_v = _sum_metric_or_none(samples, (cm["denominator"],))
+            if num_v is not None or den_v is not None:
+                custom_vals[cm["name"]] = {"num": num_v, "den": den_v}
+    snapshot["custom"] = custom_vals
     has_vllm = _has_family(samples, families, VLLM_QUERY_NAMES) and _has_family(samples, families, VLLM_HIT_NAMES)
     has_sglang_counters = _has_family(samples, families, SGLANG_PROMPT_NAMES) and _has_family(
         samples, families, SGLANG_CACHED_NAMES
@@ -338,6 +554,8 @@ def collect_snapshot(
     timeout_s: float = 8.0,
     no_proxy: bool = True,
     verify_ssl: bool = False,
+    api_key: str = "",
+    custom_metrics: list[dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """并发抓取所有 metrics 端点，返回 ``{endpoint_url: snapshot_dict}``。"""
     if not endpoints:
@@ -346,8 +564,14 @@ def collect_snapshot(
 
     def _one(spec: str) -> tuple[str, dict[str, Any]]:
         try:
-            text = fetch_metrics_text(spec, timeout_s=timeout_s, no_proxy=no_proxy, verify_ssl=verify_ssl)
-            return spec, parse_endpoint_snapshot(spec, text)
+            text = fetch_metrics_text(
+                spec,
+                timeout_s=timeout_s,
+                no_proxy=no_proxy,
+                verify_ssl=verify_ssl,
+                api_key=api_key,
+            )
+            return spec, parse_endpoint_snapshot(spec, text, custom_metrics=custom_metrics)
         except Exception as exc:  # noqa: BLE001 - 单个端点失败不影响验收执行
             return spec, {
                 "endpoint": spec,
@@ -358,6 +582,9 @@ def collect_snapshot(
                 "hit_tokens_external": {},
                 "external_available": False,
                 "gauge_rate": None,
+                "ucm": None,
+                "stores": None,
+                "custom": {},
                 "error": str(exc),
             }
 
@@ -386,11 +613,253 @@ def _diff_counter_map(before: dict[str, float], after: dict[str, float]) -> tupl
     return total, True
 
 
+def _counter_delta_strict(before_value: Any, after_value: Any) -> float | None:
+    """严格窗口增量：测后缺失 / 非有限 / 回落（重启）返回 None；测前缺失按 0 起算。"""
+    if after_value is None:
+        return None
+    try:
+        a = float(after_value)
+        b = 0.0 if before_value is None else float(before_value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(a) or not math.isfinite(b) or a < b:
+        return None
+    return a - b
+
+
+def _compute_ucm_layers(
+    before: dict[str, dict[str, Any]],
+    after: dict[str, dict[str, Any]],
+    hbm_rate: float | None,
+    ext_rate: float | None,
+) -> dict[str, Any] | None:
+    """按 Argus aisbench-prefix v0.4.3 口径汇总 UCM 分层命中率（缺失计数器不伪造 0）。"""
+    conn_q = conn_hbm = conn_ucm = 0.0
+    has_conn = False
+    shards_load = shards_wait = 0.0
+    has_shards = False
+    yr_totals: dict[str, float] = {}
+    has_yr = False
+
+    for ep in set(before) | set(after):
+        b_u = (before.get(ep) or {}).get("ucm") or {}
+        a_u = (after.get(ep) or {}).get("ucm") or {}
+        if not isinstance(a_u, dict):
+            continue
+        dq = _counter_delta_strict(b_u.get("prefix_query_tokens"), a_u.get("prefix_query_tokens"))
+        dh = _counter_delta_strict(b_u.get("gpu_hbm_hit_tokens"), a_u.get("gpu_hbm_hit_tokens"))
+        du = _counter_delta_strict(b_u.get("ucm_hit_tokens"), a_u.get("ucm_hit_tokens"))
+        if dq is not None and dh is not None and du is not None:
+            has_conn = True
+            conn_q += dq
+            conn_hbm += dh
+            conn_ucm += du
+
+        d_load = _counter_delta_strict(b_u.get("cache_load_shards"), a_u.get("cache_load_shards"))
+        d_wait = _counter_delta_strict(b_u.get("cache_load_wait_shards"), a_u.get("cache_load_wait_shards"))
+        if d_load is not None and d_wait is not None:
+            has_shards = True
+            shards_load += d_load
+            shards_wait += d_wait
+
+        a_yr = a_u.get("yuanrong")
+        b_yr = b_u.get("yuanrong") if isinstance(b_u.get("yuanrong"), dict) else {}
+        if isinstance(a_yr, dict):
+            deltas = {k: _counter_delta_strict(b_yr.get(k), a_yr.get(k)) for k in UCM_YUANRONG_METRICS}
+            if all(v is not None for v in deltas.values()):
+                has_yr = True
+                for k, v in deltas.items():
+                    yr_totals[k] = yr_totals.get(k, 0.0) + float(v or 0.0)
+
+    out: dict[str, Any] = {}
+    if has_conn and conn_q > 0:
+        miss = max(0.0, conn_q - conn_hbm - conn_ucm)
+        out["connector"] = {
+            "query_tokens": round(conn_q, 2),
+            "hbm_tokens": round(conn_hbm, 2),
+            "ucm_tokens": round(conn_ucm, 2),
+            "miss_tokens": round(miss, 2),
+            "hbm_rate": round(conn_hbm / conn_q, 6),
+            "ucm_rate": round(conn_ucm / conn_q, 6),
+            "miss_rate": round(miss / conn_q, 6),
+        }
+
+    if hbm_rate is not None and ext_rate is not None and (has_conn or has_shards or has_yr):
+        ext_eff = ext_rate * max(0.0, 1.0 - hbm_rate)
+        layers: dict[str, Any] = {
+            "hbm_rate": round(hbm_rate, 6),
+            "external_rate": round(ext_rate, 6),
+            "total_rate": round(min(1.0, hbm_rate + ext_eff), 6),
+        }
+        if has_yr:
+            yr_load = yr_totals.get("load_success_shards", 0.0)
+            yr_posix = (
+                yr_totals.get("lookup_miss_posix_load_success_shards", 0.0)
+                + yr_totals.get("load_fallback_posix_load_success_shards", 0.0)
+            )
+            yr_total_shards = yr_load + yr_posix
+            if yr_total_shards > 0:
+                layers["posix_rate"] = round(ext_eff * yr_posix / yr_total_shards, 6)
+                yr_share = ext_eff * yr_load / yr_total_shards
+                dram_hits = yr_totals.get("local_dram_load_hits", 0.0) + yr_totals.get("remote_load_hits", 0.0)
+                ssd_hits = yr_totals.get("local_ssd_load_hits", 0.0)
+                hit_sum = dram_hits + ssd_hits
+                if hit_sum > 0:
+                    layers["yuanrong_dram_rate"] = round(yr_share * dram_hits / hit_sum, 6)
+                    layers["yuanrong_ssd_rate"] = round(yr_share * ssd_hits / hit_sum, 6)
+                else:
+                    layers["cache_rate"] = round(yr_share, 6)
+        elif has_shards and shards_load > 0:
+            wait = min(shards_load, max(0.0, shards_wait))
+            layers["cache_rate"] = round(ext_eff * (shards_load - wait) / shards_load, 6)
+            layers["posix_rate"] = round(ext_eff * wait / shards_load, 6)
+        out["layers"] = layers
+
+    return out or None
+
+
+def _compute_store_metrics(
+    before: dict[str, dict[str, Any]],
+    after: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]] | None:
+    """汇总所有端点的 MemCache / Mooncake 存储层 Get Key 级命中率（缺失字段不伪造 0）。"""
+    totals: dict[str, dict[str, float]] = {store: {} for store in _STORE_FIELDS}
+    for ep in set(before) | set(after):
+        b_s = (before.get(ep) or {}).get("stores")
+        a_s = (after.get(ep) or {}).get("stores")
+        if not isinstance(b_s, dict) or not isinstance(a_s, dict):
+            continue
+        for store, fields in _STORE_FIELDS.items():
+            bs = b_s.get(store) if isinstance(b_s.get(store), dict) else {}
+            as_ = a_s.get(store)
+            if not isinstance(as_, dict):
+                continue
+            for key in (fields["requests"], fields["memory"], fields["ssd"]):
+                d = _counter_delta_strict(bs.get(key), as_.get(key))
+                if d is not None:
+                    totals[store][key] = totals[store].get(key, 0.0) + d
+
+    result: dict[str, dict[str, Any]] = {}
+    for store, fields in _STORE_FIELDS.items():
+        vals = totals.get(store) or {}
+        reqs = vals.get(fields["requests"])
+        if reqs is None:
+            continue
+        mem = vals.get(fields["memory"])
+        ssd = vals.get(fields["ssd"])
+        if mem is None and ssd is None:
+            continue
+        entry: dict[str, Any] = {
+            "label": fields["label"],
+            "queries": round(reqs, 2),
+            "memory_hits": round(mem, 2) if mem is not None else None,
+            "ssd_hits": round(ssd, 2) if ssd is not None else None,
+            "memory_rate": round(mem / reqs, 6) if (mem is not None and reqs > 0) else None,
+            "ssd_rate": round(ssd / reqs, 6) if (ssd is not None and reqs > 0) else None,
+            "total_rate": None,
+            "miss_rate": None,
+        }
+        if mem is not None and ssd is not None and reqs > 0:
+            tot = mem + ssd
+            entry["total_rate"] = round(min(1.0, tot / reqs), 6)
+            entry["miss_rate"] = round(max(0.0, reqs - tot) / reqs, 6)
+        result[store] = entry
+    return result or None
+
+
+def _compute_custom_metrics(
+    before: dict[str, dict[str, Any]],
+    after: dict[str, dict[str, Any]],
+    custom_metrics: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """计算用户自定义 Prometheus 指标（counter 增量 / gauge 均值 / ratio 增量比）。"""
+    specs = normalize_custom_metrics(custom_metrics)
+    if not specs:
+        return []
+    out: list[dict[str, Any]] = []
+    all_eps = sorted(set(before) | set(after))
+    for cm in specs:
+        name = cm["name"]
+        kind = cm["kind"]
+        scale = float(cm["scale"])
+        if kind == "gauge":
+            vals = []
+            for ep in all_eps:
+                c = ((after.get(ep) or {}).get("custom") or {}).get(name)
+                if isinstance(c, dict) and c.get("value") is not None:
+                    vals.append(float(c["value"]))
+            if vals:
+                avg_v = sum(vals) / len(vals)
+                out.append(
+                    {
+                        "name": name,
+                        "label": cm["label"],
+                        "metric": cm["metric"],
+                        "kind": kind,
+                        "unit": cm["unit"],
+                        "value": round(avg_v * scale, 4),
+                        "raw": round(avg_v, 6),
+                    }
+                )
+        elif kind == "counter":
+            total_d = 0.0
+            found = False
+            for ep in all_eps:
+                b_c = ((before.get(ep) or {}).get("custom") or {}).get(name) or {}
+                a_c = ((after.get(ep) or {}).get("custom") or {}).get(name) or {}
+                d = _counter_delta_strict(b_c.get("value"), a_c.get("value"))
+                if d is not None:
+                    total_d += d
+                    found = True
+            if found:
+                out.append(
+                    {
+                        "name": name,
+                        "label": cm["label"],
+                        "metric": cm["metric"],
+                        "kind": kind,
+                        "unit": cm["unit"],
+                        "value": round(total_d * scale, 4),
+                        "raw": round(total_d, 6),
+                    }
+                )
+        elif kind == "ratio":
+            num_d = den_d = 0.0
+            found = False
+            for ep in all_eps:
+                b_c = ((before.get(ep) or {}).get("custom") or {}).get(name) or {}
+                a_c = ((after.get(ep) or {}).get("custom") or {}).get(name) or {}
+                dn = _counter_delta_strict(b_c.get("num"), a_c.get("num"))
+                dd = _counter_delta_strict(b_c.get("den"), a_c.get("den"))
+                if dn is not None and dd is not None:
+                    num_d += dn
+                    den_d += dd
+                    found = True
+            if found and den_d > 0:
+                ratio = num_d / den_d
+                out.append(
+                    {
+                        "name": name,
+                        "label": cm["label"],
+                        "metric": f"{cm['metric']} / {cm['denominator']}",
+                        "kind": kind,
+                        "unit": cm["unit"],
+                        "value": round(ratio * scale, 4),
+                        "raw": round(ratio, 6),
+                        "numerator_delta": round(num_d, 2),
+                        "denominator_delta": round(den_d, 2),
+                    }
+                )
+    return out
+
+
 def diff_snapshots(
     before: dict[str, dict[str, Any]] | None,
     after: dict[str, dict[str, Any]] | None,
+    *,
+    custom_metrics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """计算测试前后两个快照之间的 HBM 与外部缓存命中率增量。"""
+    """计算测试前后两个快照之间的 HBM、外部缓存、UCM 分层、存储层及自定义指标增量。"""
     before = before or {}
     after = after or {}
     all_eps = sorted(set(before) | set(after))
@@ -487,21 +956,27 @@ def diff_snapshots(
     backend_summary = (
         unique_backends[0] if len(unique_backends) == 1 else ("mixed" if len(unique_backends) > 1 else "unknown")
     )
+    hbm_rate_calc = round(total_hbm_h / total_hbm_q, 6) if (any_counter and total_hbm_q > 0) else None
+    ext_rate_calc = round(total_ext_h / total_ext_q, 6) if (any_counter and any_external and total_ext_q > 0) else None
+    ucm_layers = _compute_ucm_layers(before, after, hbm_rate_calc, ext_rate_calc)
+    store_metrics = _compute_store_metrics(before, after)
+    custom_results = _compute_custom_metrics(before, after, custom_metrics)
 
     if any_counter:
-        hbm_rate = round(total_hbm_h / total_hbm_q, 6) if total_hbm_q > 0 else None
-        ext_rate = round(total_ext_h / total_ext_q, 6) if (any_external and total_ext_q > 0) else None
         return {
             "available": True,
             "backend": backend_summary,
             "rate_kind": "counter",
             "hbm_hits": round(total_hbm_h, 2),
             "hbm_queries": round(total_hbm_q, 2),
-            "hbm_hit_rate": hbm_rate,
+            "hbm_hit_rate": hbm_rate_calc,
             "external_available": any_external,
             "external_hits": round(total_ext_h, 2),
             "external_queries": round(total_ext_q, 2),
-            "external_hit_rate": ext_rate,
+            "external_hit_rate": ext_rate_calc,
+            "ucm_layers": ucm_layers,
+            "store_metrics": store_metrics,
+            "custom_metrics": custom_results,
             "endpoints": endpoint_rows,
             "note": "" if not errors else f"部分节点抓取异常：{'；'.join(errors)}",
         }
@@ -518,8 +993,29 @@ def diff_snapshots(
             "external_hits": None,
             "external_queries": None,
             "external_hit_rate": None,
+            "ucm_layers": ucm_layers,
+            "store_metrics": store_metrics,
+            "custom_metrics": custom_results,
             "endpoints": endpoint_rows,
             "note": "SGLang 老版本 sglang:cache_hit_rate 为瞬时 gauge（最近 prefill 批次），不含外部缓存拆分。",
+        }
+    if ucm_layers or store_metrics or custom_results:
+        return {
+            "available": True,
+            "backend": backend_summary if backend_summary != "unknown" else "custom",
+            "rate_kind": "custom",
+            "hbm_hits": None,
+            "hbm_queries": None,
+            "hbm_hit_rate": None,
+            "external_available": False,
+            "external_hits": None,
+            "external_queries": None,
+            "external_hit_rate": None,
+            "ucm_layers": ucm_layers,
+            "store_metrics": store_metrics,
+            "custom_metrics": custom_results,
+            "endpoints": endpoint_rows,
+            "note": "" if not errors else f"部分节点抓取异常：{'；'.join(errors)}",
         }
     return {
         "available": False,
@@ -532,6 +1028,9 @@ def diff_snapshots(
         "external_hits": None,
         "external_queries": None,
         "external_hit_rate": None,
+        "ucm_layers": None,
+        "store_metrics": None,
+        "custom_metrics": [],
         "endpoints": [],
         "note": (
             f"未获取到可识别的前缀缓存指标（{'；'.join(errors)}）"
@@ -541,14 +1040,121 @@ def diff_snapshots(
     }
 
 
+def _aggregate_extra_metrics(valid: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]] | None, list[dict[str, Any]]]:
+    """跨并发点 / 跨轮次汇总 UCM 分层、存储层与自定义指标。"""
+    # 1) UCM 分层：connector 按 token 求和，layers 取均值
+    conn_q = conn_hbm = conn_ucm = 0.0
+    has_conn = False
+    layer_buckets: dict[str, list[float]] = {}
+    for m in valid:
+        ul = m.get("ucm_layers")
+        if not isinstance(ul, dict):
+            continue
+        conn = ul.get("connector")
+        if isinstance(conn, dict) and conn.get("query_tokens"):
+            has_conn = True
+            conn_q += float(conn.get("query_tokens") or 0.0)
+            conn_hbm += float(conn.get("hbm_tokens") or 0.0)
+            conn_ucm += float(conn.get("ucm_tokens") or 0.0)
+        layers = ul.get("layers")
+        if isinstance(layers, dict):
+            for k, v in layers.items():
+                if v is not None:
+                    layer_buckets.setdefault(k, []).append(float(v))
+    agg_ucm: dict[str, Any] = {}
+    if has_conn and conn_q > 0:
+        miss = max(0.0, conn_q - conn_hbm - conn_ucm)
+        agg_ucm["connector"] = {
+            "query_tokens": round(conn_q, 2),
+            "hbm_tokens": round(conn_hbm, 2),
+            "ucm_tokens": round(conn_ucm, 2),
+            "miss_tokens": round(miss, 2),
+            "hbm_rate": round(conn_hbm / conn_q, 6),
+            "ucm_rate": round(conn_ucm / conn_q, 6),
+            "miss_rate": round(miss / conn_q, 6),
+        }
+    if layer_buckets:
+        agg_ucm["layers"] = {k: round(sum(vs) / len(vs), 6) for k, vs in layer_buckets.items()}
+
+    # 2) Store 指标：按 query/hits 求和重算
+    agg_stores: dict[str, dict[str, Any]] = {}
+    for store, fields in _STORE_FIELDS.items():
+        q_sum = 0.0
+        mem_vals: list[float] = []
+        ssd_vals: list[float] = []
+        seen = False
+        for m in valid:
+            sm = (m.get("store_metrics") or {}).get(store)
+            if not isinstance(sm, dict):
+                continue
+            seen = True
+            q_sum += float(sm.get("queries") or 0.0)
+            if sm.get("memory_hits") is not None:
+                mem_vals.append(float(sm["memory_hits"]))
+            if sm.get("ssd_hits") is not None:
+                ssd_vals.append(float(sm["ssd_hits"]))
+        if seen:
+            mem_sum = sum(mem_vals) if mem_vals else None
+            ssd_sum = sum(ssd_vals) if ssd_vals else None
+            entry: dict[str, Any] = {
+                "label": fields["label"],
+                "queries": round(q_sum, 2),
+                "memory_hits": round(mem_sum, 2) if mem_sum is not None else None,
+                "ssd_hits": round(ssd_sum, 2) if ssd_sum is not None else None,
+                "memory_rate": round(mem_sum / q_sum, 6) if (mem_sum is not None and q_sum > 0) else None,
+                "ssd_rate": round(ssd_sum / q_sum, 6) if (ssd_sum is not None and q_sum > 0) else None,
+                "total_rate": None,
+                "miss_rate": None,
+            }
+            if mem_sum is not None and ssd_sum is not None and q_sum > 0:
+                tot = mem_sum + ssd_sum
+                entry["total_rate"] = round(min(1.0, tot / q_sum), 6)
+                entry["miss_rate"] = round(max(0.0, q_sum - tot) / q_sum, 6)
+            agg_stores[store] = entry
+
+    # 3) 自定义指标：counter 求和，gauge/ratio 取均值
+    cm_order: list[str] = []
+    cm_groups: dict[str, list[dict[str, Any]]] = {}
+    for m in valid:
+        for item in m.get("custom_metrics") or []:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            n = str(item["name"])
+            if n not in cm_groups:
+                cm_order.append(n)
+                cm_groups[n] = []
+            cm_groups[n].append(item)
+    agg_custom: list[dict[str, Any]] = []
+    for n in cm_order:
+        rows = cm_groups[n]
+        first = rows[0]
+        kind = first.get("kind")
+        vals = [float(r["value"]) for r in rows if r.get("value") is not None]
+        if not vals:
+            continue
+        agg_val = sum(vals) if kind == "counter" else (sum(vals) / len(vals))
+        agg_custom.append(
+            {
+                "name": n,
+                "label": first.get("label", n),
+                "metric": first.get("metric", ""),
+                "kind": kind,
+                "unit": first.get("unit", ""),
+                "value": round(agg_val, 4),
+            }
+        )
+    return (agg_ucm or None), (agg_stores or None), agg_custom
+
+
 def aggregate_cache_metrics(items: list[dict[str, Any] | None]) -> dict[str, Any] | None:
-    """把多轮/多并发点/多数据集的缓存命中统计聚合为总览统计。"""
+    """把多轮/多并发点/多数据集的缓存命中、UCM 分层、存储层与自定义指标聚合为总览统计。"""
     valid = [m for m in items if isinstance(m, dict) and m.get("available")]
     if not valid:
         return None
-    counters = [m for m in valid if m.get("rate_kind") != "gauge"]
+    counters = [m for m in valid if m.get("rate_kind") == "counter"]
     backends = list(dict.fromkeys(str(m.get("backend") or "") for m in valid if m.get("backend")))
     backend_summary = backends[0] if len(backends) == 1 else ("mixed" if len(backends) > 1 else "unknown")
+    agg_ucm, agg_stores, agg_custom = _aggregate_extra_metrics(valid)
     if counters:
         h_hits = sum(float(m.get("hbm_hits") or 0.0) for m in counters)
         h_queries = sum(float(m.get("hbm_queries") or 0.0) for m in counters)
@@ -566,12 +1172,15 @@ def aggregate_cache_metrics(items: list[dict[str, Any] | None]) -> dict[str, Any
             "external_hits": round(e_hits, 2),
             "external_queries": round(e_queries, 2),
             "external_hit_rate": round(e_hits / e_queries, 6) if (ext_items and e_queries > 0) else None,
+            "ucm_layers": agg_ucm,
+            "store_metrics": agg_stores,
+            "custom_metrics": agg_custom,
         }
     rates = [float(m["hbm_hit_rate"]) for m in valid if m.get("hbm_hit_rate") is not None]
     return {
         "available": True,
         "backend": backend_summary,
-        "rate_kind": "gauge",
+        "rate_kind": "gauge" if rates else "custom",
         "hbm_hits": None,
         "hbm_queries": None,
         "hbm_hit_rate": round(sum(rates) / len(rates), 6) if rates else None,
@@ -579,6 +1188,9 @@ def aggregate_cache_metrics(items: list[dict[str, Any] | None]) -> dict[str, Any
         "external_hits": None,
         "external_queries": None,
         "external_hit_rate": None,
+        "ucm_layers": agg_ucm,
+        "store_metrics": agg_stores,
+        "custom_metrics": agg_custom,
     }
 
 
@@ -625,27 +1237,50 @@ def probe_metrics_backend(
     timeout_s: float = 5.0,
     no_proxy: bool = True,
     verify_ssl: bool = False,
+    api_key: str = "",
+    custom_metrics: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, str, str]:
-    """用于 --doctor --probe / GUI 连通探测的轻量 `/metrics` 后端识别。
+    """用于 --doctor --probe / GUI 连通探测的轻量 `/metrics` 后端、UCM 分层、存储层与自定义指标识别。
 
     返回 ``(detected, backend, message)``。
     """
-    endpoints = derive_metrics_endpoints(base_url, configured)
+    endpoints = derive_metrics_endpoints(base_url, configured, custom_metrics=custom_metrics)
     if not endpoints:
         return False, "unknown", "无法推导 metrics 端点"
-    snaps = collect_snapshot(endpoints, timeout_s=timeout_s, no_proxy=no_proxy, verify_ssl=verify_ssl)
+    snaps = collect_snapshot(
+        endpoints,
+        timeout_s=timeout_s,
+        no_proxy=no_proxy,
+        verify_ssl=verify_ssl,
+        api_key=api_key,
+        custom_metrics=custom_metrics,
+    )
     ok_parts = []
     backends = []
     for ep, snap in snaps.items():
         be = snap.get("backend", "unknown")
+        extras = []
         if be != "unknown":
             backends.append(be)
-            ext_tag = "（含外部缓存指标）" if snap.get("external_available") else "（仅 HBM 指标）"
-            ok_parts.append(f"{endpoint_label(ep)}: {be}{ext_tag}")
+            extras.append("含外部缓存" if snap.get("external_available") else "仅 HBM")
+        ucm = snap.get("ucm") or {}
+        if any(ucm.get(k) is not None for k in ("prefix_query_tokens", "cache_load_shards", "yuanrong")):
+            extras.append("UCM 分层")
+        stores = snap.get("stores") or {}
+        for skey, sinfo in _STORE_FIELDS.items():
+            sd = stores.get(skey) or {}
+            if sd.get(sinfo["requests"]) is not None:
+                extras.append(sinfo["label"] + " 存储层")
+        c_hits = len(snap.get("custom") or {})
+        if c_hits:
+            extras.append(f"自定义指标 ×{c_hits}")
+        if extras:
+            tag = f"{be}（{' / '.join(extras)}）" if be != "unknown" else " / ".join(extras)
+            ok_parts.append(f"{endpoint_label(ep)}: {tag}")
     if ok_parts:
-        primary = backends[0] if len(set(backends)) == 1 else "mixed"
-        return True, primary, "已识别缓存指标 · " + "；".join(ok_parts)
+        primary = backends[0] if len(set(backends)) == 1 and backends else ("mixed" if len(set(backends)) > 1 else "custom")
+        return True, primary, "已识别指标 · " + "；".join(ok_parts)
     errs = [snap.get("error") for snap in snaps.values() if snap.get("error")]
     if errs:
         return False, "unknown", f"/metrics 不可达（{errs[0][:120]}），将跳过缓存命中统计"
-    return False, "unknown", "/metrics 可达但未发现 vLLM / SGLang 前缀缓存指标"
+    return False, "unknown", "/metrics 可达但未发现 vLLM / SGLang / UCM / 存储层或已配置的自定义指标"

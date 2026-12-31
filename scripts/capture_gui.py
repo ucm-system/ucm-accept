@@ -482,11 +482,10 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         page.wait_for_timeout(600)
         shot("probe")
 
-        # 4. 齿轮 → 离线资产包（初始状态）
-        page.click("button.gear")
-        page.wait_for_timeout(1200)
+        # 4. 离线资产包（现已直接平铺在左侧面板，无需点齿轮）
+        page.wait_for_timeout(800)
         page.locator("#assets-status").scroll_into_view_if_needed()
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(400)
         shot("assets-status")
 
         # 5. 导入并校验（填 tar.xz 路径，真实走导入流程）
@@ -517,6 +516,11 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
 
         # 7. 执行验收：运行态（先截进度面板，再截日志区）
         page.click("text=执行勾选的验收测试")
+        try:
+            page.locator("#confirm-modal-ok").wait_for(state="visible", timeout=3000)
+            page.locator("#confirm-modal-ok").click()
+        except Exception:  # noqa: BLE001 - 兼容无确认弹窗模式
+            pass
         page.wait_for_timeout(1500)
         try:
             page.locator("#progress-card").scroll_into_view_if_needed()
@@ -758,8 +762,21 @@ def md_to_html(md_text: str, resolve_fig=None, heading_sink: list[dict] | None =
     return "\n".join(x for x in out if x)
 
 
+def _resolve_assets_version(fallback_version: str = "") -> str:
+    """从 packaging/assets-manifest.json 读取实际资产包版本号（v1.6.5 起可复用旧版资产包）。"""
+    manifest_path = ROOT / "packaging" / "assets-manifest.json"
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        av = str(data.get("assets_version") or "").strip().lstrip("v")
+        if av:
+            return av
+    except (OSError, json.JSONDecodeError):
+        pass
+    return fallback_version
+
+
 def _load_draft(name: str, version: str = "", resolve_fig=None,
-                id_prefix: str = "guide") -> tuple[str, list[dict]]:
+                id_prefix: str = "guide", assets_version: str = "") -> tuple[str, list[dict]]:
     """读取 docs/drafts 下的指南并渲染成 HTML；返回 (HTML, 标题列表)。"""
     draft = ROOT / "docs" / "drafts" / name
     if not draft.exists():
@@ -767,13 +784,18 @@ def _load_draft(name: str, version: str = "", resolve_fig=None,
     text = draft.read_text(encoding="utf-8")
     if not version:
         raise SystemExit("无法解析当前发布版本号（指南里的 {{VERSION}} 没法替换）")
+    av = assets_version or _resolve_assets_version(version)
+    rendered = text.replace("{{ASSETS_VERSION}}", av).replace("{{VERSION}}", version)
     headings: list[dict] = []
     html = md_to_html(
-        text.replace("{{VERSION}}", version),
+        rendered,
         resolve_fig=resolve_fig,
         heading_sink=headings,
         id_prefix=id_prefix,
     )
+    # 宽表外层加滚动容器，避免移动端截断
+    html = html.replace('<table class="md-table">', '<div class="table-wrap"><table class="md-table">')
+    html = html.replace("</table>", "</table></div>")
     return html, headings
 
 
@@ -782,10 +804,12 @@ def _self_check(html: str, out_dir: Path) -> None:
     problems: list[str] = []
     if any(ord(ch) < 32 and ch not in "\n\r\t" for ch in html):
         problems.append("HTML 含控制字符（行内渲染被破坏）")
-    for bad in ("«", "»", "（草稿）", "<!--", "{{"):
+    for bad in ("«", "»", "（草稿）", "<!--", "{{", "<org>/<repo>"):
         if bad in html:
             problems.append(f"HTML 含未处理的占位/草稿标记：{bad}")
     for src in sorted(set(re.findall(r'<img src="([^"]+)"', html))):
+        if src.startswith("data:"):
+            continue
         if not (out_dir / src).exists():
             problems.append(f"图片文件缺失：{src}")
     if problems:
@@ -828,38 +852,49 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
         return html
 
     release_href = release_url or "https://github.com/ucm-system/ucm-accept/releases"
-    win_html, win_toc = _load_draft("quickstart-windows-gui.md", version, resolve, "win")
-    browser_html, browser_toc = _load_draft("quickstart-docker-browser.md", version, resolve, "browser")
-    cli_html, cli_toc = _load_draft("quickstart-docker-cli.md", version, resolve, "cli")
+    assets_ver = _resolve_assets_version(version)
+    win_html, win_toc = _load_draft("quickstart-windows-gui.md", version, resolve, "win", assets_ver)
+    browser_html, browser_toc = _load_draft("quickstart-docker-browser.md", version, resolve, "browser", assets_ver)
+    cli_html, cli_toc = _load_draft("quickstart-docker-cli.md", version, resolve, "cli", assets_ver)
 
     html = f"""<!DOCTYPE html>
 <html lang="zh_CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UCM 验收工具 · 操作指南（三形态）</title>
+<title>UCM 验收工具 v{_esc(version)} · 操作指南（三形态）</title>
 <style>
   :root {{ --blue:#0071e3; --ink:#1d1d1f; --muted:#86868b; --line:#e8e8ed; }}
   body {{ margin:0; background:#f5f5f7; color:var(--ink);
          font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
          -webkit-font-smoothing:antialiased; }}
-  nav {{ position:sticky; top:0; background:rgba(255,255,255,.85); backdrop-filter:blur(14px);
-        border-bottom:1px solid var(--line); z-index:10; }}
-  nav div {{ max-width:1280px; margin:0 auto; padding:14px 18px; display:flex; gap:22px;
-             font-size:13px; font-weight:600; }}
+  nav {{ position:sticky; top:0; background:rgba(255,255,255,.88); backdrop-filter:blur(14px);
+        border-bottom:1px solid var(--line); z-index:20; }}
+  nav .nav-in {{ max-width:1280px; margin:0 auto; padding:12px 18px; display:flex; gap:18px;
+                 font-size:13px; font-weight:600; align-items:center; flex-wrap:wrap }}
   nav a {{ color:var(--ink); text-decoration:none; opacity:.85 }}
   nav a:hover {{ color:var(--blue); opacity:1 }}
-  header {{ max-width:1280px; margin:0 auto; padding:64px 18px 8px; }}
+  .nav-search {{ margin-left:auto; display:flex; align-items:center; gap:8px }}
+  .nav-search input {{ border:1px solid #d2d2d7; border-radius:999px; padding:6px 14px; font-size:12.5px;
+                       width:220px; outline:none; background:#fff; color:var(--ink) }}
+  .nav-search input:focus {{ border-color:var(--blue); box-shadow:0 0 0 3px rgba(0,113,227,.16) }}
+  .nav-search .search-cnt {{ font-size:11.5px; color:var(--muted); min-width:52px }}
+  header {{ max-width:1280px; margin:0 auto; padding:52px 18px 8px; }}
   header .eyebrow {{ font-size:12px; letter-spacing:.18em; color:var(--muted); font-weight:600;
-                     text-transform:uppercase; }}
-  header h1 {{ margin:10px 0 6px; font-size:44px; font-weight:700; letter-spacing:-.02em; }}
-  header p {{ margin:0; color:var(--muted); font-size:16px; line-height:1.7; max-width:760px }}
-  header .cta {{ display:inline-block; margin-top:18px; background:var(--blue); color:#fff;
-                 padding:12px 26px; border-radius:999px; text-decoration:none; font-size:15px }}
+                     text-transform:uppercase; display:flex; align-items:center; gap:10px; flex-wrap:wrap }}
+  .ver-badge {{ background:#e8f0fe; color:#0052b4; padding:2px 10px; border-radius:999px;
+                font-size:11.5px; letter-spacing:0; text-transform:none }}
+  header h1 {{ margin:10px 0 6px; font-size:42px; font-weight:700; letter-spacing:-.02em; }}
+  header p {{ margin:0; color:var(--muted); font-size:15.5px; line-height:1.7; max-width:780px }}
+  .cta-row {{ display:flex; gap:12px; flex-wrap:wrap; margin-top:18px; align-items:center }}
+  header .cta {{ display:inline-block; background:var(--blue); color:#fff;
+                 padding:11px 24px; border-radius:999px; text-decoration:none; font-size:14.5px; font-weight:600 }}
+  header .cta.secondary {{ background:#fff; color:var(--blue); border:1px solid #d2d2d7 }}
+  header .cta.secondary:hover {{ background:#f5f5f7 }}
   main {{ max-width:1280px; margin:12px auto 0; padding:0 18px 40px }}
-  .layout {{ display:grid; grid-template-columns:236px minmax(0,1fr); gap:28px; align-items:start }}
+  .layout {{ display:grid; grid-template-columns:240px minmax(0,1fr); gap:28px; align-items:start }}
   .content {{ min-width:0 }}
-  aside.toc {{ position:sticky; top:68px; max-height:calc(100vh - 90px); overflow:auto;
+  aside.toc {{ position:sticky; top:66px; max-height:calc(100vh - 86px); overflow:auto;
                background:#fff; border:1px solid var(--line); border-radius:16px;
                padding:14px 10px 10px; box-shadow:0 4px 14px rgba(0,0,0,.04); font-size:13px }}
   aside.toc[hidden] {{ display:none }}
@@ -887,7 +922,8 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
                   border-radius:12px; padding:12px 16px; font-size:13.5px; color:#424245;
                   line-height:1.7; margin:14px 0 }}
   .guide hr {{ border:0; border-top:1px solid var(--line); margin:34px 0 }}
-  .md-table {{ width:100%; border-collapse:collapse; margin:14px 0 18px; background:#fff;
+  .table-wrap {{ width:100%; overflow-x:auto; margin:14px 0 18px; border-radius:12px }}
+  .md-table {{ width:100%; border-collapse:collapse; margin:0; background:#fff;
                border:1px solid var(--line); border-radius:12px; overflow:hidden; font-size:13.5px }}
   .md-table th, .md-table td {{ text-align:left; padding:9px 14px; border-bottom:1px solid var(--line);
                                 vertical-align:top; line-height:1.6 }}
@@ -895,16 +931,27 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
   .md-table tr:last-child td {{ border-bottom:0 }}
   figure {{ margin:18px 0 0; background:#fff; border-radius:20px; overflow:hidden;
             box-shadow:0 4px 12px rgba(0,0,0,.05) }}
-  figure img {{ width:100%; display:block }}
+  figure img {{ width:100%; display:block; cursor:zoom-in }}
   figcaption {{ padding:11px 18px; font-size:12.5px; color:var(--muted); border-top:1px solid var(--line) }}
   .modes {{ display:flex; flex-wrap:wrap; background:#e8e8ed; border-radius:12px; padding:3px;
             width:fit-content; margin:26px 0 2px; grid-column:1 / -1 }}
   .mode-btn {{ border:0; background:transparent; padding:9px 22px; border-radius:10px;
               font-size:13.5px; font-weight:600; color:var(--muted); cursor:pointer }}
   .mode-btn.active {{ background:#fff; color:var(--ink); box-shadow:0 1px 4px rgba(0,0,0,.12) }}
-  pre.cmdcard {{ background:#1d1d1f; color:#e6edf3; border-radius:12px; padding:14px 18px;
+  .cmd-wrap {{ position:relative; margin:12px 0 16px }}
+  pre.cmdcard {{ background:#1d1d1f; color:#e6edf3; border-radius:12px; padding:14px 68px 14px 18px;
                  font-family:"SF Mono",ui-monospace,Consolas,monospace; font-size:12.5px;
-                 line-height:1.6; overflow-x:auto; margin:12px 0 16px }}
+                 line-height:1.6; overflow-x:auto; margin:0 }}
+  .copy-btn {{ position:absolute; top:9px; right:10px; background:rgba(255,255,255,.14); color:#e6edf3;
+               border:1px solid rgba(255,255,255,.22); border-radius:8px; padding:4px 10px;
+               font-size:11.5px; cursor:pointer; font-family:inherit }}
+  .copy-btn:hover {{ background:rgba(255,255,255,.24) }}
+  .copy-btn.ok {{ background:#1d7a3d; border-color:#1d7a3d; color:#fff }}
+  .search-hit {{ background:#fff3b0; border-radius:4px; outline:2px solid #f59e0b }}
+  .lightbox {{ position:fixed; inset:0; background:rgba(0,0,0,.82); z-index:200; display:none;
+               align-items:center; justify-content:center; padding:24px; cursor:zoom-out }}
+  .lightbox.open {{ display:flex }}
+  .lightbox img {{ max-width:95vw; max-height:92vh; border-radius:12px; box-shadow:0 16px 48px rgba(0,0,0,.5); background:#fff }}
   .termwrap {{ background:#0d1117; padding:10px 14px }}
   pre.term {{ margin:0; background:#0d1117; color:#c9d1d9; font-family:"SF Mono",ui-monospace,Consolas,monospace;
               font-size:12px; line-height:1.5; white-space:pre-wrap }}
@@ -912,26 +959,44 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
   pre.term .cmd {{ color:#79c0ff }}
   @media (max-width: 920px) {{
     .layout {{ grid-template-columns:1fr; gap:14px }}
-    aside.toc {{ position:static; max-height:230px }}
-    aside.toc a.sub {{ display:none }}
+    aside.toc {{ position:static; max-height:260px }}
     .modes {{ margin-top:18px }}
-    header {{ padding-top:38px }}
-    header h1 {{ font-size:32px }}
+    .nav-search {{ margin-left:0; width:100% }}
+    .nav-search input {{ flex:1; width:auto }}
+    header {{ padding-top:32px }}
+    header h1 {{ font-size:30px }}
+  }}
+  @media print {{
+    nav, .modes, aside.toc, .copy-btn, .cta-row, .lightbox {{ display:none !important }}
+    body {{ background:#fff; font-size:12px }}
+    .layout {{ display:block }}
+    pre.cmdcard {{ background:#f5f5f7; color:#1d1d1f; border:1px solid #d2d2d7; white-space:pre-wrap }}
+    figure {{ break-inside:avoid; box-shadow:none; border:1px solid #e8e8ed }}
   }}
   footer {{ text-align:center; color:var(--muted); font-size:12px; padding:26px 16px 40px }}
 </style>
 </head>
 <body>
-<nav><div>
+<nav><div class="nav-in">
   <a href="#top">UCM 验收工具</a><a href="#steps">操作步骤</a>
   <a href="{release_href}">Releases</a><a href="https://github.com/ucm-system/ucm-accept">GitHub</a>
+  <div class="nav-search">
+    <input type="search" id="guide-search" placeholder="搜索步骤、命令或 FAQ…">
+    <span class="search-cnt" id="search-cnt"></span>
+  </div>
 </div></nav>
 <header id="top">
-  <div class="eyebrow">UCM Inference Acceleration · Acceptance Guide</div>
+  <div class="eyebrow">
+    <span>UCM Inference Acceleration · Acceptance Guide</span>
+    <span class="ver-badge">工具 v{_esc(version)} · 资产包 v{_esc(assets_ver)}</span>
+  </div>
   <h1>照着做，把推理加速验收跑完</h1>
   <p>三种现场形态各有一份完整指南：服务器容器部署 + 浏览器访问（推荐，首屏）、Windows 双击即用、服务器 Docker 纯命令行。
-     每一步都配了真实界面截图和可以直接复制的命令；卡住了先翻 FAQ，那里写的都是现场踩过的坑。</p>
-  <a class="cta" href="{release_href}">前往 Releases 下载</a>
+     每一步都配了真实界面截图和一键复制的命令；卡住了可直接顶部搜索或翻 FAQ。</p>
+  <div class="cta-row">
+    <a class="cta" href="{release_href}">前往 Releases 下载</a>
+    <a class="cta secondary" href="ucm-accept-guide-offline.html" download="ucm-accept-guide-v{_esc(version)}-offline.html">下载离线单文件指南（无外网机房用）</a>
+  </div>
 </header>
 <main id="steps">
 <div class="layout">
@@ -949,6 +1014,7 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
     <section id="mode-cli" class="guide" hidden>{cli_html}</section>
   </div>
 </div>
+<div class="lightbox" id="lightbox"><img id="lightbox-img" alt=""></div>
 <script>
 (function(){{
   var currentMode = "browser";
@@ -967,7 +1033,8 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
     }}
     links.forEach(function(a){{ a.classList.toggle("active", a === active); }});
   }}
-  function setMode(mode) {{
+  function setMode(mode, updateUrl) {{
+    if (["browser", "win", "cli"].indexOf(mode) === -1) mode = "browser";
     currentMode = mode;
     document.querySelectorAll(".mode-btn").forEach(function(b){{
       b.classList.toggle("active", b.dataset.mode === mode);
@@ -978,31 +1045,127 @@ def write_index(out_dir: Path, pages: list[dict], release_url: str,
     document.querySelectorAll("aside.toc").forEach(function(a){{
       a.hidden = a.dataset.mode !== mode;
     }});
+    if (updateUrl && window.history && window.history.replaceState) {{
+      var u = new URL(window.location.href);
+      u.searchParams.set("mode", mode);
+      window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+    }}
     updateToc();
+  }}
+  function resolveInitialMode() {{
+    var hash = (window.location.hash || "").replace(/^#/, "");
+    if (hash.indexOf("win-") === 0) return "win";
+    if (hash.indexOf("cli-") === 0) return "cli";
+    if (hash.indexOf("browser-") === 0) return "browser";
+    var qm = new URLSearchParams(window.location.search).get("mode");
+    return qm || "browser";
   }}
   document.querySelectorAll(".mode-btn").forEach(function(btn){{
     btn.addEventListener("click", function(){{
-      setMode(btn.dataset.mode);
+      setMode(btn.dataset.mode, true);
       window.scrollTo({{top: document.getElementById("steps").offsetTop - 60, behavior: "smooth"}});
     }});
   }});
+  // 为每段命令卡注入一键复制按钮
+  document.querySelectorAll("pre.cmdcard").forEach(function(pre){{
+    var wrap = document.createElement("div");
+    wrap.className = "cmd-wrap";
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "复制";
+    btn.addEventListener("click", function(){{
+      var text = pre.textContent || "";
+      function done() {{
+        btn.textContent = "已复制";
+        btn.classList.add("ok");
+        setTimeout(function(){{ btn.textContent = "复制"; btn.classList.remove("ok"); }}, 1500);
+      }}
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(text).then(done).catch(function(){{
+          var ta = document.createElement("textarea"); ta.value = text;
+          document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done();
+        }});
+      }} else {{
+        var ta = document.createElement("textarea"); ta.value = text;
+        document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done();
+      }}
+    }});
+    wrap.appendChild(btn);
+  }});
+  // 图片点击放大（Lightbox）
+  var lb = document.getElementById("lightbox");
+  var lbImg = document.getElementById("lightbox-img");
+  document.querySelectorAll("figure img").forEach(function(img){{
+    img.addEventListener("click", function(){{
+      lbImg.src = img.src; lbImg.alt = img.alt || ""; lb.classList.add("open");
+    }});
+  }});
+  if (lb) lb.addEventListener("click", function(){{ lb.classList.remove("open"); }});
+  document.addEventListener("keydown", function(e){{
+    if (e.key === "Escape" && lb) lb.classList.remove("open");
+  }});
+  // 站内搜索（高亮并滚动到当前指南第一个匹配块）
+  var searchEl = document.getElementById("guide-search");
+  var cntEl = document.getElementById("search-cnt");
+  if (searchEl) {{
+    searchEl.addEventListener("input", function(){{
+      var kw = (searchEl.value || "").trim().toLowerCase();
+      document.querySelectorAll(".search-hit").forEach(function(el){{ el.classList.remove("search-hit"); }});
+      if (!kw) {{ if (cntEl) cntEl.textContent = ""; return; }}
+      var sec = document.getElementById("mode-" + currentMode);
+      if (!sec) return;
+      var hits = [];
+      sec.querySelectorAll("h2, h3, p, li, pre.cmdcard, aside").forEach(function(el){{
+        if ((el.textContent || "").toLowerCase().indexOf(kw) !== -1) {{
+          el.classList.add("search-hit");
+          hits.push(el);
+        }}
+      }});
+      if (cntEl) cntEl.textContent = hits.length ? hits.length + " 处匹配" : "无匹配";
+      if (hits.length) hits[0].scrollIntoView({{behavior: "smooth", block: "center"}});
+    }});
+  }}
   var ticking = false;
   window.addEventListener("scroll", function(){{
     if (ticking) return;
     ticking = true;
     window.requestAnimationFrame(function(){{ updateToc(); ticking = false; }});
   }}, {{passive: true}});
-  updateToc();
+  setMode(resolveInitialMode(), false);
+  if (window.location.hash) {{
+    var target = document.getElementById(window.location.hash.slice(1));
+    if (target) setTimeout(function(){{ target.scrollIntoView({{behavior: "smooth"}}); }}, 120);
+  }}
 }})();
 </script>
 </main>
-<footer>ucm-accept · GitHub Pages 自动发布 · 所有测试由 EvalScope 原生引擎执行</footer>
+<footer>ucm-accept v{_esc(version)} · 资产包 v{_esc(assets_ver)} · GitHub Pages 自动发布 · 所有测试由 EvalScope 原生引擎执行</footer>
 </body>
 </html>
 """
     _self_check(html, out_dir)
     (out_dir / "index.html").write_text(html, encoding="utf-8")
-    print(f"index.html 已生成（{len(pages)} 张截图）", flush=True)
+    # 同步生成单文件离线指南（内嵌全部 PNG base64，方便无外网机房直接双击打开）
+    import base64
+
+    def _inline_img(m: re.Match) -> str:
+        rel = m.group(1)
+        fp = out_dir / rel
+        if not fp.is_file():
+            return m.group(0)
+        b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+        return f'<img src="data:image/png;base64,{b64}"'
+
+    offline_html = re.sub(r'<img src="([^"]+\.png)"', _inline_img, html)
+    offline_html = offline_html.replace(
+        f'href="ucm-accept-guide-offline.html" download="ucm-accept-guide-v{_esc(version)}-offline.html"',
+        'href="#steps"',
+    )
+    (out_dir / "ucm-accept-guide-offline.html").write_text(offline_html, encoding="utf-8")
+    print(f"index.html + ucm-accept-guide-offline.html 已生成（{len(pages)} 张截图）", flush=True)
 
 
 def _resolve_version(release_tag: str, release_url: str) -> str:
@@ -1048,30 +1211,32 @@ def main() -> int:
         return 0
 
     print("准备演示资产包…", flush=True)
-    pack, tar_path = prepare_guide_pack(out_dir)
-    os.environ["UCM_GUIDE_PACK"] = str(pack)
+    with tempfile.TemporaryDirectory(prefix="ucm-pages-work-") as tmp_work:
+        work_dir = Path(tmp_work)
+        pack, tar_path = prepare_guide_pack(work_dir)
+        os.environ["UCM_GUIDE_PACK"] = str(pack)
 
-    gui_env = {k: v for k, v in os.environ.items() if k != "UCM_ASSETS_DIR"}
-    gui = subprocess.Popen(
-        [sys.executable, "-m", "ucm_accept", "--gui", "--mock", "--no-browser",
-         "--port", str(PORT), "--outputs", str(out_dir / "outputs")],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT),
-        env=gui_env,
-    )
-    try:
-        if not wait_ready():
-            print(f"GUI 未在 {BASE_URL} 就绪", file=sys.stderr)
-            return 1
+        gui_env = {k: v for k, v in os.environ.items() if k != "UCM_ASSETS_DIR"}
+        gui = subprocess.Popen(
+            [sys.executable, "-m", "ucm_accept", "--gui", "--mock", "--no-browser",
+             "--port", str(PORT), "--outputs", str(work_dir / "outputs")],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT),
+            env=gui_env,
+        )
         try:
-            pages = capture(out_dir, tar_path, args.release_url)
-            docker_shots = capture_docker_shots(pack, version)
-            capture_terminal_shots(out_dir, docker_shots, pages)
+            if not wait_ready():
+                print(f"GUI 未在 {BASE_URL} 就绪", file=sys.stderr)
+                return 1
+            try:
+                pages = capture(out_dir, tar_path, args.release_url)
+                docker_shots = capture_docker_shots(pack, version)
+                capture_terminal_shots(out_dir, docker_shots, pages)
+            finally:
+                subprocess.run(["taskkill", "/F", "/PID", str(gui.pid)] if sys.platform == "win32"
+                               else ["kill", str(gui.pid)], capture_output=True)
         finally:
-            subprocess.run(["taskkill", "/F", "/PID", str(gui.pid)] if sys.platform == "win32"
-                           else ["kill", str(gui.pid)], capture_output=True)
-    finally:
-        if gui.poll() is None:
-            gui.terminate()
+            if gui.poll() is None:
+                gui.terminate()
     write_index(out_dir, pages, args.release_url, None, version)
     print(f"站点已生成：{out_dir}")
     return 0

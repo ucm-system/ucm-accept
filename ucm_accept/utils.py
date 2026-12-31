@@ -29,7 +29,7 @@ def ensure_dir(path: str | Path) -> Path:
 def write_text_atomic(path: str | Path, text: str) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(target)
     return target

@@ -198,23 +198,47 @@ def describe(root: Path | None) -> str:
     return str(root)
 
 
+def _dir_has_real_files(path: Path) -> bool:
+    """判断目录中是否至少存在一个非隐藏真实文件（递归一层即可）。"""
+    if not path.is_dir():
+        return False
+    for child in path.iterdir():
+        if child.name.startswith("."):
+            continue
+        if child.is_file():
+            return True
+        if child.is_dir() and any(not sub.name.startswith(".") for sub in child.iterdir()):
+            return True
+    return False
+
+
 def find_sdk_snapshot(root: Path, dataset_id: str) -> str:
-    """定位资产包内 ModelScope SDK snapshot（``modelscope download --dataset`` 的产物）。
+    """定位资产包内 ModelScope SDK snapshot（兼容多种缓存目录布局）。
 
     dataset_id 可传完整仓库 ID（如 ``AI-ModelScope/gsm8k``）或已知 EvalScope 短名
-    （如 ``gsm8k``，自动通过 ``ACCURACY_REPO_IDS`` 映射）；SDK 布局为
-    ``<MODELSCOPE_CACHE>/datasets/AI-ModelScope--gsm8k/snapshots/<revision>``。
+    （如 ``gsm8k``，自动通过 ``ACCURACY_REPO_IDS`` 映射）；兼容以下布局：
+      1. ``<cache>/datasets/<org>--<repo>/snapshots/<revision>``（ModelScope SDK 标准布局）
+      2. ``<cache>/datasets/<org>--<repo>/``（平铺直接落盘）
+      3. ``<cache>/datasets/<org>/<repo>/``（nested org/repo 布局）
+      4. ``<cache>/hub/datasets/...``（新版 ModelScope SDK hub 布局）
     root 可传资产包根（自动下钻 modelscope-cache）或 MODELSCOPE_CACHE 本身。
-    返回 snapshot 目录（仓库根内容），未找到返回空串。
+    返回有效数据目录，未找到返回空串。
     """
     resolved_id = ACCURACY_REPO_IDS.get(dataset_id, dataset_id)
     repo_dir_name = resolved_id.replace("/", "--")
-    candidates = [root / "modelscope-cache", root]
-    for base in candidates:
-        ds_root = base / "datasets"
+    org_parts = resolved_id.split("/", 1) if "/" in resolved_id else None
+    candidates = [
+        root / "modelscope-cache" / "datasets",
+        root / "modelscope-cache" / "hub" / "datasets",
+        root / "datasets",
+        root / "hub" / "datasets",
+    ]
+    for ds_root in candidates:
         if not ds_root.is_dir():
             continue
         dir_candidates = [ds_root / repo_dir_name]
+        if org_parts:
+            dir_candidates.append(ds_root / org_parts[0] / org_parts[1])
         # 未指定 org 前缀时兼容匹配 *--<dataset_id>
         if "/" not in resolved_id:
             suffix = f"--{resolved_id}".lower()
@@ -222,13 +246,44 @@ def find_sdk_snapshot(root: Path, dataset_id: str) -> str:
                 sorted(p for p in ds_root.iterdir() if p.is_dir() and p.name.lower().endswith(suffix))
             )
         for repo_dir in dir_candidates:
-            snapshots = repo_dir / "snapshots"
-            if not snapshots.is_dir():
+            if not repo_dir.is_dir():
                 continue
-            revisions = sorted((p for p in snapshots.iterdir() if p.is_dir()), reverse=True)
-            for revision_dir in revisions:
-                if any(revision_dir.iterdir()):
-                    return str(revision_dir.resolve())
+            snapshots = repo_dir / "snapshots"
+            if snapshots.is_dir():
+                revisions = sorted((p for p in snapshots.iterdir() if p.is_dir()), reverse=True)
+                for revision_dir in revisions:
+                    if _dir_has_real_files(revision_dir):
+                        return str(revision_dir.resolve())
+            if _dir_has_real_files(repo_dir):
+                return str(repo_dir.resolve())
+    return ""
+
+
+AGENTX_TRACE_REPOS = {
+    "256k": "evalscope/cc-traces-weka-062126-256k",
+    "full": "evalscope/cc-traces-weka-062126",
+}
+
+
+def find_agentx_traces(root: Path, variant: str) -> str:
+    """定位资产包内的 AgentX traces 目录（支持 256k / full）。
+
+    依次查找 ModelScope 缓存 snapshot、datasets/agentx/<variant> 与旧版 evalscope-cache/agentx。
+    """
+    v = "full" if str(variant or "").strip().lower() in {"full", "1m"} else "256k"
+    repo = AGENTX_TRACE_REPOS[v]
+    hit = find_sdk_snapshot(root, repo)
+    if hit:
+        return hit
+    direct_candidates = [
+        root / "datasets" / "agentx" / v,
+        root / "evalscope-cache" / "agentx" / v,
+    ]
+    if v == "full":
+        direct_candidates.append(root / "evalscope-cache" / "agentx")
+    for cand in direct_candidates:
+        if cand.is_dir() and any(cand.rglob("traces.jsonl")):
+            return str(cand.resolve())
     return ""
 
 

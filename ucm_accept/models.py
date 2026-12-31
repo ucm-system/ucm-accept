@@ -172,7 +172,7 @@ class PerfPoint:
     @property
     def success_rate(self) -> float:
         if not self.requests:
-            return 1.0
+            return 0.0
         return self.success_requests / self.requests
 
     def to_dict(self) -> dict[str, Any]:
@@ -527,6 +527,7 @@ class AcceptanceReport:
             reasons=list(data.get("reasons") or []),
             config_snapshot=data.get("config_snapshot") or {},
             output_dir=data.get("output_dir", ""),
+            version=data.get("version", __version__),
             title=data.get("title", "UCM 推理加速产品验收报告"),
         )
 

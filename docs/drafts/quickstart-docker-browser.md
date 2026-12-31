@@ -13,7 +13,7 @@
 
 | 项目 | 要求 |
 |---|---|
-| 交付物 | `ucm-accept-{{VERSION}}-amd64.tar.gz`（Docker 离线镜像，`docker save` 的产物，用 `docker load` 导进服务器）、`ucm-assets-{{VERSION}}.tar.xz`（离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单）、`SHA256SUMS`（全部交付物的 SHA256 清单） |
+| 交付物 | `ucm-accept-{{VERSION}}-amd64.tar.gz`（Docker 离线镜像，`docker save` 的产物，用 `docker load` 导进服务器）、`ucm-assets-{{ASSETS_VERSION}}.tar.xz`（离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单）、`SHA256SUMS`（全部交付物的 SHA256 清单） |
 | 服务器 | Linux x86_64，Docker Engine 20.10+。要在容器里用 `host.docker.internal` 就必须 20.10+，见第六步 |
 | 内存 | **完整五项（尤其高并发压测与 AgentX 256K）建议服务器可用内存 ≥12GB（推荐 16GB）**；AgentX 256K 重建数据集实测峰值约 12.4GB，7GB 内存会 OOM。内存不足时不要跑高并发（并发 ≥32）与 AgentX，只跑低并发 perf / 多轮 / 精度小样本，或启用 `agent.force_smoke: true` 跑 smoke |
 | 磁盘 | 至少留 12GB：镜像 tar 约 900MB、导入后的镜像约 876MB、资源包 tar.xz 约 0.6–1GB（1.6.0 实测 641MiB）、解压后约 7.2GB、agent 项还会往资源包里写约 600MB 派生缓存，再加上报告输出 |
@@ -58,7 +58,7 @@
 | 文件 | 干什么用 |
 |---|---|
 | `ucm-accept-{{VERSION}}-amd64.tar.gz` | Docker 离线镜像（`docker save` 的产物，用 `docker load` 导进服务器） |
-| `ucm-assets-{{VERSION}}.tar.xz` | 离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单 |
+| `ucm-assets-{{ASSETS_VERSION}}.tar.xz` | 离线资源包：tokenizer、精度数据集缓存、多轮预设、SHA256 清单 |
 | `SHA256SUMS` | 全部交付物的 SHA256 清单 |
 
 文件名以 Release 页上实际显示的为准。
@@ -69,7 +69,7 @@
 
 ```bash
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+wget https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 ```
 
@@ -77,11 +77,11 @@ wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA
 
 ```bash
 wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 wget https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 
 # 习惯 curl 的话，等价写法
-curl -L -O https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+curl -L -O https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 ```
 
 ghfast.top 是第三方公共加速代理，只帮你把下载提速。文件对不对一律看 SHA256，走代理下的文件也一样得过 1.3 的校验才能用。
@@ -91,13 +91,13 @@ ghfast.top 是第三方公共加速代理，只帮你把下载提速。文件对
 两个交付物一起校验，从 `SHA256SUMS` 里挑出对应行再喂给 `sha256sum`：
 
 ```bash
-grep -E 'ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz' SHA256SUMS | sha256sum -c -
+grep -E 'ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{ASSETS_VERSION}}\.tar\.xz' SHA256SUMS | sha256sum -c -
 ```
 
 或者自己算一遍，再跟清单里那一行对：
 
 ```bash
-sha256sum ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.xz
+sha256sum ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{ASSETS_VERSION}}.tar.xz
 ```
 
 看到两行 `OK` 才往下走。只要有一行 `FAILED` 就先停手，多半是下载截断了，处理办法见 Q3。
@@ -137,7 +137,7 @@ docker run --rm ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 --version
 sudo mkdir -p /data/ucm-assets /data/ucm-outputs
 
 # tar 包的顶层就是 assets 根（manifest.json / tokenizers/ / datasets/ ...），直接解进挂载目录，别多套一层
-sudo tar -xJf ucm-assets-{{VERSION}}.tar.xz -C /data/ucm-assets
+sudo tar -xJf ucm-assets-{{ASSETS_VERSION}}.tar.xz -C /data/ucm-assets
 
 # 容器里是 uid 999，Linux 上这一步不能省
 sudo chown -R 999:999 /data/ucm-assets /data/ucm-outputs
@@ -188,7 +188,7 @@ docker inspect <推理服务容器名>
 ```bash
 docker run -d --name ucm-accept-gui \
   -p 8080:8080 \
-  -v /data/ucm-assets:/opt/ucm-accept/assets \
+  -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_BASE_URL=http://<被测服务IP>:<端口>/v1 \
@@ -204,7 +204,7 @@ docker run -d --name ucm-accept-gui \
 |---|---|
 | `-d --name ucm-accept-gui` | 后台跑，起了名字后面 `docker logs` / `docker exec` 都好找 |
 | `-p 8080:8080` | 把容器的 8080 映射到服务器 8080，你的浏览器就是连这个口 |
-| `-v /data/ucm-assets:/opt/ucm-accept/assets` | 挂载即导入资源包（见第四步）。别加 `:ro`，原因见 Q1 |
+| `-v /data/ucm-assets:/opt/ucm-accept/assets:ro` | 挂载即导入资源包（见第四步）；支持只读挂载 `:ro`，不会修改宿主机资产目录 |
 | `-v /data/ucm-outputs:/data/outputs` | 报告输出目录，镜像固定写 `/data/outputs`（镜像注入 `UCM_OUTPUTS`），宿主机那一侧的路径自己定 |
 | `-v /data/models/<模型目录名>:/models/<模型目录名>:ro` | **推荐**：把推理服务使用的模型目录只读挂进来当 tokenizer（见 3.2）；模型目录不可用时删掉这行，改用资源包内置 tokenizer |
 | `-e UCM_BASE_URL` | 被测服务地址，必须以 `/v1` 结尾；容器视角怎么写见第六步 |
@@ -290,7 +290,7 @@ N 大概六百多，确切数字跟着包版本走，两行的具体内容也跟
 
 ```bash
 docker run --rm \
-  -v /data/ucm-assets:/opt/ucm-accept/assets \
+  -v /data/ucm-assets:/opt/ucm-accept/assets:ro \
   -v /data/ucm-outputs:/data/outputs \
   -v /data/models/<模型目录名>:/models/<模型目录名>:ro \
   -e UCM_TOKENIZER_PATH=/models/<模型目录名> \
@@ -620,7 +620,7 @@ docker run --rm <同上> ghcr.io/ucm-system/ucm-accept:{{VERSION}}-amd64 ucm-acc
 
 - 现象：容器进程被杀（比如服务器重启）。
 - 原因：当前项没跑完。
-- 处理：当前项会标记成已取消，已经跑完的项和报告照常落盘；重新执行单项会覆盖那一项的结果并重算结论，其余项保留。宿主侧 `docker run` 的前台外壳被杀不影响容器里的任务，daemon 托管着。
+- 处理：当前项会标记成已取消，已经跑完的项和报告照常落盘到独立的新任务目录；恢复时在 GUI 报告工具栏点「补跑失败项」（或 CLI 使用 `--rerun-from <旧任务号> --items <失败项>`），会自动沿用原报告中已通过项及其原始产物并合并生成新报告。宿主侧 `docker run` 的前台外壳被杀不影响容器里的任务，daemon 托管着。
 
 `--rm` 怎么用。
 

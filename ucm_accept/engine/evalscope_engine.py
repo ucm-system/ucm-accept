@@ -418,25 +418,34 @@ class EvalScopeEngine(Engine):
 
             thread = threading.Thread(target=reader, name="evalscope-reader", daemon=True)
             thread.start()
-            collected: list[str] = []
+            from collections import deque
+
+            collected: deque[str] = deque(maxlen=100_000)
             deadline = time.monotonic() + timeout_s if timeout_s and timeout_s > 0 else None
             timed_out = False
             oom_seen_at: float | None = None
             oom_hang = False
+            exited_at: float | None = None
             try:
                 while True:
                     try:
                         item = lines.get(timeout=0.25)
                     except queue.Empty:
                         item = ""
+                        # 孙进程继承 stdout 句柄未关闭时，主进程已退出但永远收不到 EOF：
+                        # 宽限 3 秒排空缓冲后主动跳出，避免死等到数小时超时
+                        if process.poll() is not None:
+                            exited_at = exited_at or time.monotonic()
+                            if time.monotonic() - exited_at > 3.0:
+                                break
                     if item is None:
                         break
                     if item:
+                        exited_at = None
                         clean = redact_secret(strip_ansi(item), effective_secret)
                         log_file.write(clean)
                         log_file.flush()
-                        if len(collected) < 800_000:
-                            collected.append(clean)
+                        collected.append(clean)
                         stripped = clean.rstrip()
                         if _OOM_RE.search(clean):
                             oom_seen_at = oom_seen_at or time.monotonic()
@@ -630,7 +639,8 @@ class EvalScopeEngine(Engine):
         for point in points:
             if not point.requests:
                 point.requests = params.number
-                point.success_requests = params.number
+                if point.throughput_tok_s > 0 or point.ttft_avg_ms > 0 or point.latency_avg_s > 0:
+                    point.success_requests = params.number
             point.input_tokens = point.input_tokens or float(params.max_prompt_length)
             point.output_tokens = point.output_tokens or float(params.max_tokens)
             point.raw_dir = str(output_dir)
@@ -730,7 +740,7 @@ class EvalScopeEngine(Engine):
             output_dir,
             log,
             cancel,
-            timeout_s=max(900, int(params.request_timeout_s) * max(1, params.max_turns or 1) + 300),
+            timeout_s=max(900, int(params.request_timeout_s) + 300),
             secret=endpoint.api_key,
         )
         metrics = parse_multiturn_metrics(result.text)
@@ -823,10 +833,12 @@ class EvalScopeEngine(Engine):
         if dataset_args:
             argv.extend(["--dataset-args", json.dumps({params.dataset: dataset_args}, ensure_ascii=False)])
         if params.request_timeout_s:
+            # --generation-config.timeout 是单条 HTTP 请求超时，不应直接传 4 小时总超时
+            per_req_timeout = min(max(int(endpoint.timeout_s or 180), 180), int(params.request_timeout_s), 1800)
             argv.extend(
                 [
                     "--generation-config",
-                    json.dumps({"timeout": params.request_timeout_s}, ensure_ascii=False),
+                    json.dumps({"timeout": per_req_timeout}, ensure_ascii=False),
                 ]
             )
         argv.extend([str(arg) for arg in params.extra_args])

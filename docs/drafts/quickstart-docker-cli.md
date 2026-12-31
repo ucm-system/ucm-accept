@@ -45,14 +45,14 @@ deb 路线受 glibc 约束：早期版本的构建机 glibc 为 2.42，高于 Ub
 # 0) 下载与校验
 mkdir -p /data/ucm/pkg && cd /data/ucm/pkg
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{ASSETS_VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 
 # 1) 装镜像 + 解资源包 + 授权
 docker load -i ucm-accept-{{VERSION}}-amd64.tar.gz
 mkdir -p /data/ucm/assets /data/ucm/outputs
-tar -xJf ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
+tar -xJf ucm-assets-{{ASSETS_VERSION}}.tar.xz -C /data/ucm/assets
 sudo chown -R 999:999 /data/ucm
 
 # 2) 自检（被测服务地址按现场替换；服务在宿主机上就加 --add-host）
@@ -100,8 +100,8 @@ docker run --rm \
 | 文件 | 直链 |
 |---|---|
 | Docker 镜像导出包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz` |
-| 离线资源包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz` |
-| 校验文件 | 同一目录下的 `ucm-assets-{{VERSION}}.tar.xz.sha256` 和 `SHA256SUMS` |
+| 离线资源包 | `https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz` |
+| 校验文件 | 同一目录下的 `ucm-assets-{{ASSETS_VERSION}}.tar.xz.sha256` 和 `SHA256SUMS` |
 
 ### 直连下载
 
@@ -110,7 +110,7 @@ mkdir -p /data/ucm/pkg && cd /data/ucm/pkg
 
 # wget 的 -c 是断点续传，大包断了重跑同一条命令就接着下
 wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-accept-{{VERSION}}-amd64.tar.gz
-wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+wget -c https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 wget https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/SHA256SUMS
 
 # curl：-L 跟着跳转走，中断后续传用 curl -C - -O {url}
@@ -124,25 +124,25 @@ curl -L -O https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION
 ```bash
 # 方式 A：GitHub 加速镜像（ghproxy 类站点，把完整直链拼在镜像前缀后面）
 # {GH镜像前缀} 以现场能用的为准，常见如 https://ghproxy.net
-wget "https://{GH镜像前缀}/https://github.com/ucm-system/ucm-accept/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz"
+wget "https://{GH镜像前缀}/https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz"
 
 # 方式 B：内网中转，找一台有外网的机器下好，再传回服务器
-scp ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{VERSION}}.tar.xz SHA256SUMS user@server:/data/ucm/pkg/
+scp ucm-accept-{{VERSION}}-amd64.tar.gz ucm-assets-{{ASSETS_VERSION}}.tar.xz SHA256SUMS user@server:/data/ucm/pkg/
 ```
 
 ### 分卷先合并
 
-资源包采用 xz 压缩（`tar.xz`），下载约 1 GiB，解压后约 7–8 GiB。资源包若超过 2 GiB，Release 会自动分卷，文件名形如 `ucm-assets-{{VERSION}}.tar.xz.part-00`、`part-01`。先合并，再校验。
+资源包采用 xz 压缩（`tar.xz`），下载约 1 GiB，解压后约 7–8 GiB。资源包若超过 2 GiB，Release 会自动分卷，文件名形如 `ucm-assets-{{ASSETS_VERSION}}.tar.xz.part-00`、`part-01`。先合并，再校验。
 
 ```bash
-cat ucm-assets-{{VERSION}}.tar.xz.part-* > ucm-assets-{{VERSION}}.tar.xz
+cat ucm-assets-{{ASSETS_VERSION}}.tar.xz.part-* > ucm-assets-{{ASSETS_VERSION}}.tar.xz
 ```
 
 ### 校验 sha256
 
 ```bash
 cd /data/ucm/pkg
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{ASSETS_VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 ```
 
 两条都输出 `OK` 才继续。
@@ -152,7 +152,7 @@ grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" 
 只有一个文件时，用它自己的校验文件：
 
 ```bash
-sha256sum -c ucm-assets-{{VERSION}}.tar.xz.sha256
+sha256sum -c ucm-assets-{{ASSETS_VERSION}}.tar.xz.sha256
 ```
 
 校验失败即下载不完整或损坏，删除重下。大文件用 `wget -c` 续传。
@@ -244,7 +244,7 @@ docker run --rm \
 全程非交互。
 
 ```bash
-mkdir -p /data/ucm/assets && tar -xJf /data/ucm/pkg/ucm-assets-{{VERSION}}.tar.xz -C /data/ucm/assets
+mkdir -p /data/ucm/assets && tar -xJf /data/ucm/pkg/ucm-assets-{{ASSETS_VERSION}}.tar.xz -C /data/ucm/assets
 ```
 
 解出 600 多个文件，耗时 1–2 分钟（视磁盘而定）。
@@ -263,7 +263,7 @@ docker run --rm -v /data/ucm/assets:/assets:ro -e UCM_ASSETS_DIR=/assets … ghc
 
 ### 方式 B：菜单 `[P]` 导入
 
-tar.xz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包导入与校验 → `[1]` 输入资源包路径。这个路径必须是容器里可见的路径，即挂载进来的路径，如 `/data/pkg/ucm-assets-{{VERSION}}.tar.xz`。随后工具依次做三件事：合并分卷 → 解压 → 按 `manifest.json` 逐文件做 SHA256 校验。进度条实时可见，跑完打印内容摘要（tokenizer、数据集缓存、多轮预设各有多少文件、总大小），并提示 `持久化方式：export UCM_ASSETS_DIR={解压目录}`。
+tar.xz 还在、不想手动解压时用。进交互菜单 → `[P]` 资产包导入与校验 → `[1]` 输入资源包路径。这个路径必须是容器里可见的路径，即挂载进来的路径，如 `/data/pkg/ucm-assets-{{ASSETS_VERSION}}.tar.xz`。随后工具依次做三件事：合并分卷 → 解压 → 按 `manifest.json` 逐文件做 SHA256 校验。进度条实时可见，跑完打印内容摘要（tokenizer、数据集缓存、多轮预设各有多少文件、总大小），并提示 `持久化方式：export UCM_ASSETS_DIR={解压目录}`。
 
 <!--FIG:docker-import-->
 
@@ -507,7 +507,7 @@ outputs/
 处理：用 `grep` 过滤出已下载的文件再校验：
 
 ```bash
-grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
+grep -E "ucm-accept-{{VERSION}}-amd64\.tar\.gz|ucm-assets-{{ASSETS_VERSION}}\.tar\.xz" SHA256SUMS | sha256sum -c -
 ```
 
 ### Q2：doctor 显示 `Tokenizer ! 路径不存在` 或 `Tokenizer ! 使用模型 ID`，perf 项无法正确计 token

@@ -3,6 +3,14 @@ name: pages
 on:
   push:
     branches: [main]
+    paths:
+      - "docs/**"
+      - "ucm_accept/resources/web/**"
+      - "scripts/capture_gui.py"
+      - "scripts/term-shots/**"
+      - "packaging/assets-manifest.json"
+      - "pyproject.toml"
+      - ".github/workflows/pages.yml"
   release:
     types: [published]
   workflow_dispatch:
@@ -20,6 +28,7 @@ jobs:
   preview:
     name: capture GUI preview
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -200,6 +202,8 @@ class AcceptanceService:
             orchestrator = self._ensure_orchestrator(progress)
             report = orchestrator.run_all(keys)
             if base_report is not None:
+                base_run_dir = self.outputs_root / "runs" / merge_from_run_id
+                new_run_dir = Path(orchestrator.run_dir)
                 merged_selected = [
                     key for key in ITEM_KEYS
                     if key in set(base_report.selected_keys()) | set(report.selected_keys())
@@ -210,6 +214,7 @@ class AcceptanceService:
                         note = f"（沿用自 {base_report.run_id}）"
                         if note not in (inherited.summary or ""):
                             inherited.summary = (inherited.summary or "").rstrip() + note
+                        self._copy_inherited_artifacts(base_run_dir, new_run_dir, key, inherited)
                         report.items[key] = inherited
                 report.selected = merged_selected
                 orchestrator.write_outputs()
@@ -217,6 +222,49 @@ class AcceptanceService:
         finally:
             self._running = False
             self._lock.release()
+
+    @staticmethod
+    def _copy_inherited_artifacts(
+        base_run_dir: Path,
+        new_run_dir: Path,
+        key: str,
+        inherited: ItemResult,
+    ) -> None:
+        """补跑合并时同步沿用项的原始产物到新 run_dir，避免报告断链与归档 zip 缺失。"""
+        if not base_run_dir.is_dir():
+            return
+
+        def _link_or_copy_file(src: Path, dst: Path) -> None:
+            if not src.is_file() or src.is_symlink() or dst.exists():
+                return
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(src, dst)
+            except OSError:
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+
+        # 1. items/<key>.json
+        _link_or_copy_file(base_run_dir / "items" / f"{key}.json", new_run_dir / "items" / f"{key}.json")
+
+        # 2. evalscope/<key>/...
+        src_es = base_run_dir / "evalscope" / key
+        if src_es.is_dir():
+            for fp in src_es.rglob("*"):
+                if "_local_dataset" in fp.parts or "_evalscope_cache" in fp.parts:
+                    continue
+                if fp.is_file() and not fp.is_symlink():
+                    rel = fp.relative_to(base_run_dir)
+                    _link_or_copy_file(fp, new_run_dir / rel)
+
+        # 3. 兼容自定义 artifacts 相对路径
+        for rel_str in inherited.artifacts or []:
+            rel_path = Path(str(rel_str))
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                continue
+            _link_or_copy_file(base_run_dir / rel_path, new_run_dir / rel_path)
 
     def cancel(self) -> None:
         """请求停止当前验收任务（置位取消事件，由执行线程终止子进程并落盘）。"""

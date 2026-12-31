@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -387,6 +388,26 @@ def run_doctor(
         results.append(
             _ok("服务连通", result.message) if result.connected else _fail("服务连通", result.message)
         )
+        if result.connected and result.context_window:
+            max_cfg_input = 0
+            if "perf" in config.run_items():
+                groups = config.get("perf.groups", []) or []
+                for g in groups:
+                    max_cfg_input = max(max_cfg_input, int(g.get("input", 0) or 0))
+                if not groups:
+                    max_cfg_input = max(max_cfg_input, int(config.get("perf.max_prompt_length", 0) or 0))
+            if "sla" in config.run_items():
+                max_cfg_input = max(max_cfg_input, int(config.get("sla.input_length", 0) or 0))
+            if max_cfg_input and max_cfg_input > result.context_window:
+                results.append(
+                    _warn(
+                        "上下文窗口匹配",
+                        f"服务端 max_model_len={result.context_window} 小于已配置的压测输入长度 {max_cfg_input}",
+                        "请调小性能/SLA 输入长度，或调大推理服务 --max-model-len，否则长上下文组会报 HTTP 400",
+                    )
+                )
+            else:
+                results.append(_ok("上下文窗口匹配", f"服务端 max_model_len={result.context_window}"))
         if (
             result.connected
             and "accuracy" in config.run_items()
@@ -401,8 +422,56 @@ def run_doctor(
                 timeout_s=min(5.0, endpoint.connect_timeout_s),
                 no_proxy=endpoint.no_proxy,
                 verify_ssl=endpoint.verify_ssl,
+                api_key=endpoint.api_key,
+                custom_metrics=config.get("endpoint.custom_metrics", []) or None,
             )
             results.append(_ok("缓存命中指标", m_msg) if m_ok else _warn("缓存命中指标", m_msg))
+
+    # 磁盘剩余空间与可用内存预检（提前暴露低配跳板机/满盘风险）
+    try:
+        report_dir = config.report_dir
+        probe_dir = report_dir if report_dir.exists() else report_dir.parent
+        while not probe_dir.exists() and probe_dir != probe_dir.parent:
+            probe_dir = probe_dir.parent
+        free_gb = shutil.disk_usage(probe_dir).free / (1024**3)
+        if free_gb < 2.0:
+            results.append(_fail("磁盘空间", f"输出目录所在盘剩余 {free_gb:.1f} GiB（不足 2 GiB）", "请清理磁盘或通过 --outputs 更换目录"))
+        elif free_gb < 10.0:
+            results.append(_warn("磁盘空间", f"输出目录所在盘剩余 {free_gb:.1f} GiB", "全量验收与离线资源包解压建议预留 ≥10 GiB"))
+        else:
+            results.append(_ok("磁盘空间", f"剩余 {free_gb:.1f} GiB"))
+    except OSError:
+        pass
+
+    try:
+        from .utils import available_memory_bytes
+
+        avail = available_memory_bytes()
+        if avail is not None:
+            avail_gb = avail / (1024**3)
+            need_high_mem = "agent" in config.run_items() and not bool(config.get("agent.force_smoke", False))
+            if avail_gb < 12.0 and need_high_mem:
+                results.append(
+                    _warn(
+                        "可用内存",
+                        f"当前可用 {avail_gb:.1f} GiB（低于 AgentX 256K 要求的 12 GiB）",
+                        "建议释放内存、切换高配执行机，或勾选 agent.force_smoke 降级冒烟",
+                    )
+                )
+            elif avail_gb < 6.0:
+                results.append(_warn("可用内存", f"当前可用 {avail_gb:.1f} GiB", "低内存环境不建议跑高并发（≥32）与 AgentX"))
+            else:
+                results.append(_ok("可用内存", f"可用 {avail_gb:.1f} GiB"))
+    except Exception:  # noqa: BLE001
+        pass
+
+    proxy_vars = [k for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy") if os.environ.get(k)]
+    if proxy_vars:
+        no_proxy_on = bool(config.get("endpoint.no_proxy", True))
+        if no_proxy_on:
+            results.append(_ok("系统代理", f"检测到 {'/'.join(proxy_vars)}，endpoint.no_proxy=true 已自动绕过被测端点"))
+        else:
+            results.append(_warn("系统代理", f"检测到 {'/'.join(proxy_vars)} 且 endpoint.no_proxy=false", "若被测服务在内网直连，建议开启 endpoint.no_proxy 避免 502/504"))
 
     if importlib.util.find_spec("aiperf"):
         results.append(_ok("AgentX 依赖", "aiperf 已安装"))

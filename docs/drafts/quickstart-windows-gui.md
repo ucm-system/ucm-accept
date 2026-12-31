@@ -9,7 +9,7 @@
 
 | 项目 | 内容 |
 |------|------|
-| 交付物 | 工具包 `ucm-accept-windows-x64.zip`；离线资源包 `ucm-assets-{{VERSION}}.tar.xz` |
+| 交付物 | 工具包 `ucm-accept-windows-x64.zip`；离线资源包 `ucm-assets-{{ASSETS_VERSION}}.tar.xz` |
 | 前置条件 | Windows 10/11 x64 工作机，不需要管理员权限；任意可写解压目录；被测服务地址 `http://<IP>:<端口>/v1`；被测模型名，与服务的 `--served-model-name` 逐字一致，区分大小写；服务开鉴权时的 API Key；工具包与资源包同为 v{{VERSION}} |
 | 内存要求 | **完整跑完五项验收（含高并发压测、SLA、AgentX 256K）建议可用内存 ≥12GB（推荐 16GB）**。AgentX 256K 实测峰值约 12.4GB，7GB 内存会 OOM。**内存低于 12GB 时不要运行高并发（并发 ≥32）以及 AgentX 测试**，只跑低并发 perf / 多轮 / 精度小样本，或启用 `agent.force_smoke: true` 跑 smoke |
 | 预计耗时 | 五项全跑 2~2.5 小时；含导包、排查连通性、写结论，排期约 3 小时 |
@@ -50,8 +50,8 @@
 | 文件 | 内容 | 是否必需 |
 |------|------|----------|
 | `ucm-accept-windows-x64.zip` | 验收工具本体，解压后是 exe 加一个 `_internal` 依赖目录 | 必需 |
-| `ucm-assets-{{VERSION}}.tar.xz` | 离线资源包（xz 压缩），单文件整包，内含 tokenizer、精度数据集缓存、多轮预设、AgentX 轨迹；下载约 0.6–1 GiB（1.6.0 实测 641 MiB），解压后约 7 GiB | 必需，离线与内网验收必带 |
-| `ucm-assets-{{VERSION}}.tar.xz.sha256` | 资源包单独的校验文件，一行哈希 | 可选，有 `SHA256SUMS` 时不用下 |
+| `ucm-assets-{{ASSETS_VERSION}}.tar.xz` | 离线资源包（xz 压缩），单文件整包，内含 tokenizer、精度数据集缓存、多轮预设、AgentX 轨迹；下载约 0.6–1 GiB（1.6.0 实测 641 MiB），解压后约 7 GiB | 必需，离线与内网验收必带 |
+| `ucm-assets-{{ASSETS_VERSION}}.tar.xz.sha256` | 资源包单独的校验文件，一行哈希 | 可选，有 `SHA256SUMS` 时不用下 |
 | `SHA256SUMS` | 全部产物的 SHA256 清单，文本文件，约 17 个文件，含 Linux deb/rpm、Docker 镜像等其他平台产物 | 建议下，校验要用 |
 
 资源包是单文件整包。历史版本包体超过 2 GiB 阈值会分卷，当前版本不分卷。没有也不需要 `part-00` / `part-01`，不用 `copy /b` 合并。手上是历史分卷版本时，GUI 导入自动合并，不用手工处理。
@@ -65,9 +65,9 @@ GitHub 直连中断或只有几十 KB/s 时，按顺序处理：
 
 ```
 原始直链：
-https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 加速链接：
-https://ghfast.top/https://github.com/<org>/<repo>/releases/download/v{{VERSION}}/ucm-assets-{{VERSION}}.tar.xz
+https://ghfast.top/https://github.com/ucm-system/ucm-accept/releases/download/v{{ASSETS_VERSION}}/ucm-assets-{{ASSETS_VERSION}}.tar.xz
 ```
 
 3. 内网有统一下载代理或网关时，走内部渠道取离线交付包，并索取对应校验值。
@@ -84,7 +84,7 @@ Get-Content .\SHA256SUMS
 
 # 本地文件哈希
 Get-FileHash .\ucm-accept-windows-x64.zip -Algorithm SHA256
-Get-FileHash .\ucm-assets-{{VERSION}}.tar.xz -Algorithm SHA256
+Get-FileHash .\ucm-assets-{{ASSETS_VERSION}}.tar.xz -Algorithm SHA256
 ```
 
 把输出的 `Hash` 与清单中对应文件名的哈希逐字符比对。PowerShell 输出大写，清单小写，忽略大小写比较。
@@ -107,7 +107,7 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 
 - 全部 `MATCH`：校验通过，继续第三步。
 - 出现 `MISMATCH`：文件下载损坏，删掉重新下。约 1 GiB 的资源包直连中断最常见。
-- 没下 `SHA256SUMS`：用 `ucm-assets-{{VERSION}}.tar.xz.sha256` 单独核对资源包。
+- 没下 `SHA256SUMS`：用 `ucm-assets-{{ASSETS_VERSION}}.tar.xz.sha256` 单独核对资源包。
 
 ## 第三步：解压并启动浏览器 GUI
 
@@ -169,7 +169,7 @@ UCM 验收工具已启动：http://127.0.0.1:64167
 2. 在路径输入框填资源包 tar.xz 的完整路径。在资源管理器选中文件后按住 **Shift + 右键 →「复制文件地址」** 直接粘贴即可（自带的双引号工具会自动去除；浏览器出于安全限制不支持直接拖放获取本地路径），例如：
 
 ```
-D:\交付\ucm-assets-{{VERSION}}.tar.xz
+D:\交付\ucm-assets-{{ASSETS_VERSION}}.tar.xz
 ```
 
 3. 点「导入并校验」。导入是后台任务，可离开页面，回来再看进度。分两个阶段：
@@ -486,10 +486,10 @@ Windows 10/11 自带 `curl.exe`，直接在命令提示符里用。六步做完�
 
 | 现象 | 原因 | 处理 |
 |------|------|------|
-| 点导入提示 `路径不存在：<路径>` | 路径写错、用了中文引号、文件被挪走 | 从资源管理器把 tar.xz 拖进输入框再导入 |
+| 点导入提示 `路径不存在：<路径>` | 路径写错、用了中文引号、文件被挪走 | 在资源管理器按住 Shift+右键点击「复制文件地址」直接粘贴到输入框（浏览器不支持直接拖放获取本地路径） |
 | 下载链接 404，提示去找 `part-00` 分卷 | 按旧文档找分卷文件 | 当前资源包为单文件整包 `ucm-assets-*.tar.xz`；只有历史超大包才分卷，若看到 `part-00` 则先全部下齐放同一目录再导入 |
 | 解压阶段报错或 SHA256 校验不一致 | 下载不完整，大文件直连中断最常见 | 删掉重新下载，重做第二步哈希校验再导入，不跳过校验继续用 |
-| 校验提示个别文件哈希不符 | 资产包与工具版本不匹配，或包损坏 | 核对工具和资源包同为 v{{VERSION}}，换官方 Release 包 |
+| 校验提示个别文件哈希不符 | 资产包与工具清单版本不匹配，或包损坏 | 核对资产包为 v{{ASSETS_VERSION}}（与 `assets-manifest.json` 一致），换官方 Release 包 |
 | 提示「已有资源包导入任务正在进行」 | 上一次导入还在后台跑 | 等它完成，或刷新页面看进度 |
 
 ### Q6：Agent 项报未安装 aiperf

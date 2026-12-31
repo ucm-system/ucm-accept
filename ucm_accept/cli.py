@@ -10,6 +10,7 @@ import tarfile
 import time
 import zipfile
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .assetpack import import_asset_pack
@@ -1340,9 +1341,32 @@ def _interactive(service: AcceptanceService, args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    pre_overrides: dict[str, Any] = {}
+    if getattr(args, "assets_dir", None):
+        pre_overrides.setdefault("app", {})["assets_dir"] = clean_user_path(args.assets_dir)
+    if getattr(args, "outputs", None):
+        pre_overrides.setdefault("app", {})["report_dir"] = str(Path(clean_user_path(args.outputs)).expanduser())
+    skip_strict_validate = bool(
+        getattr(args, "import_assets", None)
+        or getattr(args, "compare", None)
+        or getattr(args, "doctor", False)
+    )
     try:
-        config = load_config(args.config)
+        config = load_config(args.config, overrides=pre_overrides or None, validate=False)
         config = _apply_args(config, args)
+        if getattr(args, "items", None):
+            try:
+                config.set("run.items", _parse_selection(args.items))
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+        if not skip_strict_validate:
+            if getattr(args, "item", None):
+                # 单项执行时仅按该项校验，避免被未运行项配置阻断，同时保留原 run.items 口径
+                tmp_cfg = config.clone()
+                tmp_cfg.set("run.items", [args.item])
+                tmp_cfg.validate()
+            else:
+                config.validate()
     except ConfigError as exc:
         print(RED(f"配置错误：{exc}"))
         return 1

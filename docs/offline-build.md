@@ -205,13 +205,13 @@ evalscope perf \
   --tokenizer-path /opt/ucm-build/assets/tokenizers/Qwen2.5-0.5B-Instruct \
   --url http://127.0.0.1:8801/v1/chat/completions \
   --parallel 1
-```
 
 # 多轮预构建资产（swe_smith 预构建 + trie 三合一），产物进 datasets/multiturn/：
 python scripts/build_multiturn_assets.py --assets-dir /opt/ucm-build/assets
 #  - swe_smith_agentic.json：官方 build_swe_smith_dataset.py + DeepSeek-R1 tokenizer，
 #    首轮 16K / 后续 4K tokens、轮次 8–20、条数 256、seed 42
 #  - trie_merged_8k.jsonl：coding / code_qa / office_work 三类 8K 轨迹等量交错合并（seed 42）
+```
 
 > 若构建机没有模型服务，可在内网部署一个最小 OpenAI 兼容 stub，仅用于触发 EvalScope 的数据集下载；**不要**把 stub 或预热结果作为验收数据。
 

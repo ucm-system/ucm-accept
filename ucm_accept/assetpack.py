@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tarfile
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .assets import ENV_VAR, builtin_tokenizers, verify_manifest
+from .errors import AssetError
 from .utils import clean_user_path
 
 PART_SUFFIX = ".part-"
@@ -231,6 +233,17 @@ def safe_extract(tar_path: Path, dest: Path, progress: ProgressFn = _noop_progre
     dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     total_bytes = max(1, tar_path.stat().st_size)
+    try:
+        free_bytes = shutil.disk_usage(dest).free
+        # xz 压缩包解压后通常为原体积 2~3 倍，预检至少 2 倍空间（仅对 >50MB 的正式资源包强拦截）
+        if total_bytes > 50 * 1024 * 1024 and free_bytes < total_bytes * 2:
+            raise AssetError(
+                f"目标目录磁盘空间不足：剩余 {human_size(free_bytes)}，"
+                f"解压 {human_size(total_bytes)} 资源包至少需要约 {human_size(total_bytes * 2)} 可用空间。"
+                f"请清理磁盘或更换输出/资产目录。"
+            )
+    except OSError:
+        pass
     progress("extract", f"开始解压到 {dest}（压缩包 {human_size(total_bytes)}）")
     count = 0
     extracted_bytes = 0

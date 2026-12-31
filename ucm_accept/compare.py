@@ -29,11 +29,25 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
     xs = [x for x, _ in all_xy]
     ys = [y for _, y in all_xy]
     x_min, x_max = min(xs), max(xs)
-    y_min, y_max = min(ys), max(ys)
+    y_min = 0.0 if min(ys) >= 0 else min(ys)
+    y_max = max(ys)
     if y_max == y_min:
         y_max = y_min + 1
     if x_max == x_min:
         x_max = x_min + 1
+
+    # 动态计算多行图例高度，避免长中文标签或 3~5 份报告溢出视口
+    legend_rows: list[list[dict]] = [[]]
+    cur_x = left
+    for s in series:
+        item_w = 14 + 6 + len(str(s["label"])) * 10 + 16
+        if legend_rows[-1] and cur_x + item_w > width - right:
+            legend_rows.append([])
+            cur_x = left
+        legend_rows[-1].append(s)
+        cur_x += item_w
+    extra_legend_h = max(0, len(legend_rows) - 1) * 18
+    total_height = height + extra_legend_h
 
     def sx(x: float) -> float:
         return left + (x - x_min) / (x_max - x_min) * plot_w
@@ -41,7 +55,7 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
     def sy(y: float) -> float:
         return top + (1 - (y - y_min) / (y_max - y_min)) * plot_h
 
-    parts = [f'<svg viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg" '
+    parts = [f'<svg viewBox="0 0 {width} {total_height}" xmlns="http://www.w3.org/2000/svg" '
              f'font-family="-apple-system,Segoe UI,sans-serif" font-size="11">']
     parts.append(f'<text x="{width / 2}" y="12" text-anchor="middle" font-weight="600">{_esc(title)}</text>')
     for tick in range(5):
@@ -55,19 +69,22 @@ def _svg_lines_chart(series: list[dict], *, title: str, unit: str,
         parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top+plot_h}" stroke="#f0f3f8"/>')
         parts.append(f'<text x="{x:.1f}" y="{top + plot_h + 16}" text-anchor="middle" fill="#86868b">{value:.0f}</text>')
     for s in series:
+        dash = s.get("dash") or ""
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
         if len(s["points"]) > 1:
             path = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in s["points"])
-            parts.append(f'<polyline points="{path}" fill="none" stroke="{s["color"]}" stroke-width="2.2"/>')
+            parts.append(f'<polyline points="{path}" fill="none" stroke="{s["color"]}" stroke-width="2.2"{dash_attr}/>')
         for x, y in s["points"]:
             parts.append(f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="4" fill="#fff" '
                          f'stroke="{s["color"]}" stroke-width="2"/>')
     parts.append(f'<text x="{left + plot_w / 2}" y="{top + plot_h + 32}" text-anchor="middle" fill="#94a3b8">并发</text>')
-    legend_x = left
-    legend_y = height - 8
-    for s in series:
-        parts.append(f'<rect x="{legend_x}" y="{legend_y - 9}" width="10" height="10" rx="2" fill="{s["color"]}"/>')
-        parts.append(f'<text x="{legend_x + 14}" y="{legend_y}" fill="#1d1d1f">{_esc(s["label"])}</text>')
-        legend_x += 14 + 6 + len(str(s["label"])) * 10 + 14
+    for row_idx, row_items in enumerate(legend_rows):
+        legend_x = left
+        legend_y = height - 8 + row_idx * 18
+        for s in row_items:
+            parts.append(f'<rect x="{legend_x}" y="{legend_y - 9}" width="10" height="10" rx="2" fill="{s["color"]}"/>')
+            parts.append(f'<text x="{legend_x + 14}" y="{legend_y}" fill="#1d1d1f">{_esc(s["label"])}</text>')
+            legend_x += 14 + 6 + len(str(s["label"])) * 10 + 16
     parts.append(f'<text x="13" y="{top + plot_h / 2}" fill="#94a3b8" '
                  f'transform="rotate(-90 13 {top + plot_h / 2})">{_esc(unit)}</text>')
     parts.append("</svg>")
@@ -125,6 +142,16 @@ def build_compare_html(entries: list[dict]) -> str:
             parts.append(f"HBM {float(cm['hbm_hit_rate']) * 100:.1f}%")
         if cm.get("external_available") and cm.get("external_hit_rate") is not None:
             parts.append(f"外部 {float(cm['external_hit_rate']) * 100:.1f}%")
+        ucm_tot = ((cm.get("ucm_layers") or {}).get("layers") or {}).get("total_rate")
+        if ucm_tot is not None:
+            parts.append(f"UCM 总命中 {float(ucm_tot) * 100:.1f}%")
+        for _sk, sd in (cm.get("store_metrics") or {}).items():
+            if isinstance(sd, dict) and sd.get("total_rate") is not None:
+                parts.append(f"{sd.get('label', _sk)} {float(sd['total_rate']) * 100:.1f}%")
+        for item in (cm.get("custom_metrics") or [])[:3]:
+            if isinstance(item, dict) and item.get("value") is not None:
+                u = item.get("unit") or ""
+                parts.append(f"{item.get('label', item.get('name'))} {item['value']:g}{u}")
         return _esc(" / ".join(parts)) if parts else '<span class="muted">—</span>'
 
     # ---------- perf ----------
@@ -316,11 +343,13 @@ def build_compare_html(entries: list[dict]) -> str:
                     (float(p.get("concurrency", 0)), float(p.get(field, 0) or 0) / scale)
                 )
             multi = len(grouped) > 1
-            for (_g_idx, g_label), pts in grouped.items():
+            dashes = ["", "6 3", "2 3", "8 3 2 3"]
+            for seq, ((_g_idx, g_label), pts) in enumerate(grouped.items()):
                 pts.sort()
                 if pts:
                     lbl = f"{entry['label']} ({g_label})" if multi and g_label else entry["label"]
-                    out.append({"label": lbl, "color": entry["color"], "points": pts})
+                    dash = dashes[seq % len(dashes)] if multi else ""
+                    out.append({"label": lbl, "color": entry["color"], "points": pts, "dash": dash})
         return out
 
     charts = (

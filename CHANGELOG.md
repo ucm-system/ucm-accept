@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.6.6 — 2026-12-31
+
+### Added
+
+- **左右等高分栏工作台与可视化 5 步引导（Web GUI）**：
+  - 左侧全量平铺操作与设置（移除隐藏的 `⚙` 齿轮抽屉与重复报告署名表单），右侧默认加宽且与左侧严格等高展示实时状态/进度与执行日志；运行态自动隐藏静态结论卡减少重复信息，底部全宽展示验收报告与结果对比；
+  - 顶部新增 5 步实时引导步骤条与下一步高亮 CTA；新增 **「全量验收」** 预设（与「快速冒烟」「标准验收」并排，实时展示预计总耗时与内存提醒）；
+  - 报告工具栏新增 **「编辑交付信息」**（`POST /api/runs/{run_id}/meta`）支持验收后补填客户/硬件/UCM 版本并即时重渲染报告；「导出 PDF」离线自动回退浏览器打印 PDF；报告页尾新增「09 现场交付确认」客户/交付方签字栏。
+- **多源 / 分层 / 存储层 Metrics 采集与报告可视化（参考 Argus `aisbench-prefix` v0.4.3）**：
+  - 同端口自动识别 **`ucm:*` 分层命中率**（Connector HBM / UCM / 未命中，以及 Cache / Posix / YuanRong DRAM & SSD 拆分）；
+  - 在 `metrics_endpoints` 中填入 **MemCache MetaService / Mooncake master** 端点时自动采集 Get Key 级存储层命中率（MemCache 自动优先聚合序列防 per-rank 双倍计数）；
+  - `config.yaml` 支持可选 `endpoint.custom_metrics`（`counter` / `gauge` / `ratio`）与 Bearer Token 透传；报告自动渲染 UCM 分层堆叠占比条、存储层表、多节点逐端点明细，多结果对比页同步汇总。
+- **日志体验升级**：
+  - 前端日志展示上限由 `1,000` 行提升至 **`8,000` 行**（后端内存环形缓冲 `20,000` 行，下载直读完整 `run.log`）；
+  - 新增显式「自动跟随最新」开关与「↓ 回到最新日志」悬浮按钮、按测试项/日志级别/关键词实时筛选、全屏模式右上角醒目 `✕ 退出全屏 (ESC)` 按钮与遮罩点击退出、非 HTTPS 内网剪贴板复制回退；移除多余的日志折叠按钮。
+- **现场自检补盲与 SOP 手册**：
+  - `--doctor` 新增磁盘剩余空间预检、可用内存预检、模型 `max_model_len` 与压测输入长度匹配校验、系统代理状态检查；资产包解压前新增 2 倍磁盘空间预检；
+  - 新增一线交付手册 `docs/field-sop.md`（出差前物料清单、现场节奏、故障排查决策树与指标解读）。
+- **GitHub Pages 站点体验升级与离线指南导出**：
+  - 站点新增版本号与资产包版本徽标、顶部关键词搜索、每段命令一键复制按钮、截图点击放大（Lightbox）、跨 Tab 深链接、移动端宽表滚动与打印样式；
+  - 自动构建 base64 内嵌图片的 **`ucm-accept-guide-offline.html` 离线单文件指南**供无外网机房下载。
+
+### Fixed
+
+- **性能 0% 成功率解析失真**：严格区分 `Success Requests` 缺失与真实 `0`，不再把全量失败（0% 成功率）静默改写为 100% 成功；`PerfPoint.success_rate` 在 `requests == 0` 时返回 `0.0`。
+- **`tokenizer.py` 软链写回只读/校验资产包**：`_patch_null_template` 写前先断开软链再写本地副本，避免破坏资产包 SHA256 或在 Docker `:ro` 下静默失效。
+- **补跑合并沿用项产物缺失**：`--rerun-from` / GUI「补跑失败项」合并时同步硬链/复制沿用项的 `evalscope/<key>` 与 `items/<key>.json`，修复报告断链与归档 ZIP 缺失原始数据；`'canceled'` 状态纳入补跑范围，停止任务增加二次确认。
+- **AgentX traces 离线识别与导入后即时刷新**：`find_sdk_snapshot` / `find_agentx_traces` 兼容平铺目录、嵌套目录、`hub/datasets/` 与 `evalscope-cache/agentx/` 多种离线布局；资产包导入完成后即时刷新 AgentX 下拉框标签。
+- **GUI 日志重复追加、API Key 静默清空与安全加固**：修复 `/api/log` 空闲轮询 `offset == len(lines)` 全量重复返回 Bug；暴露 `has_api_key` 防止探测/执行清空预置密钥；统一 `_safe_run_dir` 防路径穿越，`/api/report/bundle` 改为临时文件流式返回防 OOM，修复 `innerHTML` XSS；修复「快速冒烟」预设未关闭 SLA 与未改 Agent 时长的问题。
+- **引擎稳定性与报告排版**：子进程主进程退出后 3 秒宽限防孙进程占管道挂死、尾部环形日志防丢摘要、修正多轮外层超时与精度单请求超时语义、`write_text_atomic` 唯一临时名防 Windows 并发冲突；修复 PDF 跨页空白、打印自动展开复现命令、对比图纵轴从 0 起步与图例换行；`AcceptanceReport.from_dict` 补读 `version`。
+- **Pages 与文档纠偏**：引入 `{{ASSETS_VERSION}}`（读取 `packaging/assets-manifest.json`）修复 v1.6.5+ 指南资产包下载 404；临时 `guide-pack/` 与 mock 输出移出 `site/` 不再上线；统一 `:ro` 挂载说明与中断恢复文档，修复 `<org>/<repo>` 占位符与 `docs/offline-build.md` 断裂代码块。
+
 ## 1.6.5 — 2026-12-30
 
 ### Added

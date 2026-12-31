@@ -79,15 +79,22 @@ def _flatten_keys(data: dict[str, Any], prefix: str = "") -> Iterable[str]:
 class Config:
     """外部 YAML 配置的只读视图（支持显式运行时覆盖）。"""
 
-    def __init__(self, data: dict[str, Any], *, source: Path | None = None):
+    def __init__(self, data: dict[str, Any], *, source: Path | None = None, validate: bool = True):
         self._data = data
         self.source = source
         self.base_dir = source.parent if source else PACKAGE_DIR
-        self.validate()
+        if validate:
+            self.validate()
 
     # ------------------------------------------------------------------ load
     @classmethod
-    def load(cls, path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
+    def load(
+        cls,
+        path: str | Path | None = None,
+        overrides: dict[str, Any] | None = None,
+        *,
+        validate: bool = True,
+    ) -> Config:
         source = Path(path).expanduser().resolve() if path else None
         if source is None:
             # 安装态（deb/rpm，冻结运行）的站点配置：nfpm 装到 /etc/ucm-accept/config.yaml；
@@ -134,7 +141,7 @@ class Config:
         if overrides:
             data = deep_merge(data, overrides)
         data = _walk_expand(data)
-        return cls(data, source=source)
+        return cls(data, source=source, validate=validate)
 
     # --------------------------------------------------------------- access
     def get(self, dotted: str, default: Any = _MISSING) -> Any:
@@ -533,8 +540,13 @@ class Config:
         return data
 
 
-def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
-    return Config.load(path, overrides)
+def load_config(
+    path: str | Path | None = None,
+    overrides: dict[str, Any] | None = None,
+    *,
+    validate: bool = True,
+) -> Config:
+    return Config.load(path, overrides, validate=validate)
 
 
 REGISTRY_FILENAME = "datasets/registry.yaml"

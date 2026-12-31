@@ -296,10 +296,11 @@ def _extract_metrics_from_dict(data: dict[str, Any]) -> PerfPoint | None:
                     return number
         return None
 
+    raw_success = first("success requests")
     point = PerfPoint(
         concurrency=concurrency,
         requests=coerce_int(first("total requests") or 0) or 0,
-        success_requests=coerce_int(first("success requests") or 0) or 0,
+        success_requests=coerce_int(raw_success) if raw_success is not None else 0,
         throughput_tok_s=first("output throughput") or first("throughput tok") or 0.0,
         rps=first("req throughput") or first("request throughput") or 0.0,
         ttft_avg_ms=first("avg ttft") or first("ttft avg") or 0.0,
@@ -314,7 +315,7 @@ def _extract_metrics_from_dict(data: dict[str, Any]) -> PerfPoint | None:
         input_tokens=first("input tokens") or 0.0,
         output_tokens=first("output tokens") or 0.0,
     )
-    if not point.success_requests:
+    if raw_success is None and point.requests:
         point.success_requests = point.requests
     return point if point.ttft_p90_ms or point.tpot_p90_ms else None
 
@@ -362,10 +363,19 @@ def _point_from_summary(
     if not concurrency:
         return None
     row = percentile_row or {}
+    has_success = any(
+        key in summary and summary.get(key) is not None
+        for key in ("Success Requests", "succeed_requests")
+    )
+    raw_success_val = (
+        summary.get("Success Requests")
+        if "Success Requests" in summary and summary.get("Success Requests") is not None
+        else summary.get("succeed_requests")
+    )
     point = PerfPoint(
         concurrency=concurrency,
         requests=coerce_int(summary.get("Total Requests") or summary.get("total_requests")) or 0,
-        success_requests=coerce_int(summary.get("Success Requests") or summary.get("succeed_requests")) or 0,
+        success_requests=coerce_int(raw_success_val) if has_success else 0,
         throughput_tok_s=coerce_float(summary.get("Output Throughput (tok/s)")) or 0.0,
         rps=coerce_float(summary.get("Req Throughput (req/s)")) or 0.0,
         ttft_avg_ms=coerce_float(summary.get("Avg TTFT (ms)") or summary.get("TTFT (ms)")) or 0.0,
@@ -380,7 +390,7 @@ def _point_from_summary(
         input_tokens=coerce_float(summary.get("Avg Input Tokens")) or 0.0,
         output_tokens=coerce_float(summary.get("Avg Output Tokens")) or 0.0,
     )
-    if not point.success_requests and point.requests:
+    if not has_success and point.requests:
         point.success_requests = point.requests
     if not point.ttft_p90_ms:
         point.ttft_p90_ms = point.ttft_avg_ms

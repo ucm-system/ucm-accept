@@ -164,12 +164,14 @@ class Orchestrator:
         return bool(self.config.get("endpoint.metrics_enabled", True))
 
     def _capture_cache_snapshot(self) -> dict[str, Any] | None:
-        """测试前/后抓取一次推理服务 `/metrics` 快照（mock 模式返回 None，由结束时生成模拟值）。"""
+        """测试前/后抓取一次推理服务及存储侧 `/metrics` 快照（mock 模式返回 None，由结束时生成模拟值）。"""
         if not self._cache_metrics_enabled() or getattr(self.engine, "mode", "live") == "mock":
             return None
+        custom_metrics = self.config.get("endpoint.custom_metrics", []) or []
         endpoints = derive_metrics_endpoints(
             str(self.config.get("endpoint.base_url", "") or ""),
             self.config.get("endpoint.metrics_endpoints", []) or None,
+            custom_metrics=custom_metrics,
         )
         if not endpoints:
             return None
@@ -178,6 +180,8 @@ class Orchestrator:
             timeout_s=min(8.0, float(self.config.get("endpoint.connect_timeout_s", 8) or 8)),
             no_proxy=bool(self.config.get("endpoint.no_proxy", True)),
             verify_ssl=bool(self.config.get("endpoint.verify_ssl", False)),
+            api_key=str(self.config.get("endpoint.api_key", "") or ""),
+            custom_metrics=custom_metrics,
         )
 
     def _finish_cache_metrics(
@@ -193,7 +197,8 @@ class Orchestrator:
         if getattr(self.engine, "mode", "live") == "mock":
             return mock_cache_metrics(seed_key, hbm_rate=mock_hbm, ext_rate=mock_ext)
         after = self._capture_cache_snapshot()
-        return diff_snapshots(before, after)
+        custom_metrics = self.config.get("endpoint.custom_metrics", []) or []
+        return diff_snapshots(before, after, custom_metrics=custom_metrics)
 
     @staticmethod
     def _format_cache_brief(metrics: dict[str, Any] | None) -> str:
@@ -1704,11 +1709,11 @@ class Orchestrator:
         if pref == "1m":
             pref = "full"
         want = pref if pref in {"256k", "full"} else ("full" if target > 262144 else "256k")
-        snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[want])
+        snapshot = assets_hub.find_agentx_traces(hub, want)
         if snapshot:
             return snapshot, want
         fallback_variant = "full" if want == "256k" else "256k"
-        snapshot = assets_hub.find_sdk_snapshot(hub, self._AGENT_TRACE_REPOS[fallback_variant])
+        snapshot = assets_hub.find_agentx_traces(hub, fallback_variant)
         if snapshot:
             self._emit(
                 f"资源包未随附 {want} AgentX traces，改用 {fallback_variant} 变体"
