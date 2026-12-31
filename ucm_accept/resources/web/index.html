@@ -52,6 +52,8 @@ label.field{display:block;font-size:12px;color:var(--muted-2);font-weight:500;ma
 input[type=text],input[type=number],input[type=password],select{
   width:100%;border:1px solid var(--line-2);border-radius:12px;background:var(--card);color:var(--ink);
   padding:9px 12px;font-size:13.5px;outline:none;transition:box-shadow .18s var(--ease),border-color .18s var(--ease)}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 input:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.22)}
 input::placeholder{color:#aeaeb2}
 .row{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
@@ -160,10 +162,19 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 .config-panel label.field{margin-bottom:6px;line-height:1.35}
 .config-panel input[type=text],.config-panel input[type=number],.config-panel input[type=password],.config-panel select{padding:8px 11px;font-size:13px}
 .table-wrap{width:100%;overflow-x:auto;margin-bottom:12px;border-radius:12px}
-.groups-table{width:100%;min-width:600px;border-collapse:separate;border-spacing:0;font-size:12.5px;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:0;background:var(--card)}
-.groups-table th{background:var(--bg);color:var(--muted-2);font-weight:600;padding:8px 10px;text-align:left;white-space:nowrap}
-.groups-table td{padding:7px 8px;border-top:1px solid var(--line)}
-.groups-table input{border-radius:9px;padding:7px 9px;font-size:12.5px}
+.groups-table{width:100%;min-width:580px;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:12.5px;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:0;background:var(--card)}
+.groups-table th{background:var(--bg);color:var(--muted-2);font-weight:600;padding:8px 8px;text-align:left;white-space:nowrap}
+.groups-table td{padding:7px 6px;border-top:1px solid var(--line)}
+.config-panel .groups-table input{border-radius:9px;padding:7px 8px;font-size:13px;font-variant-numeric:tabular-nums;min-width:0}
+.groups-table col.c-parallel{width:22%;min-width:110px}
+.groups-table col.c-number{width:14%;min-width:78px}
+.groups-table col.c-input{width:17%;min-width:94px}
+.groups-table col.c-output{width:15%;min-width:82px}
+.groups-table col.c-ratio{width:12%;min-width:70px}
+.groups-table col.c-count{width:12%;min-width:72px}
+.groups-table col.c-op{width:8%;min-width:48px}
+.config-panel .groups-table input[type=number]{text-align:center}
+.groups-table .danger{padding:6px 6px;font-size:12px}
 .ds-check{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:8px 0 14px}
 .ds-check .ds-item{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;cursor:pointer;transition:border-color .18s var(--ease)}
 .ds-check .ds-item:hover{border-color:var(--blue)}
@@ -839,9 +850,11 @@ function onItemToggle() {
 
 function panelHtml(key, groups, mt, sla, acc, agent) {
   if (key === 'perf') return `
-    <div class="hint">每组独立执行一次 EvalScope perf 并聚合；前缀长度 = 输入长度 × 命中率（取整）。</div>
-    <div class="table-wrap"><table class="groups-table"><thead><tr>
-      <th>并发（逗号分隔）</th><th>请求数</th><th>输入（tokens）</th><th>输出（tokens）</th><th>命中率 %</th><th>前缀种数</th><th></th>
+    <div class="hint">每组独立执行一次 EvalScope perf 并聚合；并发支持逗号分隔（如 8,16,32）；前缀长度 = 输入长度 × 命中率（取整）。</div>
+    <div class="table-wrap"><table class="groups-table"><colgroup>
+      <col class="c-parallel"><col class="c-number"><col class="c-input"><col class="c-output"><col class="c-ratio"><col class="c-count"><col class="c-op">
+    </colgroup><thead><tr>
+      <th>并发</th><th>请求数</th><th>输入 (tok)</th><th>输出 (tok)</th><th>命中率 %</th><th>前缀种数</th><th></th>
     </tr></thead><tbody id="perf-groups">${groups.map(g => perfGroupRow(g)).join('')}</tbody></table></div>
     <button class="link" onclick="addGroup()">+ 添加一组</button>
     <div class="row" style="margin-top:8px">
