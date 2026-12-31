@@ -201,24 +201,72 @@ def _verify_tar_member(member: tarfile.TarInfo, dest: Path) -> None:
             raise tarfile.TarError(f"压缩包内链接越界：{member.name} -> {member.linkname}")
 
 
+class _ProgressReader:
+    """包装二进制文件对象以统计单遍流式解压已读取的压缩字节数（零额外扫描）。"""
+
+    def __init__(self, raw: Any, total: int) -> None:
+        self._raw = raw
+        self.total = max(1, int(total))
+        self.read_bytes = 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._raw.read(size)
+        if chunk:
+            self.read_bytes += len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        self._raw.close()
+
+
 def safe_extract(tar_path: Path, dest: Path, progress: ProgressFn = _noop_progress) -> Path:
     """解压压缩包（tar.xz / tar.gz / tgz）到 dest（拒绝压缩包内路径越界），返回解压根目录。
 
     用流式模式 ``r|*`` 单遍解压：xz 二次扫描（getmembers + extract）会把 7GB 资源包
-    的解压时间翻倍，流式解压只需一遍；同时自动识别 xz / gzip / bz2。
+    的解压时间翻倍，流式解压只需一遍；同时通过 ``_ProgressReader`` 实时统计压缩流
+    读取字节数，准确汇报 0–100% 解压进度。
     """
+    import time as _time
+
     dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    progress("extract", f"开始解压到 {dest}")
+    total_bytes = max(1, tar_path.stat().st_size)
+    progress("extract", f"开始解压到 {dest}（压缩包 {human_size(total_bytes)}）")
     count = 0
-    with tarfile.open(tar_path, "r|*") as tar:
-        for member in tar:
-            _verify_tar_member(member, dest)
-            tar.extract(member, dest)
-            count += 1
-            if count % _EXTRACT_REPORT_STEP == 0:
-                progress("extract", f"解压进度：已解压 {count} 个文件…")
-    progress("extract", f"解压进度 100%（共 {count} 个文件）")
+    extracted_bytes = 0
+    last_emit = 0.0
+    last_pct = -1
+
+    def _report(force: bool = False) -> None:
+        nonlocal last_emit, last_pct
+        pct = min(99, int(reader.read_bytes * 100 // total_bytes))
+        now = _time.monotonic()
+        if not force and pct == last_pct and now - last_emit < 1.0:
+            return
+        last_emit = now
+        last_pct = pct
+        progress(
+            "extract",
+            f"解压进度 {pct}% · 已读取 {human_size(reader.read_bytes)} / {human_size(total_bytes)}"
+            f" · 已解压 {count} 个文件（{human_size(extracted_bytes)}）",
+        )
+
+    with open(tar_path, "rb") as raw_fh:
+        reader = _ProgressReader(raw_fh, total_bytes)
+        with tarfile.open(fileobj=reader, mode="r|*") as tar:
+            for member in tar:
+                _verify_tar_member(member, dest)
+                tar.extract(member, dest)
+                count += 1
+                extracted_bytes += int(getattr(member, "size", 0) or 0)
+                if count % _EXTRACT_REPORT_STEP == 0:
+                    _report(force=True)
+                else:
+                    _report(force=False)
+    progress(
+        "extract",
+        f"解压进度 100% · 共 {count} 个文件（{human_size(extracted_bytes)}）",
+    )
     return dest
 
 

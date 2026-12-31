@@ -165,6 +165,8 @@ def test_state_exposes_report_meta_and_agent_variants(tmp_path):
     assert data["report_meta"]["operator"] == "Alice"
     assert data["report_meta"]["title"]
     assert data["accuracy"]["eval_batch_size"] == 16
+    assert "assets" in data
+    assert {"configured", "path", "tokenizers_count"} <= set(data["assets"])
     assert "available_variants" in data["agent"]
     assert set(data["agent"]["available_variants"]) == {"256k", "full"}
     # perf.groups 的 prefix_ratio 必须转成 0-100 百分比给前端展示

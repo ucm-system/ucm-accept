@@ -551,6 +551,13 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 "builtin": builtin_match,
                 "custom": "" if builtin_match else tok_path,
             },
+            "assets": {
+                "configured": hub is not None,
+                "path": str(hub) if hub is not None else "",
+                "tokenizers_count": len(builtin),
+                "has_evalscope_cache": bool(hub and (hub / "evalscope-cache").is_dir()),
+                "has_modelscope_cache": bool(hub and (hub / "modelscope-cache").is_dir()),
+            },
             "items_default": [key for key in ITEM_KEYS if key in (config.run_items() or [])],
             "perf": {
                 "groups": groups,
@@ -774,14 +781,23 @@ def create_app(service: AcceptanceService) -> FastAPI:
                 raise HTTPException(status_code=409, detail="已有资源包导入任务正在进行，请等待完成")
             job.update(
                 running=True, stage="prepare", message="准备导入…",
-                started_at=time.time(), result=None, error=None,
+                percent=0, started_at=time.time(), result=None, error=None,
             )
 
         from .assetpack import import_asset_pack
 
         def progress(stage: str, message: str) -> None:
+            import re as _re
+
             job["stage"] = stage
             job["message"] = message
+            m = _re.search(r"(\d{1,3})%", str(message or ""))
+            if m:
+                job["percent"] = max(0, min(100, int(m.group(1))))
+            elif stage == "verify":
+                job["percent"] = 99
+            elif stage == "done":
+                job["percent"] = 100
 
         def runner() -> None:
             try:

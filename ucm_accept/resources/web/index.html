@@ -109,10 +109,13 @@ button.danger{background:none;color:var(--red);font-size:12.5px;padding:6px 10px
 .ds-desc{font-size:11.5px;color:var(--muted);margin-top:2px}
 .hint{font-size:12px;color:var(--muted);line-height:1.6;margin:4px 0 10px}
 /* ---------- log / verdict / report ---------- */
-.log-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:8px}
-.log{width:100%;height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-family:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;font-size:11.5px;line-height:1.5;white-space:pre;transition:height .5s var(--ease),background .5s var(--ease),color .5s var(--ease);background:var(--log-bg,#0d1117);color:var(--log-fg,#e6edf3)}
-.log div{white-space:pre}
+.log-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.log{width:100%;height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-family:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;transition:height .35s var(--ease),background .5s var(--ease),color .5s var(--ease);background:var(--log-bg,#0d1117);color:var(--log-fg,#e6edf3)}
+.log div{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.log.nowrap,.log.nowrap div{white-space:pre;overflow-wrap:normal;word-break:normal}
 .log.collapsed{height:36px;overflow:hidden}
+.log-card.expanded{position:fixed;inset:16px;z-index:160;margin:0;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.log-card.expanded .log{flex:1;height:auto;min-height:0}
 .gear{position:absolute;top:18px;right:22px;width:34px;height:34px;border-radius:50%;background:var(--bg);
   color:var(--muted-2);font-size:16px;border:1px solid var(--line)}
 .gear:hover{color:var(--ink);transform:rotate(45deg)}
@@ -181,6 +184,16 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
     <div class="chips" id="hero-chips"></div>
   </div>
 
+  <!-- 离线资产包未导入强提示 -->
+  <div id="assets-banner" style="display:none;margin-top:14px;padding:12px 18px;border-radius:16px;
+       background:#fff6e0;border:1px solid #ffd9a0;color:#7a4b00;font-size:13px;line-height:1.55;
+       align-items:center;gap:14px;flex-wrap:wrap">
+    <div style="flex:1;min-width:240px">
+      <strong>未检测到离线资产包</strong>：内置 Tokenizer 下拉、精度数据集（GPQA / GSM8K / LongBench-v2 / General-FC）、多轮预构建场景与 AgentX traces 均依赖资产包。内网环境未导入直接运行会失败。
+    </div>
+    <button type="button" class="tiny" style="background:#f59e0b;color:#fff" onclick="openAssetImport()">去导入资源包</button>
+  </div>
+
   <!-- 端点 -->
   <div class="card" style="position:relative">
     <button class="gear" onclick="toggleGear()" title="报告、环境与资产包设置">⚙</button>
@@ -229,6 +242,15 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
           <div style="flex:0;display:flex;align-items:flex-end;padding-bottom:6px">
             <button class="ghost" id="assets-import-btn" onclick="importAssets()">导入并校验</button></div>
         </div>
+        <div id="assets-progress-wrap" style="display:none;margin-top:10px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted-2);margin-bottom:4px">
+            <span id="assets-progress-stage">准备中…</span>
+            <span id="assets-progress-pct" style="font-variant-numeric:tabular-nums;font-weight:600;color:var(--blue)">0%</span>
+          </div>
+          <div class="progress-track" style="margin-top:0;height:8px">
+            <div class="progress-fill" id="assets-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
         <div id="assets-result" style="font-size:12.5px;margin-top:6px;white-space:pre-wrap"></div>
         <div style="font-size:12px;color:var(--muted);margin-top:4px">提示：Windows 请在资源管理器按住 Shift+右键点击「复制文件地址」直接粘贴（支持带双引号路径）；浏览器不支持直接拖放获取本地路径；Docker 部署请填容器内挂载路径。重复导入同一包会跳过解压秒级复用。</div>
       </div>
@@ -252,6 +274,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
       <div id="tok-custom-wrap"><label class="field">Tokenizer 路径 / 模型 ID<span class="req">*</span>（性能/多轮/SLA/Agent 必填）</label>
         <input type="text" id="tok_custom" placeholder="资产包路径 / tokenizers/&lt;模型名&gt;（或模型 ID）"></div>
     </div>
+    <div id="tok-builtin-hint" style="display:none;margin-top:6px;font-size:12px;color:#9a6a00"></div>
     <div id="probe_result" style="margin-top:10px;font-size:12.5px;color:var(--muted)">尚未检测。点击“检测连通”验证地址、模型与上下文窗口。</div>
   </div>
 
@@ -316,10 +339,12 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
     <div id="compare-error" style="font-size:12.5px;color:#c21b17;margin-top:8px"></div>
   </div>
 
-  <div class="card" style="margin-top:18px">
+  <div class="card log-card" id="log-card" style="margin-top:18px">
     <div class="log-toolbar">
       <label class="field" style="margin:0">执行日志</label>
       <button class="link" id="log-toggle" onclick="toggleLog()">折叠</button>
+      <button class="link" id="log-expand-toggle" onclick="toggleLogExpand()">放大</button>
+      <button class="link" id="log-wrap-toggle" onclick="toggleLogWrap()">自动换行：开</button>
       <button class="link" onclick="copyLog()">复制</button>
       <button class="link" onclick="window.open('/api/log/download')">下载全量日志</button>
       <span style="flex:1"></span>
@@ -430,6 +455,7 @@ async function initState() {
     (tok.builtin_choices || []).map(n => `<option ${n === tok.builtin ? 'selected' : ''}>${n}</option>`).join('');
   document.getElementById('tok_custom').value = tok.custom || '';
   tokToggle();
+  renderAssetsBanner();
   renderItems();
   selectedRunId = (STATE.report && STATE.report.run_id) || '';
   await loadRuns();
@@ -449,18 +475,60 @@ async function initState() {
   if (STATE.running) pollLog();
 }
 
+function renderAssetsBanner() {
+  const banner = document.getElementById('assets-banner');
+  const chipsEl = document.getElementById('hero-chips');
+  const assets = (STATE && STATE.assets) || {};
+  const configured = !!assets.configured;
+  if (banner) banner.style.display = configured ? 'none' : 'flex';
+  if (chipsEl && STATE) {
+    const assetChip = configured
+      ? `<span class="chip" style="background:#e8f9ee;border-color:#b7ebc6;color:#1d7a3d">资产包已就绪 · ${assets.tokenizers_count || 0} 个 tokenizer</span>`
+      : `<span class="chip" style="background:#fff6e0;border-color:#ffd9a0;color:#8a5300;cursor:pointer" onclick="openAssetImport()">未导入资产包 · 点击导入</span>`;
+    chipsEl.innerHTML = (STATE.mode !== 'live'
+      ? '<span class="chip mock">模拟模式 · 结果不作为现网验收依据</span>'
+      : '<span class="chip">实机模式 · EvalScope</span>') +
+      `<span class="chip">v${escapeHtml(STATE.version)}</span>` + assetChip;
+  }
+}
+
+function openAssetImport() {
+  const p = document.getElementById('gear-panel');
+  if (p && p.style.display === 'none') toggleGear();
+  const input = document.getElementById('assets-path');
+  if (input) {
+    input.scrollIntoView({behavior: 'smooth', block: 'center'});
+    setTimeout(() => input.focus(), 250);
+  }
+}
+
 function tokToggle() {
   const cb = document.getElementById('tok_use_builtin');
-  if (!STATE.tokenizer || STATE.tokenizer.builtin_choices === undefined) {
+  const hint = document.getElementById('tok-builtin-hint');
+  if (!STATE || !STATE.tokenizer || STATE.tokenizer.builtin_choices === undefined) {
     fetch('/api/state').then(r => r.json()).then(s => {
+      STATE = STATE || s;
       STATE.tokenizer = s.tokenizer;
       document.getElementById('tok_builtin').innerHTML =
-        (s.tokenizer.builtin_choices || []).map(n => `<option>${n}</option>`).join('');
+        (s.tokenizer.builtin_choices || []).map(n => `<option ${n === s.tokenizer.builtin ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
       tokToggle();
     }).catch(() => {});
     return;
   }
-  const on = cb.checked && STATE.tokenizer.has_builtin;
+  const hasBuiltin = !!STATE.tokenizer.has_builtin;
+  if (cb.checked && !hasBuiltin) {
+    cb.checked = false;
+    toast('未检测到离线资产包中的内置 tokenizer，请先在右上角 ⚙ 导入资源包');
+  }
+  if (hint) {
+    if (!hasBuiltin) {
+      hint.textContent = '提示：当前未检测到离线资产包中的内置 tokenizer，请先在右上角 ⚙ 导入资源包，或直接填写自定义路径 / 模型 ID。';
+      hint.style.display = '';
+    } else {
+      hint.style.display = 'none';
+    }
+  }
+  const on = cb.checked && hasBuiltin;
   document.getElementById('tok-builtin-wrap').style.display = on ? '' : 'none';
   document.getElementById('tok-custom-wrap').style.display = on ? 'none' : '';
 }
@@ -800,13 +868,27 @@ async function pollImportStatus() {
   const errEl = document.getElementById('assets-result');
   try {
     const d = await (await fetch('/api/assets/import/status')).json();
+    const pWrap = document.getElementById('assets-progress-wrap');
+    const pFill = document.getElementById('assets-progress-fill');
+    const pPct = document.getElementById('assets-progress-pct');
+    const pStage = document.getElementById('assets-progress-stage');
     if (d.running) {
       const stage = STAGE_CN[d.stage] || d.stage || '';
+      const pct = Math.max(0, Math.min(100, Number(d.percent) || 0));
       const elapsed = d.elapsed_s != null ? '，已用时 ' + fmtElapsed(d.elapsed_s) : '';
+      if (pWrap) pWrap.style.display = '';
+      if (pStage) pStage.textContent = stage + (elapsed ? elapsed : '');
+      if (pPct) pPct.textContent = pct + '%';
+      if (pFill) {
+        pFill.style.width = Math.max(2, pct) + '%';
+        pFill.classList.toggle('indeterminate', pct === 0 || d.stage === 'verify');
+      }
       errEl.style.color = 'var(--muted)';
       errEl.textContent = '[' + stage + '] ' + (d.message || '') + elapsed + '（可离开此页，导入在后台继续）';
       return;
     }
+    if (pWrap) pWrap.style.display = 'none';
+    if (pFill) pFill.classList.remove('indeterminate');
     if (importTimer) { clearInterval(importTimer); importTimer = null; }
     setImportBusy(false);
     if (d.error) {
@@ -823,8 +905,10 @@ async function pollImportStatus() {
     }
     renderPackSummary(errEl, r.summary, r.reused, r.manifest_total, r.path);
     await refreshAssets();
-    const s = await (await fetch('/api/state')).json();  // 刷新内置 tokenizer 下拉
+    const s = await (await fetch('/api/state')).json();  // 刷新内置 tokenizer 下拉与资产包提示
     STATE.tokenizer = s.tokenizer;
+    STATE.assets = s.assets;
+    renderAssetsBanner();
     document.getElementById('tok_use_builtin').checked = s.tokenizer.has_builtin && s.tokenizer.use_builtin;
     document.getElementById('tok_custom').value = s.tokenizer.custom || '';
     document.getElementById('tok_builtin').innerHTML =
@@ -861,9 +945,53 @@ function toggleGear() {
 }
 function toggleLog() {
   const el = document.getElementById('log');
+  const card = document.getElementById('log-card');
+  if (card && card.classList.contains('expanded')) toggleLogExpand(false);
   const collapsed = el.classList.toggle('collapsed');
   document.getElementById('log-toggle').textContent = collapsed ? '展开' : '折叠';
 }
+
+function toggleLogExpand(force) {
+  const card = document.getElementById('log-card');
+  const el = document.getElementById('log');
+  const btn = document.getElementById('log-expand-toggle');
+  if (!card) return;
+  const expand = typeof force === 'boolean' ? force : !card.classList.contains('expanded');
+  card.classList.toggle('expanded', expand);
+  if (expand && el && el.classList.contains('collapsed')) {
+    el.classList.remove('collapsed');
+    document.getElementById('log-toggle').textContent = '折叠';
+  }
+  if (btn) btn.textContent = expand ? '还原' : '放大';
+  document.body.style.overflow = expand ? 'hidden' : '';
+}
+
+function applyLogWrap(wrap) {
+  const el = document.getElementById('log');
+  const btn = document.getElementById('log-wrap-toggle');
+  if (el) el.classList.toggle('nowrap', !wrap);
+  if (btn) btn.textContent = wrap ? '自动换行：开' : '自动换行：关';
+  localStorage.setItem('ucm-log-wrap', wrap ? '1' : '0');
+}
+
+function toggleLogWrap() {
+  const el = document.getElementById('log');
+  const currentlyWrapped = el ? !el.classList.contains('nowrap') : true;
+  applyLogWrap(!currentlyWrapped);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const card = document.getElementById('log-card');
+    if (card && card.classList.contains('expanded')) toggleLogExpand(false);
+  }
+});
+
+(function initLogWrap() {
+  const saved = localStorage.getItem('ucm-log-wrap');
+  const wrap = saved === null ? true : saved === '1';
+  document.addEventListener('DOMContentLoaded', () => applyLogWrap(wrap));
+})();
 
 const LOG_THEMES = {
   'github-dark': {bg: '#0d1117', fg: '#e6edf3', border: '#30363d'},
@@ -1250,6 +1378,9 @@ function buildRunSummary(items, payload, mergeRunId) {
     `Tokenizer：${tokLabel}`,
     `测试范围：${names}`,
   ];
+  if (STATE && STATE.assets && !STATE.assets.configured && items.some(k => ['accuracy', 'multiturn', 'agent'].includes(k))) {
+    lines.push('⚠️ 警告：当前未导入离线资产包！精度数据集 / 多轮预构建数据 / AgentX traces 在内网环境下可能直接失败，建议先点「去导入资源包」。');
+  }
   if (mergeRunId) {
     lines.push(`补跑合并：基于历史任务 ${mergeRunId}（其余已完成项将沿用）`);
   }
