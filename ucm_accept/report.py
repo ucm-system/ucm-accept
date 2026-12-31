@@ -990,6 +990,7 @@ def _multiturn_section(report: AcceptanceReport, item: ItemResult | None) -> str
             sc_rows.append(
                 "<tr>"
                 f"<td><strong>{esc(sc.get('label', sc.get('key', '')))}</strong><div class='small muted'>{esc(sc.get('key', ''))}</div></td>"
+                f"<td>{_status_pill(sc.get('status', 'pending'))}</td>"
                 f"<td class='num'>{_fmt_int(sd.get('parallel') or parallel_val)}</td>"
                 f"<td class='num'>{esc(s_ok)}/{esc(s_tot)} ({percent(s_comp)})</td>"
                 f"<td class='num'>{_fmt_int(sd.get('total_turns'))}</td>"
@@ -1005,7 +1006,7 @@ def _multiturn_section(report: AcceptanceReport, item: ItemResult | None) -> str
         sc_cache_ths = '<th class="num">HBM 命中率</th><th class="num">外部缓存命中率</th>' if has_sc_cache else ""
         breakdown_html = (
             '<div class="table-wrap"><table>'
-            '<thead><tr><th>场景</th><th class="num">并发</th><th class="num">完成会话</th>'
+            '<thead><tr><th>场景</th><th>状态</th><th class="num">并发</th><th class="num">完成会话</th>'
             '<th class="num">总轮次</th><th class="num">吞吐 tok/s</th><th class="num">RPS</th>'
             '<th class="num">TTFT avg/P90/P99(ms)</th><th class="num">TPOT avg/P90/P99(ms)</th>'
             f'<th class="num">延迟 avg/P99(s)</th><th class="num">EvalScope 缓存</th>{sc_cache_ths}</tr></thead>'

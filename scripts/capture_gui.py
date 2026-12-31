@@ -425,7 +425,7 @@ def capture_terminal_shots(
         browser.close()
 
 
-def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
+def capture(out_dir: Path, tar_path: Path, release_url: str, outputs_dir: Path | None = None) -> list[dict]:
     from playwright.sync_api import sync_playwright
 
     shots_dir = out_dir / "screenshots"
@@ -473,7 +473,7 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         # 3. 检测连通（mock 引擎：绿色状态行演示成功态）
         page.fill("#base_url", "http://127.0.0.1:8801/v1")
         page.fill("#model", "qwen3-0.6b")
-        page.click("text=检测连通")
+        page.click("#btn-probe")
         try:
             page.wait_for_selector("#probe_result .probe-ok", timeout=15000)
         except Exception as exc:  # noqa: BLE001
@@ -560,7 +560,7 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         shot("report", full=True)
 
         # 10. 打包下载入口（报告 + EvalScope 产物）
-        page.locator("text=打包下载").scroll_into_view_if_needed()
+        page.locator("text=打包 ZIP").scroll_into_view_if_needed()
         page.wait_for_timeout(500)
         shot("bundle")
 
@@ -569,9 +569,10 @@ def capture(out_dir: Path, tar_path: Path, release_url: str) -> list[dict]:
         term_shot("cli-menu", "ucm-accept.exe — 验收菜单", capture_cli_menu_html())
 
         # 13. 结果对比：CLI 跑第二次（共享输出目录）→ 对比面板选两个结果 → 生成
+        shared_outputs = outputs_dir or (out_dir / "outputs")
         subprocess.run(
             [sys.executable, "-m", "ucm_accept", "--mock", "--all",
-             "--outputs", str(out_dir / "outputs")],
+             "--outputs", str(shared_outputs)],
             cwd=str(ROOT), check=True, capture_output=True, timeout=1800,
         )
         page.goto(BASE_URL, wait_until="domcontentloaded")
@@ -1228,7 +1229,7 @@ def main() -> int:
                 print(f"GUI 未在 {BASE_URL} 就绪", file=sys.stderr)
                 return 1
             try:
-                pages = capture(out_dir, tar_path, args.release_url)
+                pages = capture(out_dir, tar_path, args.release_url, outputs_dir=work_dir / "outputs")
                 docker_shots = capture_docker_shots(pack, version)
                 capture_terminal_shots(out_dir, docker_shots, pages)
             finally:
