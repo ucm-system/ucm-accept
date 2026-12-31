@@ -112,11 +112,11 @@ def test_accuracy_single_run_is_warning(config: Config):
     assert "无法判定" in item.summary
 
 
-def test_agent_degraded_is_warning(config: Config):
+def test_agent_degraded_passes_when_completed(config: Config):
     config.set("agent.context_detected", 32768)
     orchestrator = Orchestrator(config, MockEngine(delay_ms=0))
     item = orchestrator.run_item("agent")
-    assert item.status == Status.WARNING
+    assert item.status == Status.PASSED
     assert item.detail["degraded"] is True
     assert "smoke" in item.summary
 

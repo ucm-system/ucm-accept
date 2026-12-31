@@ -310,7 +310,7 @@ footer{text-align:center;color:var(--muted);font-size:11.5px;padding:28px 0 8px}
     </div>
     <div class="row" style="margin-top:8px">
       <div><label class="field">Metrics 端点（可选，PD 分离 / 存储节点逗号分隔）</label>
-        <input type="text" id="adv-metrics-endpoints" placeholder="留空自动推导 /metrics"></div>
+        <input type="text" id="adv-metrics-endpoints" placeholder="留空自动推导；如 10.0.0.1:8000, http://10.0.0.2:8000/metrics" title="支持 ip:port（自动补 http:// 和 /metrics）或完整 URL；PD 分离多个 P 节点及 MemCache/Mooncake 存储节点用逗号分隔"></div>
     </div>
 
     <hr class="mini-divider">

@@ -1490,7 +1490,7 @@ def _criteria_section(report: AcceptanceReport) -> str:
     <div class="kv"><div class="k">SLA 口径</div><div class="v">{_fmt_int(sla.get("target", {}).get("concurrency") or sla.get("auto_tune", {}).get("upper") or 256)} 目标并发（上限 {_fmt_int(sla.get("auto_tune", {}).get("upper") or 256)}） · {_fmt_int(sla.get("input_length") or 65536)} 输入 · {_fmt_int(sla.get("output_tokens") or 512)} 输出</div></div>
     <div class="kv"><div class="k">SLA 模式</div><div class="v">EvalScope 原生 auto_tune（avg / P99 口径）</div></div>
     <div class="kv"><div class="k">精度</div><div class="v">每项 {esc(accuracy.get('runs', 2))} 遍 · 并发 {esc(accuracy.get('eval_batch_size', 16))} · 稳定性阈值 {_fmt(stab_thr*100, 1)}pp</div></div>
-    <div class="kv"><div class="k">Agent</div><div class="v">{_fmt_int((agent.get('context_required') or 262144)/1024)}K · 服务级成功率阈值 {percent(agent.get('success_threshold'))} · {esc(agent.get('duration_s', 900))}s</div></div>
+    <div class="kv"><div class="k">Agent</div><div class="v">{_fmt_int((agent.get('context_required') or 262144)/1024)}K · {esc(agent.get('duration_s', 900))}s · 不设阈值（跑完即通过）</div></div>
     <div class="kv"><div class="k">报告模式</div><div class="v">{'实机' if report.mode == 'live' else '模拟（不作验收依据）'}</div></div>
   </div>
 </section>

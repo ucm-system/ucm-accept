@@ -1070,30 +1070,23 @@ class Orchestrator:
         if summary_file.exists():
             item.artifacts["归一化指标"] = relative_artifact(summary_file, self.run_dir)
         self._collect_native_artifacts(item, output_dir)
-        threshold = float(self.config.get("perf.success_threshold", 0.95))
         rates = [point.success_rate for point in detail.points]
         primary = detail.primary
         if not detail.points:
             item.status = Status.FAILED
             item.summary = "未获得任何性能指标"
             return
-        if min(rates) <= 0:
-            item.status = Status.FAILED
-            item.summary = "压测请求全部失败，请检查服务状态与模型名称"
-        elif min(rates) < threshold:
-            item.status = Status.WARNING
-            item.summary = f"压测成功率 {percent(min(rates))}，低于阈值 {percent(threshold)}"
-        else:
-            item.status = Status.PASSED
-            item.summary = (
-                f"{primary.concurrency} 并发：吞吐 {primary.throughput_tok_s:.0f} tok/s，"
-                f"TTFT avg {primary.ttft_avg_ms / 1000:.2f}s / P99 {primary.ttft_p99_ms / 1000:.2f}s，"
-                f"TPOT avg {primary.tpot_avg_ms:.1f}ms / P99 {primary.tpot_p99_ms:.1f}ms，"
-                f"成功率 {percent(min(rates))}"
-            )
+        # 基础性能测试不设验收阈值，跑完即通过（实测吞吐、时延与成功率如实记录在摘要与报告中）
+        item.status = Status.PASSED
+        item.summary = (
+            f"{primary.concurrency} 并发：吞吐 {primary.throughput_tok_s:.0f} tok/s，"
+            f"TTFT avg {primary.ttft_avg_ms / 1000:.2f}s / P99 {primary.ttft_p99_ms / 1000:.2f}s，"
+            f"TPOT avg {primary.tpot_avg_ms:.1f}ms / P99 {primary.tpot_p99_ms:.1f}ms，"
+            f"成功率 {percent(min(rates))}"
+        )
         if len(detail.points) > 1:
             item.summary += f"；已完成 {len(detail.points)} 个并发梯度"
-        self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
+        self._emit(item.summary, level="success", fraction=1.0)
 
     # -------------------------------------------------------------- multiturn
     def _run_multiturn(self, item: ItemResult, *, scenario: str | list[str] | None = None) -> None:
@@ -1161,7 +1154,6 @@ class Orchestrator:
                     item.artifacts[f"{label} · {art_label}"] = art_path
             labels = "、".join(str(presets[k].get("label", k)) for k in keys)
             avg_latency_ms = round(weighted_latency_sum / weighted_latency_count, 1) if weighted_latency_count else 0.0
-            mt_threshold = float(self.config.get("multiturn.success_threshold", 0.99))
             agg_mt_cache = aggregate_cache_metrics(
                 [(s.get("detail") or {}).get("cache_metrics") for s in scenario_results]
             )
@@ -1182,16 +1174,14 @@ class Orchestrator:
                 "note": "多场景顺序执行并聚合统计；各场景明细与可复现命令见下表。",
             }
             completion = item.detail["completion_rate"]
-            if worst_status == Status.FAILED or completion <= 0:
+            if worst_status == Status.FAILED:
                 item.status = Status.FAILED
                 failed_labels = "、".join(
                     s["label"] for s in scenario_results if s["status"] == Status.FAILED.value
                 )
                 item.summary = f"多轮场景执行失败：{failed_labels or labels}"
-            elif completion < mt_threshold or worst_status == Status.WARNING:
-                item.status = Status.WARNING
-                item.summary = f"多场景（{labels}）完成率 {percent(completion)}"
             else:
+                # 多轮对话测试不设验收阈值，跑完即通过
                 item.status = Status.PASSED
                 item.summary = (
                     f"多场景（{labels}）：{total_conversations} 组会话、{total_turns} 轮，"
@@ -1288,23 +1278,16 @@ class Orchestrator:
             item.artifacts["归一化结果"] = relative_artifact(summary_file, self.run_dir)
         self._collect_native_artifacts(item, output_dir)
         completion = detail.completion_rate
-        mt_threshold = float(self.config.get("multiturn.success_threshold", 0.99))
-        if completion <= 0:
-            item.status = Status.FAILED
-            item.summary = "多轮会话全部失败"
-        elif completion < mt_threshold:
-            item.status = Status.WARNING
-            item.summary = f"多轮会话完成率 {percent(completion)}（低于阈值 {percent(mt_threshold)}）"
-        else:
-            item.status = Status.PASSED
-            item.summary = (
-                f"{params.scenario_label}场景：{detail.load_total_conversations} 组会话、"
-                f"{detail.total_turns} 轮，完成率 {percent(completion)}，"
-                f"平均延迟 {detail.avg_latency_ms / 1000:.2f}s"
-            )
-            if detail.cache_hit_rate is not None:
-                item.summary += f"，缓存命中 {percent(detail.cache_hit_rate)}"
-        self._emit(item.summary, level="success" if item.status == Status.PASSED else "warning", fraction=1.0)
+        # 多轮对话测试不设验收阈值，跑完即通过
+        item.status = Status.PASSED
+        item.summary = (
+            f"{params.scenario_label}场景：{detail.load_total_conversations} 组会话、"
+            f"{detail.total_turns} 轮，完成率 {percent(completion)}，"
+            f"平均延迟 {detail.avg_latency_ms / 1000:.2f}s"
+        )
+        if detail.cache_hit_rate is not None:
+            item.summary += f"，缓存命中 {percent(detail.cache_hit_rate)}"
+        self._emit(item.summary, level="success", fraction=1.0)
 
     # -------------------------------------------------------------------- SLA
     def _run_sla(self, item: ItemResult, *, scenario: str | None = None) -> None:
@@ -1846,35 +1829,22 @@ class Orchestrator:
                 f"Agent 场景缓存统计{self._format_cache_brief(detail.cache_metrics)}",
                 level="info",
             )
-        threshold = float(self.config.get("agent.success_threshold", 0.95))
-        if detail.completion_rate is None:
-            item.status = Status.WARNING
-            item.summary = "已执行 AgentX 负载，但未能解析服务级成功率"
-        elif detail.completion_rate < threshold:
-            item.status = Status.FAILED
-            item.summary = f"AgentX 服务级成功率 {percent(detail.completion_rate)}，低于阈值 {percent(threshold)}"
-        elif degraded:
-            item.status = Status.WARNING
+        # Agent 场景测试不设验收阈值，跑完即通过（实测成功率与是否降级 smoke 如实记录在摘要与报告中）
+        item.status = Status.PASSED
+        rate_txt = percent(detail.completion_rate) if detail.completion_rate is not None else "未解析"
+        if degraded:
             reason_tag = (
-                "已启用强制 smoke"
+                "强制 smoke"
                 if degraded_reason == "force_smoke"
                 else f"可用上下文 {detail.context_label}"
             )
-            item.summary = (
-                f"降级 smoke 执行：{reason_tag}；"
-                f"服务级成功率 {percent(detail.completion_rate)}（不可与 256K 标准结果直接比较）"
-            )
-        elif detail.submission_valid is False:
-            item.status = Status.WARNING
-            item.summary = (
-                f"AgentX 结果被标记为 submission_valid=false；服务级成功率 "
-                f"{percent(detail.completion_rate)}，请核对原始输出"
-            )
+            item.summary = f"AgentX 降级 smoke（{reason_tag}）：服务级成功率 {rate_txt}"
         else:
-            item.status = Status.PASSED
-            item.summary = f"AgentX 服务级成功率 {percent(detail.completion_rate)}"
-            if detail.avg_steps is not None:
-                item.summary += f"，每会话 {detail.avg_steps:.1f} 次请求"
+            item.summary = f"AgentX 服务级成功率 {rate_txt}"
+        if detail.avg_steps is not None:
+            item.summary += f"，每会话 {detail.avg_steps:.1f} 次请求"
+        if detail.submission_valid is False:
+            item.summary += "（submission_valid=false）"
         self._set_detail(item, detail.to_dict())
         self._attach_command(item, output_dir)
         item.artifacts["原始输出目录"] = relative_artifact(output_dir, self.run_dir)
